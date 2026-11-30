@@ -157,7 +157,7 @@ With no suggestions, open that text input directly. Whitespace-only and other
 schema-invalid input receives field-specific correction and clear-and-Enter skip
 guidance. Cancellation at either selector or text input cancels the entire init.
 
-Apply the [stable compact source presentation](../simplify-author-choice-labels/design.md)
+Apply the [stable compact source presentation](../2026-11-30-simplify-author-choice-labels/design.md)
 to Author, email, and URL selectors. Every visible candidate shows its same dimmed
 parenthesised source-family summary, focused or not; only radio markers and name
 styling change during navigation. Use comma-separated families in first-source

@@ -87,7 +87,7 @@ ordering remains. Repository association suggests relevance, not verified author
 It is more specific to the project than the identity of whoever runs init, but
 does not override an author the project already declares. All alternatives remain
 available, and remote context does not supply author contact details. See the
-[ranking rationale](openspec/changes/prefer-contextual-init-authors/design.md#prefer-explicit-attribution-before-inferred-context).
+[ranking rationale](openspec/changes/archive/2026-11-30-prefer-contextual-init-authors/design.md#prefer-explicit-attribution-before-inferred-context).
 
 Identical names appear once, each with a short source summary such as
 `(Git, GitHub, local account)` or `(GitHub organisation, GitHub remote)`.

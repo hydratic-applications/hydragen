@@ -331,7 +331,7 @@ types or extra API requests. Missing, unsupported, unsafe, ambiguous or unmatche
 context preserves baseline suggestions without warnings or a new wait budget.
 Keep typed ranking evidence separate from source/contact records; promote groups
 after exact-name grouping without reordering original provenance or contact pools.
-The [contextual author design](openspec/changes/prefer-contextual-init-authors/design.md)
+The [contextual author design](openspec/changes/archive/2026-11-30-prefer-contextual-init-authors/design.md)
 records the rationale, supported context, safeguards and deferred extensions.
 
 When names exist, use the native single-choice `Author (optional)` selector with
@@ -388,7 +388,7 @@ scheme-less websites independently. Construct profile fallback URLs only from
 safe authority/path components of the known host/login, never display safety alone.
 Missing contacts must not remove usable names. Written contacts require explicit
 entry/selection; shared layer manifests may publish locally private contact data.
-The [author-contact design](openspec/changes/extend-init-author-details/design.md)
+The [author-contact design](openspec/changes/archive/2026-11-30-extend-init-author-details/design.md)
 records the source, shorthand, representation, and privacy decisions.
 
 Keep Author, email, and URL candidates and actions aligned without added icons.
@@ -412,7 +412,7 @@ from summaries but retain `on <host>` for Enterprise sources; keep existing unsa
 login/host checks. Actions and completed/cancelled answers have no renderer-added
 suffixes. Preserve native wrapping/redraw and colour controls, without truncation,
 extra detail rows or expansion interaction. The
-[concise author-presentation design](openspec/changes/simplify-author-choice-labels/design.md)
+[concise author-presentation design](openspec/changes/archive/2026-11-30-simplify-author-choice-labels/design.md)
 supersedes the previous icon and exhaustive-picker-hint rules for all three
 selectors. Detailed contact hints retain actual field-level evidence internally.
 

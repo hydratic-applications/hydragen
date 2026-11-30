@@ -69,8 +69,8 @@ design everything upfront.
      generates objects without a representation question. Explicit Author input
      recognises shorthand and treats other text as a literal name. Existing
      layer manifests are not rewritten. See the
-     [representation and validation decision](changes/extend-init-author-details/design.md#accept-both-representations-without-rewriting-existing-author-data)
-     and [input interpretation](changes/extend-init-author-details/design.md#interpret-shorthand-only-at-explicit-input-boundaries).
+     [representation and validation decision](changes/archive/2026-11-30-extend-init-author-details/design.md#accept-both-representations-without-rewriting-existing-author-data)
+     and [input interpretation](changes/archive/2026-11-30-extend-init-author-details/design.md#interpret-shorthand-only-at-explicit-input-boundaries).
    - **Approved review safety refinement:** Preserve YAML string meaning and
      multiline collection/comment layout, not only values compared through the
      same decoder. Check source-sensitive insertion boundaries, including terminal
@@ -228,9 +228,9 @@ design everything upfront.
      corroborated repository context makes the matching organisation eligible.
      This is a relevance policy, not a claim that organisation-owned repositories
      usually credit organisations or that ownership proves authorship. See the
-     [ranking decision](changes/prefer-contextual-init-authors/design.md#prefer-explicit-attribution-before-inferred-context),
-     [bounded origin-only scope](changes/prefer-contextual-init-authors/design.md#corroborate-an-existing-organisation-using-a-local-origin-remote),
-     and [primary-source evidence and limitations](changes/prefer-contextual-init-authors/research.md).
+     [ranking decision](changes/archive/2026-11-30-prefer-contextual-init-authors/design.md#prefer-explicit-attribution-before-inferred-context),
+     [bounded origin-only scope](changes/archive/2026-11-30-prefer-contextual-init-authors/design.md#corroborate-an-existing-organisation-using-a-local-origin-remote),
+     and [primary-source evidence and limitations](changes/archive/2026-11-30-prefer-contextual-init-authors/research.md).
      Other remote conventions, non-member owner discovery, providers and configurable
      policies remain deferred. The ranking changes neither attribution semantics
      nor the selected group's contact order and provenance.
@@ -245,12 +245,12 @@ design everything upfront.
       organisation lookup when public viewer email needs permissions not advertised
       by the existing token: omit that optional field without requesting permissions
       or retrying the query. See the
-      [permission-safe discovery decision](changes/extend-init-author-details/design.md#extend-only-the-sources-already-used-by-author-discovery).
+      [permission-safe discovery decision](changes/archive/2026-11-30-extend-init-author-details/design.md#extend-only-the-sources-already-used-by-author-discovery).
       This extends the earlier name-only Author flow. See the
-     [interaction decision](changes/extend-init-author-details/design.md#collect-only-unresolved-fields-using-the-selected-name-groups-records),
-     [source evidence](changes/extend-init-author-details/design.md#extend-only-the-sources-already-used-by-author-discovery),
-     [privacy boundary](changes/extend-init-author-details/design.md#treat-contact-publication-as-an-explicit-choice),
-     and [flag/output decision](changes/extend-init-author-details/design.md#keep-automation-explicit-and-generation-consistent-across-formats).
+     [interaction decision](changes/archive/2026-11-30-extend-init-author-details/design.md#collect-only-unresolved-fields-using-the-selected-name-groups-records),
+     [source evidence](changes/archive/2026-11-30-extend-init-author-details/design.md#extend-only-the-sources-already-used-by-author-discovery),
+     [privacy boundary](changes/archive/2026-11-30-extend-init-author-details/design.md#treat-contact-publication-as-an-explicit-choice),
+     and [flag/output decision](changes/archive/2026-11-30-extend-init-author-details/design.md#keep-automation-explicit-and-generation-consistent-across-formats).
    - **Author presentation refinement:** Replace the previous emoji/icon slots
      with compact source summaries on every visible name, such as
      `(Git, GitHub, local account)`. Keep text and wrapping fixed while focus
@@ -260,11 +260,11 @@ design everything upfront.
      support distinct. Names and actions stay aligned, without guessing entity
      types, truncating hints or adding expansion input. This supersedes the earlier
      icon and exhaustive-picker-hint presentation, not discovery or author values.
-     See the [summary decision](changes/simplify-author-choice-labels/design.md#separate-detailed-evidence-from-compact-display)
-     and [stable-row decision](changes/simplify-author-choice-labels/design.md#keep-row-text-fixed-while-navigating).
+     See the [summary decision](changes/archive/2026-11-30-simplify-author-choice-labels/design.md#separate-detailed-evidence-from-compact-display)
+     and [stable-row decision](changes/archive/2026-11-30-simplify-author-choice-labels/design.md#keep-row-text-fixed-while-navigating).
      The same stable summaries apply to email and URL candidates, using only
      structured sources that supplied the contact, not every source of the name.
-     See the [contact presentation reconciliation](changes/extend-init-author-details/design.md#collect-only-unresolved-fields-using-the-selected-name-groups-records).
+     See the [contact presentation reconciliation](changes/archive/2026-11-30-extend-init-author-details/design.md#collect-only-unresolved-fields-using-the-selected-name-groups-records).
    - **Initial add interaction decision:** Require source arguments and no guided
      flow, in terminals and automation alike. Defer registry-backed search,
      autocomplete, existence checking, and available-version selection until
