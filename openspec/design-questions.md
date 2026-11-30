@@ -219,7 +219,21 @@ design everything upfront.
      [optional GitHub discovery](changes/archive/2026-10-20-suggest-init-author/design.md#add-optional-github-candidates-through-existing-gh-authentication),
      [early preparation and Author waiting](changes/archive/2026-10-20-suggest-init-author/design.md#prepare-author-choices-while-name-is-being-answered),
      [grouping](changes/archive/2026-10-20-suggest-init-author/design.md#group-equal-names-and-retain-their-sources),
-     and [conditional author interaction](changes/archive/2026-10-20-suggest-init-author/design.md#show-a-selector-only-when-there-are-names-to-choose-from).
+      and [conditional author interaction](changes/archive/2026-10-20-suggest-init-author/design.md#show-a-selector-only-when-there-are-names-to-choose-from).
+   - **Implemented contextual-ranking refinement:** Prefer explicit project
+     attribution, then a known organisation corroborated by the repository's
+     configured GitHub remote, then developer-wide identities and other memberships.
+     Preserve the existing declared-author order, all alternatives, and actual
+     contact associations. Membership alone remains ineligible as a default;
+     corroborated repository context makes the matching organisation eligible.
+     This is a relevance policy, not a claim that organisation-owned repositories
+     usually credit organisations or that ownership proves authorship. See the
+     [ranking decision](changes/prefer-contextual-init-authors/design.md#prefer-explicit-attribution-before-inferred-context),
+     [bounded origin-only scope](changes/prefer-contextual-init-authors/design.md#corroborate-an-existing-organisation-using-a-local-origin-remote),
+     and [primary-source evidence and limitations](changes/prefer-contextual-init-authors/research.md).
+     Other remote conventions, non-member owner discovery, providers and configurable
+     policies remain deferred. The ranking changes neither attribution semantics
+     nor the selected group's contact order and provenance.
    - **Implemented guided contact decisions:** After a selected author, offer email
      then URL using only that equal-name group's source records; preserve all
      distinct associated contacts. Custom author input gets no inferred choices,

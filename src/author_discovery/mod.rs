@@ -5,6 +5,7 @@ mod identity;
 mod preparation;
 mod process;
 mod project;
+mod repository;
 
 use std::collections::HashMap;
 
@@ -26,6 +27,11 @@ pub(crate) mod testing {
     pub(crate) type Lane = Box<dyn FnOnce(&Publisher<'_>) -> Result<(), schema::Error> + Send>;
 
     impl Publisher<'_> {
+        pub(crate) fn corroborate_origin(&self, host: &str, login: &str) -> bool {
+            self.0
+                .publish_origin(repository::Origin::for_tests(host, login))
+        }
+
         pub(crate) fn active(&self) -> bool {
             self.0.active()
         }
@@ -135,6 +141,20 @@ pub(crate) mod testing {
                 .publish_contacts("Late", Source::AccountName, &[])
                 .unwrap()
         );
+        assert_eq!(context.choices_for_tests().unwrap(), frozen);
+    }
+
+    #[test]
+    fn contextual_publisher_respects_the_real_frozen_boundary() {
+        let context = Context::for_tests();
+        let publisher = Publisher(&context);
+        publisher.publish("Team", true).unwrap();
+        assert!(publisher.corroborate_origin("github.com", "fixture-org"));
+        let frozen = context.choices_for_tests().unwrap();
+        assert!(frozen[0].eligible);
+        assert_eq!(frozen[0].summary, "GitHub organisation, GitHub remote");
+        context.close_for_tests();
+        assert!(!publisher.corroborate_origin("github.com", "another"));
         assert_eq!(context.choices_for_tests().unwrap(), frozen);
     }
 }
@@ -474,6 +494,60 @@ impl Record {
     }
 }
 
+fn contextual_choices(records: Vec<Record>, origin: Option<repository::Origin>) -> Vec<Choice> {
+    let mut result = choices(records);
+    for choice in &mut result {
+        if let Some(source) = choice
+            .records
+            .iter()
+            .find_map(|record| match &record.source {
+                Source::GithubOrganization { host, login }
+                    if origin
+                        .as_ref()
+                        .is_some_and(|origin| origin.matches(host, login)) =>
+                {
+                    Some((host, login))
+                }
+                _ => None,
+            })
+        {
+            let suffix = if source.0.eq_ignore_ascii_case("github.com") {
+                String::new()
+            } else {
+                format!(" on {}", source.0)
+            };
+            choice.summary.push_str(&format!(", GitHub remote{suffix}"));
+            choice.hint = join_source_hints(&[
+                choice.hint.clone(),
+                format!("GitHub origin association{suffix}"),
+            ]);
+            choice.eligible = true;
+        }
+    }
+    // Stable grouping happens first. Do not reorder the records used by contacts.
+    result.sort_by_key(|choice| {
+        if choice
+            .records
+            .iter()
+            .any(|r| matches!(r.source, Source::Project { .. }))
+        {
+            0
+        } else if choice.records.iter().any(|r| match &r.source {
+            Source::GithubOrganization { host, login } => origin
+                .as_ref()
+                .is_some_and(|origin| origin.matches(host, login)),
+            _ => false,
+        }) {
+            1
+        } else if choice.eligible {
+            2
+        } else {
+            3
+        }
+    });
+    result
+}
+
 fn choices(mut records: Vec<Record>) -> Vec<Choice> {
     records.sort_by(|a, b| {
         a.source
@@ -581,6 +655,249 @@ mod tests {
 
     fn contact(field: ContactField, value: &str) -> ContactInput<'_> {
         ContactInput { field, value }
+    }
+
+    #[test]
+    fn context_ranks_all_tiers_stably_after_grouping_without_changing_contacts_or_records() {
+        let context = Context::for_tests();
+        for (name, source) in [
+            (
+                "Other",
+                Source::GithubOrganization {
+                    host: "github.com".into(),
+                    login: "other".into(),
+                },
+            ),
+            (
+                "Team",
+                Source::GithubOrganization {
+                    host: "GITHUB.COM".into(),
+                    login: "TEAM".into(),
+                },
+            ),
+            ("Team", Source::GitAuthorEnvironment),
+            ("Identity", Source::AccountName),
+            (
+                "Declared individual",
+                Source::Project {
+                    file: ProjectFile::PackageJson,
+                    index: 0,
+                },
+            ),
+            (
+                "Declared team",
+                Source::Project {
+                    file: ProjectFile::CargoToml,
+                    index: 0,
+                },
+            ),
+            ("team", Source::AccountUsername),
+            (
+                "Zulu",
+                Source::GithubOrganization {
+                    host: "github.com".into(),
+                    login: "zulu".into(),
+                },
+            ),
+            // Similar display names are not a match for a different identity.
+            (
+                "Team ",
+                Source::GithubOrganization {
+                    host: "elsewhere.example".into(),
+                    login: "team".into(),
+                },
+            ),
+        ] {
+            context
+                .publish_contacts(
+                    name,
+                    source,
+                    &[
+                        contact(ContactField::Email, "shared@example.invalid"),
+                        contact(ContactField::Website, "https://actual.invalid"),
+                        contact(ContactField::ProfileUrl, "https://github.com/team"),
+                    ],
+                )
+                .unwrap();
+        }
+        let baseline = context.choices_for_tests().unwrap();
+        context.publish_origin(repository::Origin::for_tests("github.com", "team"));
+        let ranked = context.choices_for_tests().unwrap();
+        assert_eq!(
+            ranked
+                .iter()
+                .map(|choice| choice.name.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "Declared individual",
+                "Declared team",
+                "Team",
+                "Identity",
+                "team",
+                "Other",
+                "Zulu",
+            ]
+        );
+        for choice in &ranked {
+            let original = baseline
+                .iter()
+                .find(|before| before.name == choice.name)
+                .unwrap();
+            assert_eq!(choice.records, original.records);
+            assert_eq!(choice.emails, original.emails);
+            assert_eq!(choice.urls, original.urls);
+            assert_eq!(choice.kind, original.kind);
+            if choice.name == "Team" {
+                assert_eq!(
+                    choice.summary,
+                    "Git, GitHub organisation, GitHub organisation on elsewhere.example, GitHub remote"
+                );
+                assert!(choice.hint.ends_with("GitHub origin association"));
+                assert!(choice.eligible);
+            } else {
+                assert_eq!(choice, original);
+            }
+            assert!(
+                !choice
+                    .emails
+                    .iter()
+                    .chain(&choice.urls)
+                    .any(|contact| contact.summary.contains("remote"))
+            );
+        }
+    }
+
+    #[test]
+    fn matched_membership_becomes_eligible_only_by_accepted_identity_not_display_name() {
+        for (host, login, expected) in [
+            ("GITHUB.COM", "TEAM", true),
+            ("github.com", "different", false),
+            ("other.example", "team", false),
+        ] {
+            let context = Context::for_tests();
+            context
+                .publish(
+                    "Team",
+                    Source::GithubOrganization {
+                        host: "github.com".into(),
+                        login: "unrelated".into(),
+                    },
+                )
+                .unwrap();
+            context
+                .publish(
+                    "Actual organisation",
+                    Source::GithubOrganization {
+                        host: "github.com".into(),
+                        login: "team".into(),
+                    },
+                )
+                .unwrap();
+            context.publish_origin(repository::Origin::for_tests(host, login));
+            let result = context.choices_for_tests().unwrap();
+            assert_eq!(
+                result.iter().filter(|choice| choice.eligible).count(),
+                usize::from(expected)
+            );
+            let actual = result
+                .iter()
+                .find(|choice| choice.name == "Actual organisation")
+                .unwrap();
+            assert_eq!(actual.eligible, expected);
+            let unrelated = result.iter().find(|choice| choice.name == "Team").unwrap();
+            assert!(!unrelated.eligible);
+            assert!(!unrelated.summary.contains("remote"));
+        }
+        let context = Context::for_tests();
+        context.publish("Identity", Source::AccountName).unwrap();
+        context.publish_origin(repository::Origin::for_tests("github.com", "team"));
+        let choices = context.choices_for_tests().unwrap();
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].summary, "local account");
+    }
+
+    #[test]
+    fn context_ready_before_memberships_promotes_only_the_later_accepted_matching_group() {
+        let context = Context::for_tests();
+        context.publish_origin(repository::Origin::for_tests("github.com", "team"));
+        assert!(context.choices_for_tests().unwrap().is_empty());
+        for (name, login) in [
+            ("A membership", "other"),
+            ("Z matching organisation", "team"),
+        ] {
+            context
+                .publish(
+                    name,
+                    Source::GithubOrganization {
+                        host: "github.com".into(),
+                        login: login.into(),
+                    },
+                )
+                .unwrap();
+        }
+        let choices = context.choices_for_tests().unwrap();
+        assert_eq!(choices[0].name, "Z matching organisation");
+        assert!(choices[0].eligible);
+        assert!(!choices[1].eligible);
+        assert_eq!(choices[1].name, "A membership");
+        assert!(
+            choices
+                .iter()
+                .all(|choice| choice.emails.is_empty() && choice.urls.is_empty())
+        );
+    }
+
+    #[test]
+    fn matched_project_group_stays_in_its_project_position_and_enterprise_marker_is_author_only() {
+        let context = Context::for_tests();
+        for (index, name) in ["First individual", "Team", "Last individual"]
+            .into_iter()
+            .enumerate()
+        {
+            context
+                .publish(
+                    name,
+                    Source::Project {
+                        file: ProjectFile::PackageJson,
+                        index,
+                    },
+                )
+                .unwrap();
+        }
+        context
+            .publish_contacts(
+                "Team",
+                Source::GithubOrganization {
+                    host: "work.example".into(),
+                    login: "team".into(),
+                },
+                &[contact(ContactField::Email, "team@example.invalid")],
+            )
+            .unwrap();
+        let baseline = context.choices_for_tests().unwrap();
+        context.publish_origin(repository::Origin::for_tests("WORK.EXAMPLE", "TEAM"));
+        let choices = context.choices_for_tests().unwrap();
+        assert_eq!(
+            choices
+                .iter()
+                .map(|choice| &choice.name)
+                .collect::<Vec<_>>(),
+            baseline
+                .iter()
+                .map(|choice| &choice.name)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            choices[1].summary,
+            "project metadata, GitHub organisation on work.example, GitHub remote on work.example"
+        );
+        assert!(
+            choices[1]
+                .hint
+                .ends_with("GitHub origin association on work.example")
+        );
+        assert_eq!(choices[1].emails, baseline[1].emails);
+        assert!(choices[1].urls.is_empty());
     }
 
     #[test]

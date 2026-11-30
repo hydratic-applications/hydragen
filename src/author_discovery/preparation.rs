@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use hydragen::layer_manifest::schema;
 
 use super::{
-    Choice, ContactEvidence, ContactInput, Record, Source, choices, github, identity,
-    normalize_with, project,
+    Choice, ContactEvidence, ContactInput, Record, Source, contextual_choices, github, identity,
+    normalize_with, project, repository,
 };
 
 const LIFETIME: Duration = Duration::from_secs(15);
@@ -34,6 +34,7 @@ struct State {
     completed: usize,
     processes: usize,
     records: Vec<Record>,
+    origin: Option<repository::Origin>,
     fatal: Option<schema::Error>,
 }
 
@@ -55,6 +56,7 @@ impl Context {
                 completed: 0,
                 processes: 0,
                 records: Vec::new(),
+                origin: None,
                 fatal: None,
             })),
             clock,
@@ -84,6 +86,15 @@ impl Context {
     }
     pub(super) fn now(&self) -> Instant {
         (self.clock)()
+    }
+
+    pub(super) fn publish_origin(&self, origin: repository::Origin) -> bool {
+        let mut state = self.lock();
+        if !self.is_active(&state) {
+            return false;
+        }
+        state.origin = Some(origin);
+        true
     }
     #[cfg(test)]
     pub(super) fn effective_deadline(&self) -> Instant {
@@ -268,7 +279,10 @@ impl Context {
         if let Some(error) = &state.fatal {
             return Err(error.clone());
         }
-        Ok(choices(state.records.clone()))
+        Ok(contextual_choices(
+            state.records.clone(),
+            state.origin.clone(),
+        ))
     }
 }
 
@@ -342,9 +356,10 @@ impl Preparation {
             return Err(io::Error::other(error.clone()));
         }
         let records = std::mem::take(&mut state.records);
+        let origin = state.origin.take();
         drop(state);
         // Freeze does not await subprocess or source cleanup.
-        Ok(choices(records))
+        Ok(contextual_choices(records, origin))
     }
 
     pub fn cancel(&self) {
@@ -377,6 +392,68 @@ mod tests {
             Arc::new(schema::validate_field),
         );
         (Preparation { context }, elapsed)
+    }
+
+    #[test]
+    fn context_freezes_atomically_with_names_and_contacts_and_late_context_is_ignored() {
+        for before in [false, true] {
+            let (preparation, time) = controlled();
+            let context = &preparation.context;
+            context.publish("Operator", Source::AccountName).unwrap();
+            context
+                .publish_contacts(
+                    "Team",
+                    Source::GithubOrganization {
+                        host: "github.com".into(),
+                        login: "team".into(),
+                    },
+                    &[ContactInput {
+                        field: ContactField::Email,
+                        value: "team@example.invalid",
+                    }],
+                )
+                .unwrap();
+            preparation.enter_author();
+            let deadline = context.effective_deadline();
+            let origin = repository::Origin::for_tests("github.com", "team");
+            if before {
+                assert!(context.publish_origin(origin.clone()));
+            }
+            assert_eq!(context.effective_deadline(), deadline);
+            let frozen = preparation.close_and_snapshot().unwrap();
+            assert_eq!(frozen[0].name, if before { "Team" } else { "Operator" });
+            assert!(!context.publish_origin(origin));
+            assert!(context.choices_for_tests().unwrap().is_empty());
+            let team = frozen.iter().find(|choice| choice.name == "Team").unwrap();
+            assert_eq!(team.eligible, before);
+            assert_eq!(team.emails[0].value, "team@example.invalid");
+            assert_eq!(team.emails[0].summary, "GitHub organisation");
+            time.store(15000, Ordering::SeqCst);
+            assert_eq!(team.eligible, before);
+        }
+    }
+
+    #[test]
+    fn expired_context_cannot_promote_even_before_foreground_freeze() {
+        let (preparation, time) = controlled();
+        preparation
+            .context
+            .publish(
+                "Team",
+                Source::GithubOrganization {
+                    host: "github.com".into(),
+                    login: "team".into(),
+                },
+            )
+            .unwrap();
+        preparation.enter_author();
+        time.store(1500, Ordering::SeqCst);
+        assert!(
+            !preparation
+                .context
+                .publish_origin(repository::Origin::for_tests("github.com", "team"))
+        );
+        assert!(!preparation.close_and_snapshot().unwrap()[0].eligible);
     }
 
     #[test]

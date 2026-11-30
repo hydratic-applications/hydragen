@@ -77,17 +77,28 @@ name, not a fetched project or account name; press Enter to accept it or type
 another name.
 
 Author offers names directly declared in the directory's `package.json`,
-`Cargo.toml`, and `pyproject.toml` before Git, GitHub, and system-account suggestions.
+`Cargo.toml`, and `pyproject.toml` first, whether they name individuals or teams.
+In a Git repository, an organisation matching the `origin` fetch remote comes next,
+before Git, GitHub profile, and system-account suggestions; other memberships come
+last. With no declared author, the matching organisation is initially selected.
+This uses only organisations already discovered on the selected GitHub host. If
+the remote is missing, unsupported, ambiguous, or unmatched, the usual identity
+ordering remains. Repository association suggests relevance, not verified authorship.
+It is more specific to the project than the identity of whoever runs init, but
+does not override an author the project already declares. All alternatives remain
+available, and remote context does not supply author contact details. See the
+[ranking rationale](openspec/changes/prefer-contextual-init-authors/design.md#prefer-explicit-attribution-before-inferred-context).
+
 Identical names appear once, each with a short source summary such as
-`(Git, GitHub, local account)` or `(GitHub organisation)`. The text stays fixed as
-you move the selection, making the list easier to scan. Summaries describe where
-a suggestion came from, not verified authorship. Choose a name,
+`(Git, GitHub, local account)` or `(GitHub organisation, GitHub remote)`.
+The text stays fixed as you move the selection, making the list easier to scan.
+Summaries describe suggestion sources. Choose a name,
 **Enter another author**, or **Skip**. Enter accepts the current selection; Skip
 omits author and moves to Description. With no suggestions, or after choosing
 Enter another author, an empty optional text prompt lets you type a name or press
-Enter to omit author. GitHub organisation membership alone does not make a name
-the initial selection, though an organisation explicitly credited by the project
-is eligible.
+Enter to omit author. GitHub organisation membership alone, without project
+attribution or a matching repository remote, does not make a name the initial
+selection.
 
 After choosing an author name, each contact step offers associated suggestions,
 custom entry, and Skip when suggestions exist, or an empty optional text input

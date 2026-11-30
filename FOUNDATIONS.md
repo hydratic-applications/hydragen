@@ -112,6 +112,13 @@ useful choice over existing approaches.
    cancellation available. Do not pretend optional suggestions are required work
    or let late-arriving information disrupt a choice already being made.
 
+   Make suggestions reflect the strongest relevant evidence: explicit project
+   declarations before inferred project context, and project context before
+   developer-wide defaults. Explain their sources and keep alternatives available;
+   a useful suggestion is not proof that an inferred answer is correct. Apply
+   evidence only where it is relevant to the field being answered, and preserve
+   explicit user choices rather than replacing them with inferred values.
+
 3. **Granular reuse — Take what you need.** Let projects share individual needs
    without adopting an entire set of technologies. This includes directory
    structures, configuration in any format, and Markdown skills and rules for
@@ -501,6 +508,15 @@ the developer answers the earlier Name question can make the Author step ready
 when they reach it. If preparation is unfinished, a short, clearly indicated wait
 is preferable to an unexplained pause. Optional discovery must not hold the
 developer indefinitely or change the choices after they start selecting one.
+
+For example, a layer may be initialised in a Git repository whose configured
+GitHub remote points to an organisation. If the project already credits an
+individual in its author metadata, that direct attribution is a stronger
+suggestion than the hosting organisation. Without a declared author, the
+repository's organisation can be a more useful first suggestion than the
+developer's general Git or account identity. An organisation can host code credited
+to individuals or teams, so repository association should influence ordering,
+not remove other authors or silently decide attribution.
 
 The same author name can appear in a project declaration, Git settings, the system
 account, and GitHub, while those sources have different work or personal email

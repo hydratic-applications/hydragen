@@ -227,6 +227,17 @@ the review. No particular visual style or extra decoration is required. Preserve
 the interaction and safety rules below and the foundations' performance value;
 surface tradeoffs rather than silently demoting a goal.
 
+For contextual suggestions, follow the foundations' evidence hierarchy: explicit
+project declarations, then corroborated project context, then developer-wide
+defaults. State the field's meaning, direct versus inferred evidence, ordering and
+initial selection, fallback, and permission boundaries in the relevant design and
+specification. Preserve alternatives and explicit input; do not transfer evidence
+between unrelated fields or infer authorship from ownership. Ground decisions in
+primary sources and useful examples, distinguishing observations from statistical
+claims. Explain any justified departure in its own design rather than silently
+inventing a new ranking rule. This governs suggestion relevance, not a requirement
+to replace established Name/format defaults or build a generic scoring framework.
+
 Use clap for argument parsing and help, and cliclack for suitable guided prompts
 and interactive feedback. Not every command needs prompts or decorative output.
 Choose guided interaction, full branding, and status styling separately. Full
@@ -286,10 +297,11 @@ fixed `layer.<extension>` filename. Format is separate from
 layer manifest metadata and does not override read-time priority.
 
 Guided init offers directly declared authors from the init directory's
-`package.json`, `Cargo.toml`, and `pyproject.toml` before Git, GitHub profile, and
-local-account names, with GitHub organisation memberships last. Collect all usable
-names rather than stopping at the first source, and group names by exact equality
-after trimming surrounding whitespace, retaining all distinct source hints. Read
+`package.json`, `Cargo.toml`, and `pyproject.toml` first, then a corroborated
+repository organisation, then the established Git/GitHub-profile/local-account
+identity order, with remaining GitHub organisation memberships last. Collect all
+usable names rather than stopping at the first source, and group names by exact
+equality after trimming surrounding whitespace, retaining all distinct source hints. Read
 project declarations as data only: do not execute project tools, follow symlinks,
 search other directories, or resolve inherited or dynamic authors. Optional
 read-only GitHub requests use only `gh`'s existing authentication for the selected
@@ -300,13 +312,34 @@ Keep credentials and source/membership records out of the layer manifest. Use th
 maintained schema's author-name definition for discovered names; internal schema
 failures remain errors, not an empty discovery result. The
 [author-suggestion design](openspec/changes/archive/2026-10-20-suggest-init-author/design.md) defines
-the supported fields, complete source order, host selection, and resource limits.
+the original supported fields, source order, host selection, and resource limits;
+the contextual refinement below adds ranking evidence without new names or contacts.
+
+Repository corroboration uses only a confirmed init working-tree root (including
+supported linked worktrees), a local non-symlink `.git` file or directory, and one
+unambiguous effective `origin` fetch repository. Isolate inherited repository-routing
+environment variables for context commands without changing baseline identity
+discovery or ordinary Git configuration/includes. Read identity first; all context
+Git work shares its remaining 500 ms execution budget and existing cleanup bounds.
+Inspect NUL-framed raw origin/rewrite evidence before effective URL interpretation;
+never allow rewriting or normalization to hide credentials, controls, traversal or
+other unsafe structure. Use fixed read-only arguments without opening a transport.
+Match only already accepted organisation host/login records on the selected GitHub
+host/account, case-insensitively for identity comparison without changing metadata.
+Do not substitute `upstream`, push-only URLs, other remotes/hosts, inferred account
+types or extra API requests. Missing, unsupported, unsafe, ambiguous or unmatched
+context preserves baseline suggestions without warnings or a new wait budget.
+Keep typed ranking evidence separate from source/contact records; promote groups
+after exact-name grouping without reordering original provenance or contact pools.
+The [contextual author design](openspec/changes/prefer-contextual-init-authors/design.md)
+records the rationale, supported context, safeguards and deferred extensions.
 
 When names exist, use the native single-choice `Author (optional)` selector with
 grouped names, then `Enter another author` and `Skip`. Initially select the
-first project-declared or developer-identity name, including a project-declared
-organisation. A name supported only by GitHub membership is not evidence of
-authorship and must not be initially selected; if only such names exist, start on
+first project-declared, repository-corroborated, or developer-identity name in that
+order, including project-declared organisations. A name supported only by GitHub
+membership is not evidence of authorship and must not be initially selected;
+if only such names exist, start on
 `Enter another author`. Accepting a name retains its typed frozen group and proceeds
 to optional contacts; `Skip` omits the entire author and proceeds to Description
 without contact prompts. With no names, bypass the selector and use the same
@@ -369,8 +402,12 @@ English hint parsing: combine project files as `project metadata`, Git environme
 and configuration as `Git`, account and username fallbacks as `local account`, and
 keep `GitHub` profile and `GitHub organisation` evidence separate. Deduplicate
 display families in first-source order and join with comma-space, without a final
-`and`. Retain full detailed evidence internally and preserve membership eligibility
-independently of display deduplication. Omit public-host suffixes and account logins
+`and`. Append `GitHub remote` after the corroborated Author group's existing
+families, with the normal Enterprise-host suffix; its internal hint identifies
+`origin`, never the raw remote URL, repository path, credentials or configuration
+path. This context marker supplies no contact and must never appear in email/URL
+summaries or stored metadata. Retain full detailed evidence internally and preserve
+membership eligibility independently of display deduplication. Omit public-host suffixes and account logins
 from summaries but retain `on <host>` for Enterprise sources; keep existing unsafe
 login/host checks. Actions and completed/cancelled answers have no renderer-added
 suffixes. Preserve native wrapping/redraw and colour controls, without truncation,
@@ -390,9 +427,9 @@ use the native cliclack spinner on standard error with
 `Finding author suggestions…`, keeping Escape/Ctrl-C cancellation available
 through foreground input handling. Clear it before any next prompt or
 cancellation/error report, without a synthetic lookup-success line or timeout
-warning. Freeze the collected names and contacts together before opening Author,
-ignore late results, and stop unneeded work with owned child-process cleanup on
-timeout, cancellation, failure, or session exit.
+warning. Freeze the collected names, contacts and repository context together
+before opening Author, ignore late results, and stop unneeded work with owned
+child-process cleanup on timeout, cancellation, failure, or session exit.
 Workers must not read terminal input, render output, or modify project/identity
 files; cleanup must not introduce an unbounded foreground wait.
 Email/URL steps start no lookups, workers, spinners, or additional waits.

@@ -7,6 +7,7 @@ use hydragen::layer_manifest::schema;
 
 use super::{
     ContactField, ContactInput, Context, GitKey, GitScope, Source, normalize_candidate, process,
+    repository,
 };
 
 pub(super) fn collect(directory: &Path, context: &Context) -> Result<(), schema::Error> {
@@ -15,7 +16,9 @@ pub(super) fn collect(directory: &Path, context: &Context) -> Result<(), schema:
         |context| {
             let mut command = Command::new("git");
             command.current_dir(directory);
-            collect_git(command, context)
+            collect_git_then(command, context, |deadline| {
+                repository::collect(directory, context, deadline);
+            })
         },
         || whoami::realname().ok(),
         || whoami::username().ok(),
@@ -53,9 +56,25 @@ fn collect_with(
     collect_account(context, realname, username, environment)
 }
 
-fn collect_git(mut command: Command, context: &Context) -> Result<bool, schema::Error> {
+fn collect_git_then(
+    command: Command,
+    context: &Context,
+    repository: impl FnOnce(std::time::Instant),
+) -> Result<bool, schema::Error> {
     // The Git source guard starts here, not while project files were being read.
     let deadline = context.now() + Duration::from_millis(500);
+    if collect_git_until(command, context, deadline)? && context.now() < deadline {
+        repository(deadline);
+    }
+    // Abandoned forbids further subprocesses, not the local account fallback.
+    Ok(context.active())
+}
+
+fn collect_git_until(
+    mut command: Command,
+    context: &Context,
+    deadline: std::time::Instant,
+) -> Result<bool, schema::Error> {
     git_arguments(&mut command);
     command.env("GIT_TERMINAL_PROMPT", "0");
     match process::run(command, context, Some(deadline)) {
@@ -224,7 +243,7 @@ fn collect_account(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::fs;
     use std::io::{self, Read, Seek};
@@ -234,7 +253,10 @@ mod tests {
     // Configuration semantics must not depend on the production runner's 500ms
     // lookup or 100ms capture-cleanup budgets. Files avoid pipe/capture-thread
     // scheduling altogether; the test still bounds execution and reaps failures.
-    fn fixture_output(mut command: Command, timeout: Duration) -> io::Result<Output> {
+    pub(in crate::author_discovery) fn fixture_output(
+        mut command: Command,
+        timeout: Duration,
+    ) -> io::Result<Output> {
         let mut stdout = tempfile::tempfile()?;
         let mut stderr = tempfile::tempfile()?;
         let mut child = command
@@ -609,7 +631,11 @@ mod tests {
         }
     }
 
-    fn isolated_git(directory: &Path, home: &Path, global: &Path) -> Command {
+    pub(in crate::author_discovery) fn isolated_git(
+        directory: &Path,
+        home: &Path,
+        global: &Path,
+    ) -> Command {
         let mut command = Command::new("git");
         command
             .env_clear()
@@ -808,7 +834,9 @@ mod tests {
             command.args(["-c", "printf started > \"$LOG\"; exec /bin/sleep 30", "--"]);
             command.env("LOG", worker_log);
             let result = (|| {
-                assert!(collect_git(command, &worker_context)?);
+                assert!(collect_git_then(command, &worker_context, |_| {
+                    panic!("identity exhausted the shared Git deadline; no context may start")
+                })?);
                 collect_account(
                     &worker_context,
                     || Some("Account".into()),
@@ -842,5 +870,91 @@ mod tests {
             std::thread::yield_now();
         }
         worker.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn context_runs_after_published_identity_with_its_original_deadline_and_reaps_on_expiry() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering},
+            mpsc,
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let pid_path = directory.path().join("context-pid");
+        let base = Instant::now();
+        let elapsed = Arc::new(AtomicU64::new(0));
+        let time = elapsed.clone();
+        let context = Context::with_clock_for_tests(Arc::new(move || {
+            base + Duration::from_millis(time.load(Ordering::SeqCst))
+        }));
+        let worker_context = context.clone();
+        let worker_pid = pid_path.clone();
+        let (done, complete) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let mut identity = Command::new("/bin/sh");
+            identity.args([
+                "-c",
+                "printf 'local\\0file:fixture\\0user.name\\nIdentity\\0'",
+            ]);
+            let result = collect_git_then(identity, &worker_context, |deadline| {
+                assert_eq!(deadline, base + Duration::from_millis(500));
+                assert_eq!(
+                    worker_context.choices_for_tests().unwrap()[0].name,
+                    "Identity"
+                );
+                let mut context_command = Command::new("/bin/sh");
+                context_command.args(["-c", "printf '%s' \"$$\" > \"$PID\"; exec /bin/sleep 30"]);
+                context_command.env("PID", worker_pid);
+                assert_eq!(
+                    process::run(context_command, &worker_context, Some(deadline)),
+                    Err(process::Failure::Unavailable)
+                );
+            });
+            assert!(result.unwrap());
+            collect_account(
+                &worker_context,
+                || Some("Account".into()),
+                || Some("login".into()),
+                |_| None,
+            )
+            .unwrap();
+            done.send(()).unwrap();
+        });
+        let until = Instant::now() + Duration::from_secs(2);
+        let pid = loop {
+            if let Ok(text) = fs::read_to_string(&pid_path)
+                && let Ok(pid) = text.parse::<libc::pid_t>()
+            {
+                break pid;
+            }
+            assert!(Instant::now() < until, "context subprocess failed to start");
+            std::thread::yield_now();
+        };
+        elapsed.store(500, Ordering::SeqCst);
+        complete.recv_timeout(Duration::from_secs(2)).unwrap();
+        worker.join().unwrap();
+        assert_eq!(
+            context
+                .choices_for_tests()
+                .unwrap()
+                .iter()
+                .map(|choice| choice.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Identity", "Account", "login"]
+        );
+        let mut status = 0;
+        // SAFETY: this is the completed fixture subprocess's PID, not another child.
+        assert_eq!(
+            unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) },
+            -1
+        );
+        assert_eq!(
+            io::Error::last_os_error().raw_os_error(),
+            Some(libc::ECHILD)
+        );
+        // SAFETY: signal zero only checks existence without delivering a signal.
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+        assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
     }
 }

@@ -19,7 +19,7 @@ pub(super) fn collect(context: &Context) -> Result<(), schema::Error> {
     collect_with(context, OsStr::new("gh"), &host, |_| {})
 }
 
-fn selected_host(value: Option<OsString>) -> Option<String> {
+pub(super) fn selected_host(value: Option<OsString>) -> Option<String> {
     match value {
         None => Some("github.com".into()),
         Some(host) if host.is_empty() => Some("github.com".into()),
@@ -528,6 +528,40 @@ esac
             assert!(!format!("{choices:?}").contains("private@example.invalid"));
             assert!(!format!("{choices:?}").contains("unrequested@example.invalid"));
         }
+    }
+
+    #[test]
+    fn contextual_promotion_preserves_permission_safe_membership_and_contact_evidence() {
+        use serde_json::json;
+        let (baseline, log) = collect_responses_with_headers(
+            json!({"login":"operator","name":"Operator","email":"private@example.invalid"}),
+            json!({"data":{"viewer":{"login":"operator","email":"unrequested@example.invalid","organizations":{"nodes":[
+                {"login":"team","name":"Team","email":"public-team@example.invalid","websiteUrl":"https://team.invalid"}
+            ],"pageInfo":{"hasNextPage":false}}}}}),
+            "github.com",
+            "HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo, read:org\r\n\r\n",
+            true,
+        );
+        let ranked = super::super::contextual_choices(
+            baseline
+                .iter()
+                .flat_map(|choice| choice.records.clone())
+                .collect(),
+            Some(super::super::repository::Origin::for_tests(
+                "github.com",
+                "TEAM",
+            )),
+        );
+        assert_eq!(ranked[0].name, "Team");
+        assert!(ranked[0].eligible);
+        assert_eq!(ranked[0].summary, "GitHub organisation, GitHub remote");
+        assert_eq!(ranked[0].emails, baseline[1].emails);
+        assert_eq!(ranked[0].urls, baseline[1].urls);
+        assert!(ranked[1].emails.is_empty());
+        assert!(!format!("{ranked:?}").contains("private@example.invalid"));
+        assert!(!format!("{ranked:?}").contains("unrequested@example.invalid"));
+        assert_eq!(log.lines().count(), 2);
+        assert!(!log.contains("viewer { login email"));
     }
 
     #[test]

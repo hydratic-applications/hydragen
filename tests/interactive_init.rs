@@ -261,6 +261,7 @@ struct Session {
     finished: bool,
     cols: usize,
     rows: usize,
+    spawned_at: std::time::SystemTime,
 }
 
 impl Session {
@@ -410,6 +411,7 @@ esac",
             })
         })
         .collect();
+        let spawned_at = std::time::SystemTime::now();
         let child = terminal.slave.spawn_command(command).unwrap();
         drop(terminal.slave);
         Self {
@@ -427,6 +429,7 @@ esac",
             finished: false,
             cols: usize::from(size.cols),
             rows: usize::from(size.rows),
+            spawned_at,
         }
     }
 
@@ -873,6 +876,53 @@ esac",
     fn evidence(&self, label: &str) {
         if let Some(directory) = std::env::var_os("HYDRAGEN_OPERATION_EVIDENCE") {
             fs::create_dir_all(&directory).unwrap();
+            if std::env::var_os("HYDRAGEN_CONTEXT_TRACE").is_some() {
+                let mut times = vec![
+                    (
+                        "terminal-child-spawn",
+                        self.spawned_at
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap()
+                            .as_nanos()
+                            .to_string(),
+                    ),
+                    (
+                        "evidence-capture",
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap()
+                            .as_nanos()
+                            .to_string(),
+                    ),
+                ];
+                for name in [
+                    "git-trace.json",
+                    "git-calls",
+                    "gh-calls",
+                    "git-environment",
+                    "identity-pid",
+                    "context-pid",
+                ] {
+                    if let Ok(bytes) = fs::read(self.identity.path().join(name)) {
+                        let modified = fs::metadata(self.identity.path().join(name))
+                            .unwrap()
+                            .modified()
+                            .unwrap()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap()
+                            .as_nanos()
+                            .to_string();
+                        times.push((name, modified));
+                        fs::write(Path::new(&directory).join(format!("{label}.{name}")), bytes)
+                            .unwrap();
+                    }
+                }
+                fs::write(
+                    Path::new(&directory).join(format!("{label}.fixture-times.json")),
+                    serde_json::to_vec_pretty(&times).unwrap(),
+                )
+                .unwrap();
+            }
             for (stream, bytes) in [("stdout", &self.stdout), ("stderr", &self.stderr)] {
                 let base = Path::new(&directory).join(format!("{label}.{stream}"));
                 fs::write(base.with_extension(format!("{stream}.ansi.txt")), bytes).unwrap();
@@ -1317,6 +1367,880 @@ fn finish_after_author(session: &mut Session, directory: &Path) {
     session.choose_format(directory, LayerManifestFormat::Yaml);
     assert!(session.finish().success());
     session.assert_guided_success(directory, LayerManifestFormat::Yaml);
+}
+
+fn contextual_identity(host: &str, scopes: Option<&str>) -> IdentityFixture {
+    let identity = IdentityFixture::new().with_github_host(host);
+    identity.github_with_scopes(
+        json!({"name":"Fixture GitHub person","login":"fixture-person","email":"private-rest@example.invalid"}),
+        json!({"data":{"viewer":{"login":"fixture-person","organizations":{
+            "nodes":[
+                {"name":"Context organisation","login":"context-org","email":"team@example.invalid","websiteUrl":"https://team.example.invalid","url":format!("https://{host}/context-org")},
+                {"name":"Z unrelated organisation","login":"unrelated-org"}
+            ],
+            "pageInfo":{"hasNextPage":false,"endCursor":null}
+        }}}}),
+        scopes,
+    );
+    identity
+}
+
+fn assert_context_request_boundary(identity: &IdentityFixture, host: &str) {
+    let calls = identity.calls("gh");
+    assert_eq!(calls.lines().count(), 2, "{calls}");
+    assert!(
+        calls
+            .lines()
+            .all(|line| line.starts_with(&format!("api --hostname {host} "))),
+        "{calls}"
+    );
+    assert!(
+        calls.contains("user --include") && calls.contains("graphql"),
+        "{calls}"
+    );
+    for forbidden in ["auth ", "repos/", "orgs/", "user/emails"] {
+        assert!(!calls.contains(forbidden), "{calls}");
+    }
+    identity.assert_read_only_git();
+}
+
+#[test]
+fn contextual_organisation_rows_and_contacts_stay_stable_at_review_widths() {
+    let host = "context-abcdefghijklmnopqrstuvwxyz.enterprise.example";
+    for cols in [40, 60, 80] {
+        for (term, colour) in [
+            ("xterm-256color", true),
+            ("xterm-256color", false),
+            ("dumb", false),
+        ] {
+            let directory = tempdir().unwrap();
+            let identity = contextual_identity(host, Some("read:user"));
+            let remote = format!("git@{host}:context-org/repository-path-not-for-display.git");
+            identity.repository(directory.path(), &[&remote]);
+            identity.git_config(directory.path(), "author.name", DEFAULT_AUTHOR);
+            identity.git_config(directory.path(), "author.email", "operator@example.invalid");
+            identity.git_config(directory.path(), "user.name", "Context organisation");
+            identity.git_config(directory.path(), "user.email", "first@example.invalid");
+            identity.git_config(directory.path(), "user.email", "second@example.invalid");
+            let config = fs::read(directory.path().join(".git/config")).unwrap();
+            let mut session = Session::with_settings(
+                directory.path(),
+                &["init"],
+                None,
+                None,
+                TerminalSettings {
+                    cols,
+                    rows: 40,
+                    term,
+                    colour: Some(colour),
+                    identity: Some(identity),
+                    ..Default::default()
+                },
+            );
+            session.wait_for("Name");
+            let layer_name = directory.path().file_name().unwrap().to_str().unwrap();
+            session.wait_for(layer_name);
+            session.send(b"\r");
+            let initial = session.author_frame();
+            session.evidence(&format!("context-author-active-{cols}-{term}-{colour}"));
+            let detail = format!("Git, GitHub organisation on {host}, GitHub remote on {host}");
+            assert_eq!(
+                focused_author(&initial),
+                ("Context organisation", true),
+                "{initial}"
+            );
+            assert_eq!(author_detail(&initial), detail);
+            let rows = author_rows(&initial);
+            assert!(
+                rows[0].starts_with("Context organisation") && rows[1].starts_with(DEFAULT_AUTHOR),
+                "{initial}"
+            );
+            let initial_screen = author_screen(&session.screen()).replace('●', "○");
+            assert!(
+                initial_screen
+                    .split_whitespace()
+                    .collect::<String>()
+                    .contains(&detail.split_whitespace().collect::<String>()),
+                "wrapped context source is missing: {initial_screen}"
+            );
+            // The native picker shows at most seven logical rows. Compare
+            // physical wrapping while the visible rows are the same, then
+            // navigate the remaining alternatives/actions through scrolling.
+            let moved = session.focus_author(DEFAULT_AUTHOR, false);
+            assert_eq!(author_rows(&moved), rows);
+            assert_eq!(
+                author_screen(&session.screen()).replace('●', "○"),
+                initial_screen
+            );
+            let moved = session.focus_author("Context organisation", false);
+            assert_eq!(author_rows(&moved), rows);
+            assert_eq!(
+                author_screen(&session.screen()).replace('●', "○"),
+                initial_screen
+            );
+            for (label, action) in [
+                (DEFAULT_AUTHOR, false),
+                ("Fixture GitHub person", false),
+                ("Z unrelated organisation", false),
+                ("Enter another author", true),
+                ("Skip", true),
+                ("Context organisation", false),
+            ] {
+                let frame = session.focus_author(label, action);
+                assert_eq!(focused_author(&frame), (label, !action), "{frame}");
+                for row in author_rows(&frame) {
+                    if let Some(previous) = rows.iter().find(|previous| {
+                        previous
+                            .split_once(" (")
+                            .map_or(**previous, |(name, _)| name)
+                            == row.split_once(" (").map_or(row, |(name, _)| name)
+                    }) {
+                        assert_eq!(
+                            row, *previous,
+                            "source text changed during native scrolling: {frame}"
+                        );
+                    }
+                }
+                if action {
+                    assert_eq!(author_detail(&frame), "");
+                }
+            }
+            if colour {
+                assert_style(&session.stderr, " (Git, GitHub organisation", |style| {
+                    style.dim && !style.bold && style.foreground.is_none()
+                });
+            }
+            assert_no_layer_manifests(directory.path());
+            let checkpoint = session.stderr.len();
+            session.send(b"\r");
+            let email = session.contact_frame_since(checkpoint, "Author email (optional)");
+            assert_eq!(
+                author_rows(&email),
+                [
+                    "second@example.invalid (Git)",
+                    "first@example.invalid (Git)",
+                    &format!("team@example.invalid (GitHub organisation on {host})"),
+                    "Enter another email",
+                    "Skip"
+                ]
+            );
+            for forbidden in [
+                "GitHub remote",
+                "operator@example.invalid",
+                "private-rest@example.invalid",
+                "repository-path-not-for-display",
+            ] {
+                assert!(!email.contains(forbidden), "{email}");
+            }
+            let initial_email =
+                selector_screen(&session.screen(), "Author email (optional)").replace('●', "○");
+            for label in [
+                "first@example.invalid",
+                "team@example.invalid",
+                "Enter another email",
+                "Skip",
+            ] {
+                let frame = session.focus_contact("Author email (optional)", label);
+                assert_eq!(author_rows(&frame), author_rows(&email));
+                assert_eq!(
+                    selector_screen(&session.screen(), "Author email (optional)").replace('●', "○"),
+                    initial_email
+                );
+            }
+            // Neither omitting email nor entering an unrelated custom address
+            // may filter the organisation's URL evidence.
+            let checkpoint = if cols == 60 {
+                session.focus_contact("Author email (optional)", "Enter another email");
+                let checkpoint = session.stderr.len();
+                session.send(b"\r");
+                let custom = session.contact_frame_since(checkpoint, "Author email (optional)");
+                assert!(
+                    !custom.contains('●') && !custom.contains("@example.invalid"),
+                    "{custom}"
+                );
+                let checkpoint = session.stderr.len();
+                session.send(b"custom@example.invalid\r");
+                checkpoint
+            } else {
+                let checkpoint = session.stderr.len();
+                session.send(b"\r");
+                checkpoint
+            };
+            let url = session.contact_frame_since(checkpoint, "Author URL (optional)");
+            assert_eq!(
+                author_rows(&url),
+                [
+                    format!("https://team.example.invalid (GitHub organisation on {host})"),
+                    format!("https://{host}/context-org (GitHub organisation on {host})"),
+                    "Enter another URL".into(),
+                    "Skip".into()
+                ]
+            );
+            assert!(
+                !url.contains("GitHub remote") && !url.contains("repository-path-not-for-display"),
+                "{url}"
+            );
+            session.evidence(&format!("context-url-active-{cols}-{term}-{colour}"));
+            let checkpoint = session.stderr.len();
+            session.send(b"\r");
+            session.wait_for_frame_since(checkpoint, "◆", "Description (optional)", "");
+            finish_after_author(&mut session, directory.path());
+            let mut expected = json!({"name":layer_name,"author":{"name":"Context organisation","url":"https://team.example.invalid"}});
+            if cols == 60 {
+                expected["author"]["email"] = json!("custom@example.invalid");
+            }
+            assert_eq!(layer_manifest(directory.path()), expected);
+            assert_eq!(
+                fs::read(directory.path().join(".git/config")).unwrap(),
+                config
+            );
+            let text = visible_text(&session.stderr);
+            for forbidden in [
+                remote.as_str(),
+                "repository-path-not-for-display",
+                "private-rest@example.invalid",
+            ] {
+                assert!(!text.contains(forbidden), "{text}");
+            }
+            let summary = author_summary(&text);
+            assert!(
+                summary.contains("Context organisation") && !summary.contains("GitHub"),
+                "{summary}"
+            );
+            let format = text.rsplit_once("◆  Layer manifest format").unwrap().1;
+            assert!(
+                !format.contains("GitHub") && format.contains("yaml"),
+                "{format}"
+            );
+            if !colour {
+                assert_no_sgr(&session.stderr);
+            }
+            assert_context_request_boundary(&session.identity, host);
+            session.evidence(&format!("context-complete-{cols}-{term}-{colour}"));
+        }
+    }
+}
+
+#[test]
+fn contextual_ranking_preserves_declared_individual_and_team_order_and_other_selection() {
+    for cols in [40, 60, 80] {
+        for declared in [
+            "Declared individual",
+            "Declared team",
+            "Context organisation",
+        ] {
+            let directory = tempdir().unwrap();
+            let identity = contextual_identity("github.com", Some("read:user"));
+            identity.repository(
+                directory.path(),
+                &["https://github.com/context-org/private-repository-canary.git"],
+            );
+            let package = json!({"name":"not-the-layer-name","author":{"name":declared,"email":"declared@example.invalid"}}).to_string();
+            fs::write(directory.path().join("package.json"), &package).unwrap();
+            fs::write(
+                directory.path().join("Cargo.toml"),
+                "[package]\nauthors = ['Second declared author', 'Third declared author']\n",
+            )
+            .unwrap();
+            let mut session = Session::with_settings(
+                directory.path(),
+                &["init"],
+                None,
+                None,
+                TerminalSettings {
+                    cols,
+                    rows: 32,
+                    identity: Some(identity),
+                    ..Default::default()
+                },
+            );
+            session.wait_for("Name");
+            session.send(b"\r");
+            let initial = session.author_frame();
+            session.evidence(&format!("context-declared-active-{cols}-{declared}"));
+            assert_eq!(focused_author(&initial), (declared, true), "{initial}");
+            let rows = author_rows(&initial);
+            assert!(
+                rows[0].starts_with(declared)
+                    && rows[1].starts_with("Second declared author")
+                    && rows[2].starts_with("Third declared author"),
+                "{initial}"
+            );
+            let organisation = session.focus_author("Context organisation", false);
+            session.evidence(&format!("context-declared-organisation-{cols}-{declared}"));
+            assert_eq!(
+                organisation.matches("Context organisation (").count(),
+                1,
+                "{organisation}"
+            );
+            assert!(
+                author_detail(&organisation).ends_with("GitHub organisation, GitHub remote"),
+                "{organisation}"
+            );
+            if declared != "Context organisation" {
+                assert!(rows[3].starts_with("Context organisation"), "{initial}");
+            }
+            // A promoted default never prevents choosing an unrelated identity.
+            session.choose_author(DEFAULT_AUTHOR, false);
+            finish_after_author(&mut session, directory.path());
+            let layer_name = directory.path().file_name().unwrap().to_str().unwrap();
+            assert_eq!(
+                layer_manifest(directory.path()),
+                json!({"name":layer_name,"author":{"name":DEFAULT_AUTHOR}})
+            );
+            assert_eq!(
+                fs::read_to_string(directory.path().join("package.json")).unwrap(),
+                package
+            );
+            assert_context_request_boundary(&session.identity, "github.com");
+            session.evidence(&format!("context-declared-{cols}-{declared}"));
+        }
+    }
+}
+
+#[test]
+fn context_promotion_survives_missing_or_insufficient_optional_viewer_email_scope() {
+    for scopes in [None, Some("admin:public_key, gist, read:org, repo")] {
+        let directory = tempdir().unwrap();
+        let identity = contextual_identity("github.com", scopes);
+        identity.repository(
+            directory.path(),
+            &["git@github.com:context-org/scope-regression.git"],
+        );
+        fs::write(identity.path().join("reject-viewer-email"), "").unwrap();
+        let mut session = Session::with_settings(
+            directory.path(),
+            &["init"],
+            None,
+            None,
+            TerminalSettings {
+                identity: Some(identity),
+                ..Default::default()
+            },
+        );
+        session.wait_for("Name");
+        session.send(b"example\r");
+        let frame = session.author_frame();
+        session.evidence(if scopes.is_some() {
+            "context-scope-active-insufficient"
+        } else {
+            "context-scope-active-missing"
+        });
+        assert_eq!(
+            focused_author(&frame),
+            ("Context organisation", true),
+            "{frame}\nScopes: {scopes:?}\nGit calls: {}\nGitHub calls: {}",
+            session.identity.calls("git"),
+            session.identity.calls("gh")
+        );
+        assert_eq!(author_detail(&frame), "GitHub organisation, GitHub remote");
+        let checkpoint = session.stderr.len();
+        session.send(b"\r");
+        let email = session.contact_frame_since(checkpoint, "Author email (optional)");
+        assert!(
+            email.contains("team@example.invalid (GitHub organisation)"),
+            "{email}"
+        );
+        assert!(
+            !email.contains("private-rest@example.invalid") && !email.contains("GitHub remote")
+        );
+        let checkpoint = session.stderr.len();
+        session.send(b"\r");
+        session.contact_frame_since(checkpoint, "Author URL (optional)");
+        session.focus_contact("Author URL (optional)", "Skip");
+        let checkpoint = session.stderr.len();
+        session.send(b"\r");
+        session.wait_for_frame_since(checkpoint, "◆", "Description (optional)", "");
+        finish_after_author(&mut session, directory.path());
+        assert_eq!(
+            layer_manifest(directory.path()),
+            json!({"name":"example","author":{"name":"Context organisation","email":"team@example.invalid"}})
+        );
+        assert_context_request_boundary(&session.identity, "github.com");
+        assert!(
+            !session
+                .identity
+                .calls("gh")
+                .contains("viewer { login email")
+        );
+        session.evidence(if scopes.is_some() {
+            "context-promotion-insufficient-email-scope"
+        } else {
+            "context-promotion-missing-email-scope"
+        });
+    }
+}
+
+#[test]
+fn unsupported_ambiguous_unmatched_and_personal_fork_context_stays_neutral() {
+    for origins in [
+        vec![],
+        vec!["git@github.com:fixture-person/personal-fork.git"],
+        vec![
+            "https://github.com/context-org/one.git",
+            "https://github.com/context-org/two.git",
+        ],
+        vec!["https://github.com/nonmember-org/repository.git"],
+        vec!["git@ssh-alias:context-org/repository.git"],
+        vec!["https://different.example/context-org/repository.git"],
+        vec!["https://credential-user:credential-password@github.com/context-org/repository.git"],
+        vec!["https://github.com/context-org/repository.git?secret-query-canary"],
+        vec!["https://github.com/context-org/../repository.git"],
+        vec!["https://github.com/context-org/repo%2fsitory.git"],
+        vec!["ext::sh -c 'touch executed-remote-canary'"],
+        vec!["https://github.com/context-org/one.git\nhttps://github.com/context-org/two.git"],
+    ] {
+        let directory = tempdir().unwrap();
+        let identity = contextual_identity("github.com", Some("read:user"));
+        identity.repository(directory.path(), &origins);
+        identity.git_config(
+            directory.path(),
+            "remote.upstream.url",
+            "https://github.com/context-org/upstream-not-for-display.git",
+        );
+        identity.git_config(
+            directory.path(),
+            "remote.origin.pushurl",
+            "https://github.com/context-org/push-only-not-for-display.git",
+        );
+        let mut session = Session::with_settings(
+            directory.path(),
+            &["init"],
+            None,
+            None,
+            TerminalSettings {
+                identity: Some(identity),
+                ..Default::default()
+            },
+        );
+        session.wait_for("Name");
+        session.send(b"example\r");
+        let frame = session.author_frame();
+        assert_eq!(
+            focused_author(&frame),
+            (DEFAULT_AUTHOR, true),
+            "{origins:?}: {frame}"
+        );
+        let organisation = session.focus_author("Context organisation", false);
+        assert_eq!(
+            author_detail(&organisation),
+            "GitHub organisation",
+            "{origins:?}: {organisation}"
+        );
+        session.skip_author();
+        finish_after_author(&mut session, directory.path());
+        assert_eq!(layer_manifest(directory.path()), json!({"name":"example"}));
+        let text = visible_text(&session.stderr);
+        for forbidden in [
+            "GitHub remote",
+            "Warning:",
+            "credential-user",
+            "credential-password",
+            "secret-query-canary",
+            "upstream-not-for-display",
+            "push-only-not-for-display",
+            "executed-remote-canary",
+        ] {
+            assert!(!text.contains(forbidden), "{origins:?}: {text}");
+        }
+        assert!(!directory.path().join("executed-remote-canary").exists());
+        assert_context_request_boundary(&session.identity, "github.com");
+    }
+}
+
+#[test]
+fn effective_origin_equivalence_linked_roots_and_global_nonrepository_context_use_real_git() {
+    for mode in [
+        "effective-url",
+        "equivalent-urls",
+        "linked-worktree",
+        "global-only",
+        "no-gh",
+    ] {
+        let directory = tempdir().unwrap();
+        let identity = contextual_identity("github.com", Some("read:user"));
+        let linked = directory.path().join("linked-root");
+        let target: &Path = if mode == "linked-worktree" {
+            &linked
+        } else {
+            directory.path()
+        };
+        match mode {
+            "global-only" => identity.global_git_config(
+                "remote.origin.url",
+                "https://github.com/context-org/global-not-for-display.git",
+            ),
+            "effective-url" => {
+                identity.repository(
+                    directory.path(),
+                    &["context-shortcut:context-org/effective-repository.git"],
+                );
+                identity
+                    .global_git_config("url.https://github.com/.insteadOf", "context-shortcut:");
+            }
+            "equivalent-urls" => identity.repository(
+                directory.path(),
+                &[
+                    "https://GITHUB.com/CONTEXT-ORG/equivalent.git",
+                    "git@github.com:context-org/equivalent.git",
+                    "ssh://git@github.com/context-org/equivalent",
+                ],
+            ),
+            _ => identity.repository(
+                directory.path(),
+                &["https://github.com/context-org/context-repository.git"],
+            ),
+        }
+        if mode == "linked-worktree" {
+            identity.linked_worktree(directory.path(), &linked);
+        }
+        if mode == "no-gh" {
+            fs::remove_file(identity.path().join("bin/gh")).unwrap();
+        }
+        let mut session = Session::with_settings(
+            target,
+            &["init"],
+            None,
+            None,
+            TerminalSettings {
+                identity: Some(identity),
+                ..Default::default()
+            },
+        );
+        session.wait_for("Name");
+        session.send(b"example\r");
+        let frame = session.author_frame();
+        let promoted = !matches!(mode, "global-only" | "no-gh");
+        assert_eq!(
+            focused_author(&frame),
+            (
+                if promoted {
+                    "Context organisation"
+                } else {
+                    DEFAULT_AUTHOR
+                },
+                true
+            ),
+            "{mode}: {frame}"
+        );
+        assert_eq!(frame.contains("GitHub remote"), promoted, "{mode}: {frame}");
+        session.skip_author();
+        finish_after_author(&mut session, target);
+        assert_eq!(layer_manifest(target), json!({"name":"example"}));
+        session.identity.assert_read_only_git();
+        if mode != "no-gh" {
+            assert_context_request_boundary(&session.identity, "github.com");
+        } else {
+            assert_eq!(session.identity.calls("gh"), "");
+        }
+    }
+}
+
+#[test]
+fn contextual_custom_author_does_not_recover_group_contacts_and_cancellation_stays_safe() {
+    for cancel in [false, true] {
+        let directory = tempdir().unwrap();
+        let identity = contextual_identity("github.com", Some("read:user"));
+        identity.repository(
+            directory.path(),
+            &["https://github.com/context-org/custom-repository.git"],
+        );
+        let mut session = Session::with_settings(
+            directory.path(),
+            &["init"],
+            None,
+            None,
+            TerminalSettings {
+                identity: Some(identity),
+                ..Default::default()
+            },
+        );
+        session.wait_for("Name");
+        session.send(b"example\r");
+        session.author_frame();
+        if cancel {
+            session.send(b"\x1b");
+            assert!(!session.finish().success());
+            assert_no_layer_manifests(directory.path());
+            let text = visible_text(&session.stderr);
+            assert_eq!(text.matches("No files were changed").count(), 1, "{text}");
+            assert!(!session.screen().contains("GitHub remote"));
+        } else {
+            session.custom_author();
+            let checkpoint = session.stderr.len();
+            session.send(b"Context organisation\r");
+            let email = session.contact_frame_since(checkpoint, "Author email (optional)");
+            assert!(
+                !email.contains('●') && !email.contains("team@example.invalid"),
+                "{email}"
+            );
+            let checkpoint = session.stderr.len();
+            session.send(b"\r");
+            let url = session.contact_frame_since(checkpoint, "Author URL (optional)");
+            assert!(!url.contains('●') && !url.contains("https://"), "{url}");
+            let checkpoint = session.stderr.len();
+            session.send(b"\r");
+            session.wait_for_frame_since(checkpoint, "◆", "Description (optional)", "");
+            finish_after_author(&mut session, directory.path());
+            assert_eq!(
+                layer_manifest(directory.path()),
+                json!({"name":"example","author":{"name":"Context organisation"}})
+            );
+        }
+        assert_context_request_boundary(&session.identity, "github.com");
+    }
+}
+
+#[test]
+fn slow_context_keeps_name_early_freezes_fallback_and_cleans_up_on_timeout_or_cancel() {
+    for cancel in [false, true] {
+        let directory = tempdir().unwrap();
+        let identity = contextual_identity("github.com", Some("read:user"));
+        identity.repository(
+            directory.path(),
+            &["https://github.com/context-org/slow-repository.git"],
+        );
+        identity.delay_git("identity", "0.15");
+        identity.delay_git("context", "3");
+        let started = Instant::now();
+        let mut session = Session::with_settings(
+            directory.path(),
+            &["init"],
+            None,
+            None,
+            TerminalSettings {
+                identity: Some(identity),
+                ..Default::default()
+            },
+        );
+        session.wait_for_frame_since(0, "◆", "Name", "");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "Name waited for optional context"
+        );
+        let pid_path = session.identity.path().join("context-pid");
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !pid_path.exists() {
+            if Instant::now() >= deadline {
+                session.evidence("context-slow-startup-failed");
+                panic!(
+                    "optional context never started: {}",
+                    session.identity.calls("git")
+                );
+            }
+            session.receive(Duration::from_millis(5));
+        }
+        if cancel {
+            session.send(b"\x03");
+            assert!(!session.finish().success());
+            assert_no_layer_manifests(directory.path());
+        } else {
+            let needed = Instant::now();
+            session.send(b"example\r");
+            let initial = session.author_frame();
+            assert!(
+                needed.elapsed() < Duration::from_secs(1),
+                "context introduced a new wait budget"
+            );
+            assert_eq!(
+                focused_author(&initial),
+                (DEFAULT_AUTHOR, true),
+                "{initial}"
+            );
+            assert!(!initial.contains("GitHub remote"), "{initial}");
+            // A timed-out child cannot later move the frozen list or focus.
+            let frozen = author_screen(&session.screen()).to_owned();
+            let until = Instant::now() + Duration::from_millis(600);
+            while Instant::now() < until {
+                session.receive(Duration::from_millis(10));
+            }
+            assert_eq!(author_screen(&session.screen()), frozen);
+            session.skip_author();
+            finish_after_author(&mut session, directory.path());
+        }
+        let pid: i32 = fs::read_to_string(pid_path)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            // SAFETY: signal zero only observes this fixture-owned child PID.
+            if unsafe { libc::kill(pid, 0) } == -1 {
+                assert_eq!(
+                    std::io::Error::last_os_error().raw_os_error(),
+                    Some(libc::ESRCH)
+                );
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "context child {pid} survived cancellation/timeout"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        session.identity.assert_read_only_git();
+        let text = visible_text(&session.stderr);
+        assert!(
+            !text.contains("Warning:") && !text.contains("slow-repository"),
+            "{text}"
+        );
+        session.evidence(if cancel {
+            "context-background-cancel"
+        } else {
+            "context-background-timeout"
+        });
+    }
+}
+
+#[test]
+fn promoted_context_keeps_long_membership_lists_and_plain_actions_navigable() {
+    for cols in [40, 60, 80] {
+        let directory = tempdir().unwrap();
+        let mut organisations = vec![json!({"name":"Context organisation","login":"context-org"})];
+        organisations.extend((0..32).map(|index| json!({"name":format!("Z organisation {index:02}"),"login":format!("org-{index:02}")})));
+        let identity = github_fixture(json!(organisations));
+        identity.repository(
+            directory.path(),
+            &["git@github.com:context-org/scroll-repository.git"],
+        );
+        let mut session = Session::with_settings(
+            directory.path(),
+            &["init"],
+            None,
+            None,
+            TerminalSettings {
+                cols,
+                rows: 12,
+                identity: Some(identity),
+                ..Default::default()
+            },
+        );
+        session.wait_for("Name");
+        session.send(b"example\r");
+        let initial = session.author_frame();
+        assert_eq!(focused_author(&initial), ("Context organisation", true));
+        assert_eq!(
+            author_detail(&initial),
+            "GitHub organisation, GitHub remote"
+        );
+        for index in 0..32 {
+            let label = format!("Z organisation {index:02}");
+            let frame = session.focus_author(&label, false);
+            assert_eq!(focused_author(&frame), (label.as_str(), true), "{frame}");
+            assert_eq!(author_detail(&frame), "GitHub organisation");
+        }
+        for label in ["Enter another author", "Skip"] {
+            let frame = session.focus_author(label, true);
+            assert_eq!(focused_author(&frame), (label, false));
+            assert_eq!(author_detail(&frame), "");
+        }
+        session.choose_author("Z organisation 31", false);
+        finish_after_author(&mut session, directory.path());
+        assert_eq!(
+            layer_manifest(directory.path()),
+            json!({"name":"example","author":{"name":"Z organisation 31"}})
+        );
+        assert_context_request_boundary(&session.identity, "github.com");
+        session.evidence(&format!("context-native-scrolling-{cols}"));
+    }
+}
+
+#[test]
+fn terminal_excluded_routes_do_not_inspect_context_after_static_repository_preflight() {
+    for route in [
+        "name",
+        "author",
+        "format",
+        "non-interactive",
+        "ci",
+        "stdin",
+        "stdout",
+        "stderr",
+        "help",
+        "version",
+        "usage",
+        "occupied",
+        "invalid-default",
+    ] {
+        let sandbox = tempdir().unwrap();
+        let directory = sandbox.path().join(if route == "invalid-default" {
+            "Invalid Default"
+        } else {
+            "valid-layer"
+        });
+        fs::create_dir(&directory).unwrap();
+        let identity = contextual_identity("github.com", Some("read:user"));
+        identity.repository(
+            &directory,
+            &["https://github.com/context-org/excluded-repository.git"],
+        );
+        let config = fs::read(directory.join(".git/config")).unwrap();
+        if route == "occupied" {
+            fs::write(directory.join("layer.yaml"), "keep occupied bytes\n").unwrap();
+        }
+        let capture = sandbox.path().join("capture");
+        let arguments: &[&str] = match route {
+            "name" => &["init", "--name", "explicit"],
+            "author" => &["init", "--author", "Explicit author"],
+            "format" => &["init", "--format", "yaml"],
+            "non-interactive" => &["init", "--non-interactive"],
+            "help" => &["init", "--help"],
+            "version" => &["--version"],
+            "usage" => &["init", "--unknown"],
+            _ => &["init"],
+        };
+        let redirected = matches!(route, "stdin" | "stdout" | "stderr");
+        let mut session = Session::with_settings(
+            &directory,
+            arguments,
+            (route == "ci").then_some("true"),
+            redirected.then_some((route, capture.as_path())),
+            TerminalSettings {
+                identity: Some(identity),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            session.finish().success(),
+            !matches!(route, "usage" | "occupied" | "invalid-default"),
+            "{route}"
+        );
+        session.assert_no_prompts();
+        assert_eq!(
+            session.identity.calls("git"),
+            "",
+            "{route}: Git context/identity ran on an excluded route"
+        );
+        assert_eq!(
+            session.identity.calls("gh"),
+            "",
+            "{route}: GitHub ran on an excluded route"
+        );
+        assert_eq!(fs::read(directory.join(".git/config")).unwrap(), config);
+        if matches!(route, "usage" | "help" | "version" | "invalid-default") {
+            assert_no_layer_manifests(&directory);
+        } else if route == "occupied" {
+            assert_eq!(
+                fs::read_to_string(directory.join("layer.yaml")).unwrap(),
+                "keep occupied bytes\n"
+            );
+        } else {
+            let value = layer_manifest(&directory);
+            assert_eq!(
+                value["name"],
+                if route == "name" {
+                    "explicit"
+                } else {
+                    "valid-layer"
+                }
+            );
+            if route != "author" {
+                assert!(value.get("author").is_none(), "{value}");
+            }
+        }
+        session.evidence(&format!("context-excluded-{route}"));
+    }
 }
 
 #[test]

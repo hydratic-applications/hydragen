@@ -630,6 +630,133 @@ fn nested_git_locations_fail_preflight_without_source_processes_or_changes() {
     }
 }
 
+#[test]
+fn excluded_routes_with_an_origin_marker_never_start_repository_context_processes() {
+    // This marker deliberately exercises the existing static location preflight,
+    // not Git's working-tree validation. An excluded route must not ask Git to
+    // validate roots or read effective remotes at all. The executable canaries
+    // count processes, not arbitrary file reads or platform account APIs.
+    for (arguments, ci, occupied, success, created) in [
+        (
+            vec!["init", "--name", "explicit"],
+            "false",
+            false,
+            true,
+            true,
+        ),
+        (
+            vec!["init", "--author", "Explicit team"],
+            "false",
+            false,
+            true,
+            true,
+        ),
+        (
+            vec![
+                "init",
+                "--author",
+                "Explicit team",
+                "--author-email",
+                "team@example.invalid",
+            ],
+            "false",
+            false,
+            true,
+            true,
+        ),
+        (
+            vec![
+                "init",
+                "--author",
+                "Explicit team",
+                "--author-url",
+                "https://team.example.invalid",
+            ],
+            "false",
+            false,
+            true,
+            true,
+        ),
+        (
+            vec!["init", "--description", "Explicit description"],
+            "false",
+            false,
+            true,
+            true,
+        ),
+        (vec!["init", "--format", "yaml"], "false", false, true, true),
+        (
+            vec!["--non-interactive", "init"],
+            "false",
+            false,
+            true,
+            true,
+        ),
+        (vec!["init"], "true", false, true, true),
+        (vec!["init"], "false", false, true, true),
+        (vec!["--help"], "false", false, true, false),
+        (vec!["init", "--help"], "false", true, true, false),
+        (vec!["--version"], "false", false, true, false),
+        (vec!["init", "--unknown"], "false", false, false, false),
+        (
+            vec!["init", "--format", "invalid"],
+            "false",
+            false,
+            false,
+            false,
+        ),
+        (vec!["init"], "false", true, false, false),
+    ] {
+        let fixture = Fixture::new();
+        fs::create_dir(fixture.target.join(".git")).unwrap();
+        fs::write(fixture.target.join(".git/config"), "[remote \"origin\"]\nurl = https://context-user:context-secret@github.com/context-org/private-repository.git\n").unwrap();
+        if occupied {
+            fs::write(
+                fixture.target.join("layer.yaml"),
+                b"occupied, not parsed \xff",
+            )
+            .unwrap();
+        }
+        let before = snapshot(&fixture.target);
+        let output = captured_output(fixture.command().env("CI", ci).args(&arguments));
+        assert_eq!(
+            output.status.success(),
+            success,
+            "{arguments:?}: {output:?}"
+        );
+        fixture.assert_no_source_processes(&output);
+        for bytes in [&output.stdout, &output.stderr] {
+            let text = String::from_utf8_lossy(bytes);
+            for forbidden in [
+                "context-user",
+                "context-secret",
+                "private-repository",
+                "GitHub remote",
+            ] {
+                assert!(!text.contains(forbidden), "{arguments:?}: {text}");
+            }
+        }
+        let mut after = snapshot(&fixture.target);
+        if created {
+            assert!(after.remove(Path::new("layer.yaml")).is_some());
+            let text = fs::read_to_string(fixture.target.join("layer.yaml")).unwrap();
+            let value: Value = serde_saphyr::from_str(&text).unwrap();
+            assert_eq!(
+                value.get("name").and_then(Value::as_str),
+                Some(if arguments.contains(&"--name") {
+                    "explicit"
+                } else {
+                    "existing-project"
+                })
+            );
+            if !arguments.contains(&"--author") {
+                assert!(value.get("author").is_none(), "{value}");
+            }
+        }
+        assert_eq!(after, before);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn repository_marker_inspection_failure_does_not_start_discovery() {
