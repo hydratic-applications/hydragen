@@ -107,6 +107,18 @@ useful choice over existing approaches.
    in guided or long-running terminal sessions, while routine one-shot actions
    should stay concise so branding does not crowd out useful results.
 
+   Keep developers moving rather than making them wait between every step. When
+   preparation cannot finish before it is needed, show clear progress and keep
+   cancellation available. Do not pretend optional suggestions are required work
+   or let late-arriving information disrupt a choice already being made.
+
+   Make suggestions reflect the strongest relevant evidence: explicit project
+   declarations before inferred project context, and project context before
+   developer-wide defaults. Explain their sources and keep alternatives available;
+   a useful suggestion is not proof that an inferred answer is correct. Apply
+   evidence only where it is relevant to the field being answered, and preserve
+   explicit user choices rather than replacing them with inferred values.
+
 3. **Granular reuse — Take what you need.** Let projects share individual needs
    without adopting an entire set of technologies. This includes directory
    structures, configuration in any format, and Markdown skills and rules for
@@ -149,6 +161,14 @@ useful choice over existing approaches.
    efficient resource use must guide design decisions from the outset. Avoid
    unnecessary processing, file access, memory use, and repeated work, so the tool
    remains practical as projects and shared content grow.
+
+   Where it is safe and likely to help, prepare information for later steps in
+   the background while the developer completes an earlier step. This should
+   reduce time spent waiting, not move the same delay to startup or guess the
+   developer's decisions. Limit background resource use and lifetime separately
+   from any wait after the information is needed; stop unnecessary work when the
+   operation is cancelled or moves on. Earlier preparation must not bypass input,
+   privacy, or filesystem safety rules.
 
 8. **Visibility and traceability — Know the source and see the differences.**
    Developers and agents must be able to locate the authoritative source for shared
@@ -481,6 +501,39 @@ requires cumbersome imports, configuration, or extra steps, the direct edit can
 feel easier, even when reuse would benefit other projects later.
 Slow startup and repeated waits can have the same effect, even when the steps
 themselves are simple.
+
+Consider a guided layer initialisation flow that offers author suggestions from
+project files, local settings, or optional GitHub lookups. Preparing these while
+the developer answers the earlier Name question can make the Author step ready
+when they reach it. If preparation is unfinished, a short, clearly indicated wait
+is preferable to an unexplained pause. Optional discovery must not hold the
+developer indefinitely or change the choices after they start selecting one.
+
+For example, a layer may be initialised in a Git repository whose configured
+GitHub remote points to an organisation. If the project already credits an
+individual in its author metadata, that direct attribution is a stronger
+suggestion than the hosting organisation. Without a declared author, the
+repository's organisation can be a more useful first suggestion than the
+developer's general Git or account identity. An organisation can host code credited
+to individuals or teams, so repository association should influence ordering,
+not remove other authors or silently decide attribution.
+
+The same author name can appear in a project declaration, Git settings, the system
+account, and GitHub, while those sources have different work or personal email
+addresses and websites—or no contact details at all. Selecting that name should
+offer its associated contact details as choices, not silently choose an address
+or website. Familiar author notation, such as npm's name with optional email and
+URL, can also save re-entering information already supplied. Developers should be
+able to omit contact details and understand that sharing the layer manifest may
+make any included contact information public.
+
+Presentation can add attention costs too. If Git, GitHub and the local account
+all suggest the same author, listing every setting and account detail beside that
+name can wrap across several lines even on a medium-width terminal. Keep enough
+source context to explain the suggestion without making an optional convenience
+harder to scan than typing the name directly.
+Changing descriptions as focus moves can make that list harder to scan too. Keep
+source context stable while the developer navigates the choices.
 
 One developer changes a shared configuration without AI tools. Another uses their
 own AI assistant for help and later delegates an update to an agent. Both need to

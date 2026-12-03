@@ -17,6 +17,10 @@ mod diagnostic_body_support;
 mod support;
 use support::tempdir;
 
+#[path = "support/terminal_identity.rs"]
+mod terminal_identity;
+use terminal_identity::{DEFAULT_AUTHOR, IdentityFixture};
+
 const TIMEOUT: Duration = Duration::from_secs(10);
 // Bound terminal allocation independently of the test runner's thread count.
 // Some macOS environments reject overlapping openpty calls.
@@ -221,6 +225,7 @@ struct TerminalSettings {
     term: &'static str,
     no_color: Option<&'static str>,
     clicolor: Option<&'static str>,
+    identity: Option<IdentityFixture>,
     baseline_probe: bool,
 }
 
@@ -233,6 +238,7 @@ impl Default for TerminalSettings {
             term: "xterm-256color",
             no_color: None,
             clicolor: None,
+            identity: None,
             baseline_probe: false,
         }
     }
@@ -241,6 +247,7 @@ impl Default for TerminalSettings {
 // Keep stdout and stderr on distinct terminals so stream assertions exercise
 // actual cliclack output rather than relying on a combined terminal transcript.
 struct Session {
+    identity: IdentityFixture,
     _terminal_session: MutexGuard<'static, ()>,
     child: Box<dyn Child + Send + Sync>,
     writer: Option<Box<dyn Write + Send>>,
@@ -252,6 +259,9 @@ struct Session {
     stderr: Vec<u8>,
     closed: usize,
     finished: bool,
+    cols: usize,
+    rows: usize,
+    spawned_at: std::time::SystemTime,
 }
 
 impl Session {
@@ -312,13 +322,17 @@ impl Session {
         let terminal = system.openpty(size).unwrap();
         let stdout_terminal = system.openpty(size).unwrap();
         let mut command = CommandBuilder::new("/bin/sh");
-        // console restores the previous input mode between key reads. Keep
-        // scripted Backspace/Ctrl-C bytes from being consumed by the terminal
-        // during those gaps, without changing output newline handling. IEXTEN
-        // stays enabled in this baseline and console clears it for each raw read.
+        let identity = settings.identity.unwrap_or_else(IdentityFixture::new);
+        identity.apply(&mut command);
+        // console restores the previous input mode between key reads. Preserve
+        // queued Backspace/Ctrl-C without changing output newline handling. Use
+        // the system utility explicitly: PATH contains only fixture executables.
+        // Run before redirection so a dedicated stdin PTY stays canonical until
+        // console actually selects it for input. IEXTEN distinguishes the
+        // protected baseline from console's per-read raw mode.
         command.args([
             "-c",
-            "stty -icanon -echo -isig iexten min 1 time 0 || exit
+            "/bin/stty -icanon -echo -isig iexten min 1 time 0 || exit
 if [ \"$BASELINE_PROBE\" = 1 ]; then
   printf 'PTY protected baseline established\\n' >&2
   IFS= read -r baseline_ack || exit
@@ -397,9 +411,11 @@ esac",
             })
         })
         .collect();
+        let spawned_at = std::time::SystemTime::now();
         let child = terminal.slave.spawn_command(command).unwrap();
         drop(terminal.slave);
         Self {
+            identity,
             _terminal_session: terminal_session,
             child,
             writer,
@@ -411,6 +427,9 @@ esac",
             stderr: Vec::new(),
             closed: 0,
             finished: false,
+            cols: usize::from(size.cols),
+            rows: usize::from(size.rows),
+            spawned_at,
         }
     }
 
@@ -424,12 +443,48 @@ esac",
     }
 
     fn wait_for(&mut self, message: &str) {
+        if message.starts_with("Description (optional") {
+            self.skip_unresolved_contacts();
+        }
         let deadline = Instant::now() + TIMEOUT;
         while !visible_text(&self.stderr).contains(message) {
             assert!(
                 Instant::now() < deadline,
                 "Timed out waiting for {message:?}: {}",
                 String::from_utf8_lossy(&self.stderr)
+            );
+            self.receive(Duration::from_millis(10));
+        }
+    }
+
+    // Existing name-only scenarios explicitly omit new optional contact steps.
+    // Observe complete fresh frames after each key, never reuse a historical label.
+    fn skip_unresolved_contacts(&mut self) {
+        let deadline = Instant::now() + TIMEOUT;
+        let mut checkpoint = 0;
+        loop {
+            let fresh = visible_text(&self.stderr[checkpoint..]).replace('\r', "");
+            if let Some((_, frame)) = fresh.rsplit_once("◆  ") {
+                let field = frame.lines().next().unwrap_or("");
+                if field == "Description (optional)" {
+                    return;
+                }
+                if matches!(field, "Author email (optional)" | "Author URL (optional)")
+                    && frame.lines().any(|line| line == "└  ")
+                {
+                    checkpoint = self.stderr.len();
+                    if frame.contains("│  ● ") && focused_author(frame).0 != "Skip" {
+                        self.send(b"\x1b[B");
+                    } else {
+                        self.send(b"\r");
+                    }
+                    continue;
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "waiting to omit contacts: {}",
+                visible_text(&self.stderr)
             );
             self.receive(Duration::from_millis(10));
         }
@@ -491,27 +546,66 @@ esac",
         writer: &mut dyn Write,
     ) {
         self.wait_for_frame_since(0, "◆", "Name", "");
+        self.answer_text_on_input(terminal, writer, "Name", "example", "Author (optional)");
+        self.custom_author_on_input(terminal, writer);
         for (field, answer, next) in [
-            ("Name", "example", "Author (optional)"),
-            ("Author (optional)", "Team", "Description (optional)"),
+            ("Author (optional)", "Team", "Author email (optional)"),
+            ("Author email (optional)", "", "Author URL (optional)"),
+            ("Author URL (optional)", "", "Description (optional)"),
             (
                 "Description (optional)",
                 "Description",
                 "Layer manifest format",
             ),
         ] {
-            for character in answer.chars() {
-                let mut bytes = [0; 4];
-                let checkpoint = self.send_key_on_input(
-                    terminal,
-                    writer,
-                    character.encode_utf8(&mut bytes).as_bytes(),
-                );
-                self.wait_for_frame_since(checkpoint, "◆", field, "");
-            }
-            let checkpoint = self.send_key_on_input(terminal, writer, b"\r");
-            self.wait_for_frame_since(checkpoint, "◆", next, "");
+            self.answer_text_on_input(terminal, writer, field, answer, next);
         }
+    }
+
+    fn answer_text_on_input(
+        &mut self,
+        terminal: &dyn portable_pty::MasterPty,
+        writer: &mut dyn Write,
+        field: &str,
+        answer: &str,
+        next: &str,
+    ) {
+        for character in answer.chars() {
+            let mut bytes = [0; 4];
+            let checkpoint = self.send_key_on_input(
+                terminal,
+                writer,
+                character.encode_utf8(&mut bytes).as_bytes(),
+            );
+            self.wait_for_frame_since(checkpoint, "◆", field, "");
+        }
+        let checkpoint = self.send_key_on_input(terminal, writer, b"\r");
+        self.wait_for_frame_since(checkpoint, "◆", next, "");
+    }
+
+    fn custom_author_on_input(
+        &mut self,
+        terminal: &dyn portable_pty::MasterPty,
+        writer: &mut dyn Write,
+    ) {
+        let mut frame = self.author_frame();
+        for _ in 0..128 {
+            let (selected, candidate) = focused_author(&frame);
+            self.wait_for_noncanonical_input(terminal);
+            let checkpoint = self.stderr.len();
+            if selected == "Enter another author" && !candidate {
+                writer.write_all(b"\r").unwrap();
+                writer.flush().unwrap();
+                self.wait_for_frame_since(checkpoint, "◆", "Author (optional)", "");
+                let frame = visible_text(&self.stderr[checkpoint..]);
+                assert!(!frame.contains('●'), "{frame}");
+                return;
+            }
+            writer.write_all(b"\x1b[B").unwrap();
+            writer.flush().unwrap();
+            frame = self.author_frame_since(checkpoint);
+        }
+        panic!("Could not select custom Author on dedicated input PTY: {frame}");
     }
 
     /// Require a fresh, complete frame, not a label/correction retained anywhere
@@ -574,6 +668,110 @@ esac",
                 ),
             }
         }
+    }
+
+    fn author_frame_since(&mut self, offset: usize) -> String {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let text = visible_text(&self.stderr[offset..]);
+            if let Some((_, frame)) = text.rsplit_once("Author (optional)")
+                && frame.lines().any(|line| line.trim_start().starts_with('└'))
+            {
+                return frame.to_owned();
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Timed out waiting for a complete Author frame: {}",
+                String::from_utf8_lossy(&self.stderr)
+            );
+            self.receive(Duration::from_millis(10));
+        }
+    }
+
+    fn author_frame(&mut self) -> String {
+        self.author_frame_since(0)
+    }
+
+    fn contact_frame_since(&mut self, checkpoint: usize, field: &str) -> String {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let text = visible_text(&self.stderr[checkpoint..]).replace('\r', "");
+            if let Some((_, frame)) = text.rsplit_once(&format!("◆  {field}\n"))
+                // Native scrolling adds ↑/↓ to the footer. Observe a complete
+                // fresh frame without requiring the no-scroll footer spelling.
+                && frame.lines().any(|line| line.starts_with("└  "))
+            {
+                return frame.to_owned();
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Timed out waiting for fresh {field}: {text}"
+            );
+            self.receive(Duration::from_millis(10));
+        }
+    }
+
+    fn focus_contact(&mut self, field: &str, label: &str) -> String {
+        let mut frame = self.contact_frame_since(0, field);
+        let mut upwards = false;
+        for _ in 0..64 {
+            if focused_author(&frame).0 == label {
+                return frame;
+            }
+            if focused_author(&frame) == ("Skip", false) {
+                upwards = true;
+            }
+            let checkpoint = self.stderr.len();
+            self.send(if upwards { b"\x1b[A" } else { b"\x1b[B" });
+            frame = self.contact_frame_since(checkpoint, field);
+        }
+        panic!("Could not select {field} {label}: {frame}");
+    }
+
+    fn focus_author(&mut self, label: &str, action: bool) -> String {
+        let mut frame = self.author_frame();
+        let mut upwards = false;
+        for _ in 0..128 {
+            let (selected, candidate) = focused_author(&frame);
+            // Actions have no source hint. A candidate literally named Skip or
+            // Enter another author has a hint and is a different typed value.
+            if selected == label && candidate != action {
+                return frame;
+            }
+            // Native selection stops at the last row rather than wrapping. Once
+            // Skip is reached, search upwards through the same frozen choices.
+            if selected == "Skip" && !candidate {
+                upwards = true;
+            }
+            let offset = self.stderr.len();
+            self.send(if upwards { b"\x1b[A" } else { b"\x1b[B" });
+            frame = self.author_frame_since(offset);
+        }
+        panic!("Could not select author {label:?}: {frame}");
+    }
+
+    fn choose_author(&mut self, label: &str, action: bool) {
+        self.focus_author(label, action);
+        self.send(b"\r");
+    }
+
+    fn screen(&self) -> String {
+        TerminalScreen::render(&self.stderr, self.cols, self.rows)
+    }
+
+    fn custom_author(&mut self) {
+        self.choose_author("Enter another author", true);
+        // The action is followed by another Author prompt, never editable
+        // prefilling. Wait for its complete frame before sending text.
+        let offset = self.stderr.len();
+        let frame = self.author_frame_since(offset);
+        assert!(!frame.contains('●'), "{frame}");
+        assert!(!frame.contains(DEFAULT_AUTHOR), "{frame}");
+    }
+
+    fn skip_author(&mut self) {
+        self.choose_author("Skip", true);
+        self.wait_for("Description (optional");
     }
 
     fn choose_format(&mut self, directory: &Path, format: LayerManifestFormat) {
@@ -678,6 +876,53 @@ esac",
     fn evidence(&self, label: &str) {
         if let Some(directory) = std::env::var_os("HYDRAGEN_OPERATION_EVIDENCE") {
             fs::create_dir_all(&directory).unwrap();
+            if std::env::var_os("HYDRAGEN_CONTEXT_TRACE").is_some() {
+                let mut times = vec![
+                    (
+                        "terminal-child-spawn",
+                        self.spawned_at
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap()
+                            .as_nanos()
+                            .to_string(),
+                    ),
+                    (
+                        "evidence-capture",
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap()
+                            .as_nanos()
+                            .to_string(),
+                    ),
+                ];
+                for name in [
+                    "git-trace.json",
+                    "git-calls",
+                    "gh-calls",
+                    "git-environment",
+                    "identity-pid",
+                    "context-pid",
+                ] {
+                    if let Ok(bytes) = fs::read(self.identity.path().join(name)) {
+                        let modified = fs::metadata(self.identity.path().join(name))
+                            .unwrap()
+                            .modified()
+                            .unwrap()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap()
+                            .as_nanos()
+                            .to_string();
+                        times.push((name, modified));
+                        fs::write(Path::new(&directory).join(format!("{label}.{name}")), bytes)
+                            .unwrap();
+                    }
+                }
+                fs::write(
+                    Path::new(&directory).join(format!("{label}.fixture-times.json")),
+                    serde_json::to_vec_pretty(&times).unwrap(),
+                )
+                .unwrap();
+            }
             for (stream, bytes) in [("stdout", &self.stdout), ("stderr", &self.stderr)] {
                 let base = Path::new(&directory).join(format!("{label}.{stream}"));
                 fs::write(base.with_extension(format!("{stream}.ansi.txt")), bytes).unwrap();
@@ -687,6 +932,11 @@ esac",
                 )
                 .unwrap();
             }
+            fs::write(
+                Path::new(&directory).join(format!("{label}.screen.txt")),
+                self.screen(),
+            )
+            .unwrap();
         }
     }
 
@@ -726,13 +976,22 @@ impl Drop for Session {
     fn drop(&mut self) {
         if !self.finished {
             let _ = self.child.kill();
-            let _ = self.child.wait();
+            let deadline = Instant::now() + Duration::from_millis(500);
+            while Instant::now() < deadline {
+                if !matches!(self.child.try_wait(), Ok(None)) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
         self.writer.take();
         self.prompt_terminal.take();
         self.stdout_terminal.take();
         for reader in self.readers.drain(..) {
-            let _ = reader.join();
+            // A descendant retaining the PTY must not hang the test runner.
+            if reader.is_finished() {
+                let _ = reader.join();
+            }
         }
     }
 }
@@ -753,6 +1012,213 @@ fn close_only_pty_writer(terminal: &dyn portable_pty::MasterPty) -> fs::File {
 // Match visible text even when cliclack styles parts of labels or defaults.
 fn visible_text(bytes: &[u8]) -> String {
     console::strip_ansi_codes(&String::from_utf8_lossy(bytes)).into_owned()
+}
+
+// Focused candidates have a renderer-owned source summary; raw names, including
+// leading emoji or parentheses, are never stripped or interpreted as decoration.
+fn focused_author(frame: &str) -> (&str, bool) {
+    let item = frame
+        .lines()
+        .find_map(|line| line.strip_prefix("│  ● "))
+        .expect("Author must be a native selector");
+    // The final parenthesised suffix is renderer-owned; parentheses in the
+    // original name are retained. Actions have no source suffix.
+    match item.rsplit_once(" (") {
+        Some((name, hint)) if hint.ends_with(')') => (name, true),
+        _ => (item, false),
+    }
+}
+
+fn author_detail(frame: &str) -> String {
+    frame
+        .lines()
+        .find_map(|line| line.strip_prefix("│  ● "))
+        .and_then(|line| line.rsplit_once(" ("))
+        .and_then(|(_, hint)| hint.strip_suffix(')'))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn author_rows(frame: &str) -> Vec<&str> {
+    frame
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("│  ● ")
+                .or_else(|| line.strip_prefix("│  ○ "))
+        })
+        .collect()
+}
+
+fn author_screen(screen: &str) -> &str {
+    selector_screen(screen, "Author (optional)")
+}
+
+fn selector_screen<'a>(screen: &'a str, field: &str) -> &'a str {
+    // Compare the picker and its physical wrapping, not older prompt history:
+    // native redraw can scroll that history at a short viewport's top edge.
+    screen
+        .split_once(&format!("◆  {field}"))
+        .expect("visible picker")
+        .1
+        .trim_end_matches('\n')
+}
+
+// These screen fixtures have no parentheses in their names. Exclude the prompt's
+// own "(optional)" when counting inline source suffixes in the visible viewport.
+fn inline_source_count(screen: &str) -> usize {
+    screen
+        .lines()
+        .filter(|line| !line.starts_with("◆  Author (optional)"))
+        .map(|line| line.matches(" (").count())
+        .sum()
+}
+
+// A deliberately small terminal screen for the controls emitted by console's
+// prompt redraws. Unlike stripping ANSI, it applies erasure/cursor movement and
+// viewport scrolling, so old hints in the byte history cannot satisfy assertions.
+struct TerminalScreen {
+    cells: Vec<Vec<String>>,
+    row: usize,
+    col: usize,
+    cols: usize,
+}
+
+impl TerminalScreen {
+    fn render(bytes: &[u8], cols: usize, rows: usize) -> String {
+        let mut screen = Self {
+            cells: vec![vec![String::new(); cols]; rows],
+            row: 0,
+            col: 0,
+            cols,
+        };
+        let raw = String::from_utf8_lossy(bytes);
+        let mut chars = raw.chars().peekable();
+        while let Some(character) = chars.next() {
+            match character {
+                '\x1b' if chars.peek() == Some(&'[') => {
+                    chars.next();
+                    let mut parameters = String::new();
+                    for control in chars.by_ref() {
+                        if ('@'..='~').contains(&control) {
+                            screen.control(control, &parameters);
+                            break;
+                        }
+                        parameters.push(control);
+                    }
+                }
+                '\r' => screen.col = 0,
+                '\n' => screen.newline(),
+                '\x08' => screen.col = screen.col.saturating_sub(1),
+                character if !character.is_control() => {
+                    // Measure variation selectors with their base glyph, so an
+                    // emoji such as the pencil occupies its full display width.
+                    let mut glyph = character.to_string();
+                    while let Some(next) = chars.peek()
+                        && !next.is_control()
+                        && console::measure_text_width(&next.to_string()) == 0
+                    {
+                        glyph.push(chars.next().unwrap());
+                    }
+                    screen.write(&glyph);
+                }
+                _ => {}
+            }
+        }
+        screen
+            .cells
+            .iter()
+            .map(|line| {
+                line.iter()
+                    .map(|cell| match cell.as_str() {
+                        "" => " ",
+                        "\0" => "",
+                        cell => cell,
+                    })
+                    .collect::<String>()
+                    .trim_end()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn newline(&mut self) {
+        self.row += 1;
+        if self.row == self.cells.len() {
+            self.cells.remove(0);
+            self.cells.push(vec![String::new(); self.cols]);
+            self.row -= 1;
+        }
+    }
+
+    fn write(&mut self, glyph: &str) {
+        let width = console::measure_text_width(glyph);
+        if width == 0 {
+            if self.col > 0 {
+                self.cells[self.row][self.col.min(self.cols) - 1].push_str(glyph);
+            }
+            return;
+        }
+        if self.col + width > self.cols {
+            self.col = 0;
+            self.newline();
+        }
+        self.cells[self.row][self.col] = glyph.to_owned();
+        for col in self.col + 1..self.col + width {
+            // A wide character's continuation is not another printable space.
+            self.cells[self.row][col] = "\0".into();
+        }
+        self.col += width;
+    }
+
+    fn control(&mut self, control: char, parameters: &str) {
+        let count = parameters.parse::<usize>().unwrap_or(1).max(1);
+        match control {
+            'A' => self.row = self.row.saturating_sub(count),
+            'B' => self.row = (self.row + count).min(self.cells.len() - 1),
+            'C' => self.col = (self.col + count).min(self.cols - 1),
+            'D' => self.col = self.col.saturating_sub(count),
+            'G' => self.col = (count - 1).min(self.cols - 1),
+            'K' => {
+                let range = match parameters {
+                    "1" => 0..(self.col + 1).min(self.cols),
+                    "2" => 0..self.cols,
+                    _ => self.col.min(self.cols)..self.cols,
+                };
+                for col in range {
+                    self.cells[self.row][col].clear();
+                }
+            }
+            'J' if parameters == "2" => {
+                for line in &mut self.cells {
+                    for cell in line {
+                        cell.clear();
+                    }
+                }
+            }
+            'm' | 'h' | 'l' => {} // Style and cursor visibility do not change cells.
+            _ => panic!("Unsupported terminal control: CSI {parameters}{control}"),
+        }
+    }
+}
+
+#[test]
+fn terminal_screen_applies_redraw_erasure_wrapping_and_wide_columns() {
+    assert_eq!(
+        TerminalScreen::render(b"old hint\r\x1b[2Knew", 10, 2),
+        "new\n"
+    );
+    assert_eq!(
+        TerminalScreen::render("配置abc\r\nlast\x1b[1A\r\x1b[2Kshort".as_bytes(), 8, 2)
+            .replace('\0', ""),
+        "short\nlast"
+    );
+    assert_eq!(TerminalScreen::render(b"123456789", 4, 2), "5678\n9");
+    assert_eq!(console::measure_text_width("✏️"), 2);
+    assert_eq!(
+        TerminalScreen::render("abc✏️x".as_bytes(), 4, 2),
+        "abc\n✏️x"
+    );
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -861,6 +1327,996 @@ fn selector_summary(transcript: &str) -> &str {
             })
         })
         .unwrap()
+}
+
+fn author_summary(transcript: &str) -> &str {
+    let boundary = [
+        "Author email (optional)",
+        "Author URL (optional)",
+        "Description (optional)",
+    ]
+    .iter()
+    .filter_map(|field| transcript.find(field))
+    .min()
+    .unwrap();
+    transcript[..boundary]
+        .rsplit_once("Author (optional)")
+        .unwrap()
+        .1
+}
+
+fn github_fixture(organisations: Value) -> IdentityFixture {
+    let fixture = IdentityFixture::new();
+    fixture.github(
+        json!({"name": "Fixture GitHub person", "login": "fixture-person"}),
+        json!({"data": {"viewer": {
+            "login": "fixture-person",
+            "organizations": {
+                "nodes": organisations,
+                "pageInfo": {"hasNextPage": false, "endCursor": null}
+            }
+        }}}),
+    );
+    fixture
+}
+
+fn finish_after_author(session: &mut Session, directory: &Path) {
+    session.wait_for("Description (optional");
+    assert_no_layer_manifests(directory);
+    session.send(b"\r");
+    session.choose_format(directory, LayerManifestFormat::Yaml);
+    assert!(session.finish().success());
+    session.assert_guided_success(directory, LayerManifestFormat::Yaml);
+}
+
+fn contextual_identity(host: &str, scopes: Option<&str>) -> IdentityFixture {
+    let identity = IdentityFixture::new().with_github_host(host);
+    identity.github_with_scopes(
+        json!({"name":"Fixture GitHub person","login":"fixture-person","email":"private-rest@example.invalid"}),
+        json!({"data":{"viewer":{"login":"fixture-person","organizations":{
+            "nodes":[
+                {"name":"Context organisation","login":"context-org","email":"team@example.invalid","websiteUrl":"https://team.example.invalid","url":format!("https://{host}/context-org")},
+                {"name":"Z unrelated organisation","login":"unrelated-org"}
+            ],
+            "pageInfo":{"hasNextPage":false,"endCursor":null}
+        }}}}),
+        scopes,
+    );
+    identity
+}
+
+fn assert_context_request_boundary(identity: &IdentityFixture, host: &str) {
+    let calls = identity.calls("gh");
+    assert_eq!(calls.lines().count(), 2, "{calls}");
+    assert!(
+        calls
+            .lines()
+            .all(|line| line.starts_with(&format!("api --hostname {host} "))),
+        "{calls}"
+    );
+    assert!(
+        calls.contains("user --include") && calls.contains("graphql"),
+        "{calls}"
+    );
+    for forbidden in ["auth ", "repos/", "orgs/", "user/emails"] {
+        assert!(!calls.contains(forbidden), "{calls}");
+    }
+    identity.assert_read_only_git();
+}
+
+#[test]
+fn contextual_organisation_rows_and_contacts_stay_stable_at_review_widths() {
+    let host = "context-abcdefghijklmnopqrstuvwxyz.enterprise.example";
+    for cols in [40, 60, 80] {
+        for (term, colour) in [
+            ("xterm-256color", true),
+            ("xterm-256color", false),
+            ("dumb", false),
+        ] {
+            let directory = tempdir().unwrap();
+            let identity = contextual_identity(host, Some("read:user"));
+            let remote = format!("git@{host}:context-org/repository-path-not-for-display.git");
+            identity.repository(directory.path(), &[&remote]);
+            identity.git_config(directory.path(), "author.name", DEFAULT_AUTHOR);
+            identity.git_config(directory.path(), "author.email", "operator@example.invalid");
+            identity.git_config(directory.path(), "user.name", "Context organisation");
+            identity.git_config(directory.path(), "user.email", "first@example.invalid");
+            identity.git_config(directory.path(), "user.email", "second@example.invalid");
+            let config = fs::read(directory.path().join(".git/config")).unwrap();
+            let mut session = Session::with_settings(
+                directory.path(),
+                &["init"],
+                None,
+                None,
+                TerminalSettings {
+                    cols,
+                    rows: 40,
+                    term,
+                    colour: Some(colour),
+                    identity: Some(identity),
+                    ..Default::default()
+                },
+            );
+            session.wait_for("Name");
+            let layer_name = directory.path().file_name().unwrap().to_str().unwrap();
+            session.wait_for(layer_name);
+            session.send(b"\r");
+            let initial = session.author_frame();
+            session.evidence(&format!("context-author-active-{cols}-{term}-{colour}"));
+            let detail = format!("Git, GitHub organisation on {host}, GitHub remote on {host}");
+            assert_eq!(
+                focused_author(&initial),
+                ("Context organisation", true),
+                "{initial}"
+            );
+            assert_eq!(author_detail(&initial), detail);
+            let rows = author_rows(&initial);
+            assert!(
+                rows[0].starts_with("Context organisation") && rows[1].starts_with(DEFAULT_AUTHOR),
+                "{initial}"
+            );
+            let initial_screen = author_screen(&session.screen()).replace('●', "○");
+            assert!(
+                initial_screen
+                    .split_whitespace()
+                    .collect::<String>()
+                    .contains(&detail.split_whitespace().collect::<String>()),
+                "wrapped context source is missing: {initial_screen}"
+            );
+            // The native picker shows at most seven logical rows. Compare
+            // physical wrapping while the visible rows are the same, then
+            // navigate the remaining alternatives/actions through scrolling.
+            let moved = session.focus_author(DEFAULT_AUTHOR, false);
+            assert_eq!(author_rows(&moved), rows);
+            assert_eq!(
+                author_screen(&session.screen()).replace('●', "○"),
+                initial_screen
+            );
+            let moved = session.focus_author("Context organisation", false);
+            assert_eq!(author_rows(&moved), rows);
+            assert_eq!(
+                author_screen(&session.screen()).replace('●', "○"),
+                initial_screen
+            );
+            for (label, action) in [
+                (DEFAULT_AUTHOR, false),
+                ("Fixture GitHub person", false),
+                ("Z unrelated organisation", false),
+                ("Enter another author", true),
+                ("Skip", true),
+                ("Context organisation", false),
+            ] {
+                let frame = session.focus_author(label, action);
+                assert_eq!(focused_author(&frame), (label, !action), "{frame}");
+                for row in author_rows(&frame) {
+                    if let Some(previous) = rows.iter().find(|previous| {
+                        previous
+                            .split_once(" (")
+                            .map_or(**previous, |(name, _)| name)
+                            == row.split_once(" (").map_or(row, |(name, _)| name)
+                    }) {
+                        assert_eq!(
+                            row, *previous,
+                            "source text changed during native scrolling: {frame}"
+                        );
+                    }
+                }
+                if action {
+                    assert_eq!(author_detail(&frame), "");
+                }
+            }
+            if colour {
+                assert_style(&session.stderr, " (Git, GitHub organisation", |style| {
+                    style.dim && !style.bold && style.foreground.is_none()
+                });
+            }
+            assert_no_layer_manifests(directory.path());
+            let checkpoint = session.stderr.len();
+            session.send(b"\r");
+            let email = session.contact_frame_since(checkpoint, "Author email (optional)");
+            assert_eq!(
+                author_rows(&email),
+                [
+                    "second@example.invalid (Git)",
+                    "first@example.invalid (Git)",
+                    &format!("team@example.invalid (GitHub organisation on {host})"),
+                    "Enter another email",
+                    "Skip"
+                ]
+            );
+            for forbidden in [
+                "GitHub remote",
+                "operator@example.invalid",
+                "private-rest@example.invalid",
+                "repository-path-not-for-display",
+            ] {
+                assert!(!email.contains(forbidden), "{email}");
+            }
+            let initial_email =
+                selector_screen(&session.screen(), "Author email (optional)").replace('●', "○");
+            for label in [
+                "first@example.invalid",
+                "team@example.invalid",
+                "Enter another email",
+                "Skip",
+            ] {
+                let frame = session.focus_contact("Author email (optional)", label);
+                assert_eq!(author_rows(&frame), author_rows(&email));
+                assert_eq!(
+                    selector_screen(&session.screen(), "Author email (optional)").replace('●', "○"),
+                    initial_email
+                );
+            }
+            // Neither omitting email nor entering an unrelated custom address
+            // may filter the organisation's URL evidence.
+            let checkpoint = if cols == 60 {
+                session.focus_contact("Author email (optional)", "Enter another email");
+                let checkpoint = session.stderr.len();
+                session.send(b"\r");
+                let custom = session.contact_frame_since(checkpoint, "Author email (optional)");
+                assert!(
+                    !custom.contains('●') && !custom.contains("@example.invalid"),
+                    "{custom}"
+                );
+                let checkpoint = session.stderr.len();
+                session.send(b"custom@example.invalid\r");
+                checkpoint
+            } else {
+                let checkpoint = session.stderr.len();
+                session.send(b"\r");
+                checkpoint
+            };
+            let url = session.contact_frame_since(checkpoint, "Author URL (optional)");
+            assert_eq!(
+                author_rows(&url),
+                [
+                    format!("https://team.example.invalid (GitHub organisation on {host})"),
+                    format!("https://{host}/context-org (GitHub organisation on {host})"),
+                    "Enter another URL".into(),
+                    "Skip".into()
+                ]
+            );
+            assert!(
+                !url.contains("GitHub remote") && !url.contains("repository-path-not-for-display"),
+                "{url}"
+            );
+            session.evidence(&format!("context-url-active-{cols}-{term}-{colour}"));
+            let checkpoint = session.stderr.len();
+            session.send(b"\r");
+            session.wait_for_frame_since(checkpoint, "◆", "Description (optional)", "");
+            finish_after_author(&mut session, directory.path());
+            let mut expected = json!({"name":layer_name,"author":{"name":"Context organisation","url":"https://team.example.invalid"}});
+            if cols == 60 {
+                expected["author"]["email"] = json!("custom@example.invalid");
+            }
+            assert_eq!(layer_manifest(directory.path()), expected);
+            assert_eq!(
+                fs::read(directory.path().join(".git/config")).unwrap(),
+                config
+            );
+            let text = visible_text(&session.stderr);
+            for forbidden in [
+                remote.as_str(),
+                "repository-path-not-for-display",
+                "private-rest@example.invalid",
+            ] {
+                assert!(!text.contains(forbidden), "{text}");
+            }
+            let summary = author_summary(&text);
+            assert!(
+                summary.contains("Context organisation") && !summary.contains("GitHub"),
+                "{summary}"
+            );
+            let format = text.rsplit_once("◆  Layer manifest format").unwrap().1;
+            assert!(
+                !format.contains("GitHub") && format.contains("yaml"),
+                "{format}"
+            );
+            if !colour {
+                assert_no_sgr(&session.stderr);
+            }
+            assert_context_request_boundary(&session.identity, host);
+            session.evidence(&format!("context-complete-{cols}-{term}-{colour}"));
+        }
+    }
+}
+
+#[test]
+fn contextual_ranking_preserves_declared_individual_and_team_order_and_other_selection() {
+    for cols in [40, 60, 80] {
+        for declared in [
+            "Declared individual",
+            "Declared team",
+            "Context organisation",
+        ] {
+            let directory = tempdir().unwrap();
+            let identity = contextual_identity("github.com", Some("read:user"));
+            identity.repository(
+                directory.path(),
+                &["https://github.com/context-org/private-repository-canary.git"],
+            );
+            let package = json!({"name":"not-the-layer-name","author":{"name":declared,"email":"declared@example.invalid"}}).to_string();
+            fs::write(directory.path().join("package.json"), &package).unwrap();
+            fs::write(
+                directory.path().join("Cargo.toml"),
+                "[package]\nauthors = ['Second declared author', 'Third declared author']\n",
+            )
+            .unwrap();
+            let mut session = Session::with_settings(
+                directory.path(),
+                &["init"],
+                None,
+                None,
+                TerminalSettings {
+                    cols,
+                    rows: 32,
+                    identity: Some(identity),
+                    ..Default::default()
+                },
+            );
+            session.wait_for("Name");
+            session.send(b"\r");
+            let initial = session.author_frame();
+            session.evidence(&format!("context-declared-active-{cols}-{declared}"));
+            assert_eq!(focused_author(&initial), (declared, true), "{initial}");
+            let rows = author_rows(&initial);
+            assert!(
+                rows[0].starts_with(declared)
+                    && rows[1].starts_with("Second declared author")
+                    && rows[2].starts_with("Third declared author"),
+                "{initial}"
+            );
+            let organisation = session.focus_author("Context organisation", false);
+            session.evidence(&format!("context-declared-organisation-{cols}-{declared}"));
+            assert_eq!(
+                organisation.matches("Context organisation (").count(),
+                1,
+                "{organisation}"
+            );
+            assert!(
+                author_detail(&organisation).ends_with("GitHub organisation, GitHub remote"),
+                "{organisation}"
+            );
+            if declared != "Context organisation" {
+                assert!(rows[3].starts_with("Context organisation"), "{initial}");
+            }
+            // A promoted default never prevents choosing an unrelated identity.
+            session.choose_author(DEFAULT_AUTHOR, false);
+            finish_after_author(&mut session, directory.path());
+            let layer_name = directory.path().file_name().unwrap().to_str().unwrap();
+            assert_eq!(
+                layer_manifest(directory.path()),
+                json!({"name":layer_name,"author":{"name":DEFAULT_AUTHOR}})
+            );
+            assert_eq!(
+                fs::read_to_string(directory.path().join("package.json")).unwrap(),
+                package
+            );
+            assert_context_request_boundary(&session.identity, "github.com");
+            session.evidence(&format!("context-declared-{cols}-{declared}"));
+        }
+    }
+}
+
+#[test]
+fn context_promotion_survives_missing_or_insufficient_optional_viewer_email_scope() {
+    for scopes in [None, Some("admin:public_key, gist, read:org, repo")] {
+        let directory = tempdir().unwrap();
+        let identity = contextual_identity("github.com", scopes);
+        identity.repository(
+            directory.path(),
+            &["git@github.com:context-org/scope-regression.git"],
+        );
+        fs::write(identity.path().join("reject-viewer-email"), "").unwrap();
+        let mut session = Session::with_settings(
+            directory.path(),
+            &["init"],
+            None,
+            None,
+            TerminalSettings {
+                identity: Some(identity),
+                ..Default::default()
+            },
+        );
+        session.wait_for("Name");
+        session.send(b"example\r");
+        let frame = session.author_frame();
+        session.evidence(if scopes.is_some() {
+            "context-scope-active-insufficient"
+        } else {
+            "context-scope-active-missing"
+        });
+        assert_eq!(
+            focused_author(&frame),
+            ("Context organisation", true),
+            "{frame}\nScopes: {scopes:?}\nGit calls: {}\nGitHub calls: {}",
+            session.identity.calls("git"),
+            session.identity.calls("gh")
+        );
+        assert_eq!(author_detail(&frame), "GitHub organisation, GitHub remote");
+        let checkpoint = session.stderr.len();
+        session.send(b"\r");
+        let email = session.contact_frame_since(checkpoint, "Author email (optional)");
+        assert!(
+            email.contains("team@example.invalid (GitHub organisation)"),
+            "{email}"
+        );
+        assert!(
+            !email.contains("private-rest@example.invalid") && !email.contains("GitHub remote")
+        );
+        let checkpoint = session.stderr.len();
+        session.send(b"\r");
+        session.contact_frame_since(checkpoint, "Author URL (optional)");
+        session.focus_contact("Author URL (optional)", "Skip");
+        let checkpoint = session.stderr.len();
+        session.send(b"\r");
+        session.wait_for_frame_since(checkpoint, "◆", "Description (optional)", "");
+        finish_after_author(&mut session, directory.path());
+        assert_eq!(
+            layer_manifest(directory.path()),
+            json!({"name":"example","author":{"name":"Context organisation","email":"team@example.invalid"}})
+        );
+        assert_context_request_boundary(&session.identity, "github.com");
+        assert!(
+            !session
+                .identity
+                .calls("gh")
+                .contains("viewer { login email")
+        );
+        session.evidence(if scopes.is_some() {
+            "context-promotion-insufficient-email-scope"
+        } else {
+            "context-promotion-missing-email-scope"
+        });
+    }
+}
+
+#[test]
+fn unsupported_ambiguous_unmatched_and_personal_fork_context_stays_neutral() {
+    for origins in [
+        vec![],
+        vec!["git@github.com:fixture-person/personal-fork.git"],
+        vec![
+            "https://github.com/context-org/one.git",
+            "https://github.com/context-org/two.git",
+        ],
+        vec!["https://github.com/nonmember-org/repository.git"],
+        vec!["git@ssh-alias:context-org/repository.git"],
+        vec!["https://different.example/context-org/repository.git"],
+        vec!["https://credential-user:credential-password@github.com/context-org/repository.git"],
+        vec!["https://github.com/context-org/repository.git?secret-query-canary"],
+        vec!["https://github.com/context-org/../repository.git"],
+        vec!["https://github.com/context-org/repo%2fsitory.git"],
+        vec!["ext::sh -c 'touch executed-remote-canary'"],
+        vec!["https://github.com/context-org/one.git\nhttps://github.com/context-org/two.git"],
+    ] {
+        let directory = tempdir().unwrap();
+        let identity = contextual_identity("github.com", Some("read:user"));
+        identity.repository(directory.path(), &origins);
+        identity.git_config(
+            directory.path(),
+            "remote.upstream.url",
+            "https://github.com/context-org/upstream-not-for-display.git",
+        );
+        identity.git_config(
+            directory.path(),
+            "remote.origin.pushurl",
+            "https://github.com/context-org/push-only-not-for-display.git",
+        );
+        let mut session = Session::with_settings(
+            directory.path(),
+            &["init"],
+            None,
+            None,
+            TerminalSettings {
+                identity: Some(identity),
+                ..Default::default()
+            },
+        );
+        session.wait_for("Name");
+        session.send(b"example\r");
+        let frame = session.author_frame();
+        assert_eq!(
+            focused_author(&frame),
+            (DEFAULT_AUTHOR, true),
+            "{origins:?}: {frame}"
+        );
+        let organisation = session.focus_author("Context organisation", false);
+        assert_eq!(
+            author_detail(&organisation),
+            "GitHub organisation",
+            "{origins:?}: {organisation}"
+        );
+        session.skip_author();
+        finish_after_author(&mut session, directory.path());
+        assert_eq!(layer_manifest(directory.path()), json!({"name":"example"}));
+        let text = visible_text(&session.stderr);
+        for forbidden in [
+            "GitHub remote",
+            "Warning:",
+            "credential-user",
+            "credential-password",
+            "secret-query-canary",
+            "upstream-not-for-display",
+            "push-only-not-for-display",
+            "executed-remote-canary",
+        ] {
+            assert!(!text.contains(forbidden), "{origins:?}: {text}");
+        }
+        assert!(!directory.path().join("executed-remote-canary").exists());
+        assert_context_request_boundary(&session.identity, "github.com");
+    }
+}
+
+#[test]
+fn effective_origin_equivalence_linked_roots_and_global_nonrepository_context_use_real_git() {
+    for mode in [
+        "effective-url",
+        "equivalent-urls",
+        "linked-worktree",
+        "global-only",
+        "no-gh",
+    ] {
+        let directory = tempdir().unwrap();
+        let identity = contextual_identity("github.com", Some("read:user"));
+        let linked = directory.path().join("linked-root");
+        let target: &Path = if mode == "linked-worktree" {
+            &linked
+        } else {
+            directory.path()
+        };
+        match mode {
+            "global-only" => identity.global_git_config(
+                "remote.origin.url",
+                "https://github.com/context-org/global-not-for-display.git",
+            ),
+            "effective-url" => {
+                identity.repository(
+                    directory.path(),
+                    &["context-shortcut:context-org/effective-repository.git"],
+                );
+                identity
+                    .global_git_config("url.https://github.com/.insteadOf", "context-shortcut:");
+            }
+            "equivalent-urls" => identity.repository(
+                directory.path(),
+                &[
+                    "https://GITHUB.com/CONTEXT-ORG/equivalent.git",
+                    "git@github.com:context-org/equivalent.git",
+                    "ssh://git@github.com/context-org/equivalent",
+                ],
+            ),
+            _ => identity.repository(
+                directory.path(),
+                &["https://github.com/context-org/context-repository.git"],
+            ),
+        }
+        if mode == "linked-worktree" {
+            identity.linked_worktree(directory.path(), &linked);
+        }
+        if mode == "no-gh" {
+            fs::remove_file(identity.path().join("bin/gh")).unwrap();
+        }
+        let mut session = Session::with_settings(
+            target,
+            &["init"],
+            None,
+            None,
+            TerminalSettings {
+                identity: Some(identity),
+                ..Default::default()
+            },
+        );
+        session.wait_for("Name");
+        session.send(b"example\r");
+        let frame = session.author_frame();
+        let promoted = !matches!(mode, "global-only" | "no-gh");
+        assert_eq!(
+            focused_author(&frame),
+            (
+                if promoted {
+                    "Context organisation"
+                } else {
+                    DEFAULT_AUTHOR
+                },
+                true
+            ),
+            "{mode}: {frame}"
+        );
+        assert_eq!(frame.contains("GitHub remote"), promoted, "{mode}: {frame}");
+        session.skip_author();
+        finish_after_author(&mut session, target);
+        assert_eq!(layer_manifest(target), json!({"name":"example"}));
+        session.identity.assert_read_only_git();
+        if mode != "no-gh" {
+            assert_context_request_boundary(&session.identity, "github.com");
+        } else {
+            assert_eq!(session.identity.calls("gh"), "");
+        }
+    }
+}
+
+#[test]
+fn contextual_custom_author_does_not_recover_group_contacts_and_cancellation_stays_safe() {
+    for cancel in [false, true] {
+        let directory = tempdir().unwrap();
+        let identity = contextual_identity("github.com", Some("read:user"));
+        identity.repository(
+            directory.path(),
+            &["https://github.com/context-org/custom-repository.git"],
+        );
+        let mut session = Session::with_settings(
+            directory.path(),
+            &["init"],
+            None,
+            None,
+            TerminalSettings {
+                identity: Some(identity),
+                ..Default::default()
+            },
+        );
+        session.wait_for("Name");
+        session.send(b"example\r");
+        session.author_frame();
+        if cancel {
+            session.send(b"\x1b");
+            assert!(!session.finish().success());
+            assert_no_layer_manifests(directory.path());
+            let text = visible_text(&session.stderr);
+            assert_eq!(text.matches("No files were changed").count(), 1, "{text}");
+            assert!(!session.screen().contains("GitHub remote"));
+        } else {
+            session.custom_author();
+            let checkpoint = session.stderr.len();
+            session.send(b"Context organisation\r");
+            let email = session.contact_frame_since(checkpoint, "Author email (optional)");
+            assert!(
+                !email.contains('●') && !email.contains("team@example.invalid"),
+                "{email}"
+            );
+            let checkpoint = session.stderr.len();
+            session.send(b"\r");
+            let url = session.contact_frame_since(checkpoint, "Author URL (optional)");
+            assert!(!url.contains('●') && !url.contains("https://"), "{url}");
+            let checkpoint = session.stderr.len();
+            session.send(b"\r");
+            session.wait_for_frame_since(checkpoint, "◆", "Description (optional)", "");
+            finish_after_author(&mut session, directory.path());
+            assert_eq!(
+                layer_manifest(directory.path()),
+                json!({"name":"example","author":{"name":"Context organisation"}})
+            );
+        }
+        assert_context_request_boundary(&session.identity, "github.com");
+    }
+}
+
+#[test]
+fn slow_context_keeps_name_early_freezes_fallback_and_cleans_up_on_timeout_or_cancel() {
+    for cancel in [false, true] {
+        let directory = tempdir().unwrap();
+        let identity = contextual_identity("github.com", Some("read:user"));
+        identity.repository(
+            directory.path(),
+            &["https://github.com/context-org/slow-repository.git"],
+        );
+        identity.delay_git("identity", "0.15");
+        identity.delay_git("context", "3");
+        let started = Instant::now();
+        let mut session = Session::with_settings(
+            directory.path(),
+            &["init"],
+            None,
+            None,
+            TerminalSettings {
+                identity: Some(identity),
+                ..Default::default()
+            },
+        );
+        session.wait_for_frame_since(0, "◆", "Name", "");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "Name waited for optional context"
+        );
+        let pid_path = session.identity.path().join("context-pid");
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !pid_path.exists() {
+            if Instant::now() >= deadline {
+                session.evidence("context-slow-startup-failed");
+                panic!(
+                    "optional context never started: {}",
+                    session.identity.calls("git")
+                );
+            }
+            session.receive(Duration::from_millis(5));
+        }
+        if cancel {
+            session.send(b"\x03");
+            assert!(!session.finish().success());
+            assert_no_layer_manifests(directory.path());
+        } else {
+            let needed = Instant::now();
+            session.send(b"example\r");
+            let initial = session.author_frame();
+            assert!(
+                needed.elapsed() < Duration::from_secs(1),
+                "context introduced a new wait budget"
+            );
+            assert_eq!(
+                focused_author(&initial),
+                (DEFAULT_AUTHOR, true),
+                "{initial}"
+            );
+            assert!(!initial.contains("GitHub remote"), "{initial}");
+            // A timed-out child cannot later move the frozen list or focus.
+            let frozen = author_screen(&session.screen()).to_owned();
+            let until = Instant::now() + Duration::from_millis(600);
+            while Instant::now() < until {
+                session.receive(Duration::from_millis(10));
+            }
+            assert_eq!(author_screen(&session.screen()), frozen);
+            session.skip_author();
+            finish_after_author(&mut session, directory.path());
+        }
+        let pid: i32 = fs::read_to_string(pid_path)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            // SAFETY: signal zero only observes this fixture-owned child PID.
+            if unsafe { libc::kill(pid, 0) } == -1 {
+                assert_eq!(
+                    std::io::Error::last_os_error().raw_os_error(),
+                    Some(libc::ESRCH)
+                );
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "context child {pid} survived cancellation/timeout"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        session.identity.assert_read_only_git();
+        let text = visible_text(&session.stderr);
+        assert!(
+            !text.contains("Warning:") && !text.contains("slow-repository"),
+            "{text}"
+        );
+        session.evidence(if cancel {
+            "context-background-cancel"
+        } else {
+            "context-background-timeout"
+        });
+    }
+}
+
+#[test]
+fn promoted_context_keeps_long_membership_lists_and_plain_actions_navigable() {
+    for cols in [40, 60, 80] {
+        let directory = tempdir().unwrap();
+        let mut organisations = vec![json!({"name":"Context organisation","login":"context-org"})];
+        organisations.extend((0..32).map(|index| json!({"name":format!("Z organisation {index:02}"),"login":format!("org-{index:02}")})));
+        let identity = github_fixture(json!(organisations));
+        identity.repository(
+            directory.path(),
+            &["git@github.com:context-org/scroll-repository.git"],
+        );
+        let mut session = Session::with_settings(
+            directory.path(),
+            &["init"],
+            None,
+            None,
+            TerminalSettings {
+                cols,
+                rows: 12,
+                identity: Some(identity),
+                ..Default::default()
+            },
+        );
+        session.wait_for("Name");
+        session.send(b"example\r");
+        let initial = session.author_frame();
+        assert_eq!(focused_author(&initial), ("Context organisation", true));
+        assert_eq!(
+            author_detail(&initial),
+            "GitHub organisation, GitHub remote"
+        );
+        for index in 0..32 {
+            let label = format!("Z organisation {index:02}");
+            let frame = session.focus_author(&label, false);
+            assert_eq!(focused_author(&frame), (label.as_str(), true), "{frame}");
+            assert_eq!(author_detail(&frame), "GitHub organisation");
+        }
+        for label in ["Enter another author", "Skip"] {
+            let frame = session.focus_author(label, true);
+            assert_eq!(focused_author(&frame), (label, false));
+            assert_eq!(author_detail(&frame), "");
+        }
+        session.choose_author("Z organisation 31", false);
+        finish_after_author(&mut session, directory.path());
+        assert_eq!(
+            layer_manifest(directory.path()),
+            json!({"name":"example","author":{"name":"Z organisation 31"}})
+        );
+        assert_context_request_boundary(&session.identity, "github.com");
+        session.evidence(&format!("context-native-scrolling-{cols}"));
+    }
+}
+
+#[test]
+fn terminal_excluded_routes_do_not_inspect_context_after_static_repository_preflight() {
+    for route in [
+        "name",
+        "author",
+        "format",
+        "non-interactive",
+        "ci",
+        "stdin",
+        "stdout",
+        "stderr",
+        "help",
+        "version",
+        "usage",
+        "occupied",
+        "invalid-default",
+    ] {
+        let sandbox = tempdir().unwrap();
+        let directory = sandbox.path().join(if route == "invalid-default" {
+            "Invalid Default"
+        } else {
+            "valid-layer"
+        });
+        fs::create_dir(&directory).unwrap();
+        let identity = contextual_identity("github.com", Some("read:user"));
+        identity.repository(
+            &directory,
+            &["https://github.com/context-org/excluded-repository.git"],
+        );
+        let config = fs::read(directory.join(".git/config")).unwrap();
+        if route == "occupied" {
+            fs::write(directory.join("layer.yaml"), "keep occupied bytes\n").unwrap();
+        }
+        let capture = sandbox.path().join("capture");
+        let arguments: &[&str] = match route {
+            "name" => &["init", "--name", "explicit"],
+            "author" => &["init", "--author", "Explicit author"],
+            "format" => &["init", "--format", "yaml"],
+            "non-interactive" => &["init", "--non-interactive"],
+            "help" => &["init", "--help"],
+            "version" => &["--version"],
+            "usage" => &["init", "--unknown"],
+            _ => &["init"],
+        };
+        let redirected = matches!(route, "stdin" | "stdout" | "stderr");
+        let mut session = Session::with_settings(
+            &directory,
+            arguments,
+            (route == "ci").then_some("true"),
+            redirected.then_some((route, capture.as_path())),
+            TerminalSettings {
+                identity: Some(identity),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            session.finish().success(),
+            !matches!(route, "usage" | "occupied" | "invalid-default"),
+            "{route}"
+        );
+        session.assert_no_prompts();
+        assert_eq!(
+            session.identity.calls("git"),
+            "",
+            "{route}: Git context/identity ran on an excluded route"
+        );
+        assert_eq!(
+            session.identity.calls("gh"),
+            "",
+            "{route}: GitHub ran on an excluded route"
+        );
+        assert_eq!(fs::read(directory.join(".git/config")).unwrap(), config);
+        if matches!(route, "usage" | "help" | "version" | "invalid-default") {
+            assert_no_layer_manifests(&directory);
+        } else if route == "occupied" {
+            assert_eq!(
+                fs::read_to_string(directory.join("layer.yaml")).unwrap(),
+                "keep occupied bytes\n"
+            );
+        } else {
+            let value = layer_manifest(&directory);
+            assert_eq!(
+                value["name"],
+                if route == "name" {
+                    "explicit"
+                } else {
+                    "valid-layer"
+                }
+            );
+            if route != "author" {
+                assert!(value.get("author").is_none(), "{value}");
+            }
+        }
+        session.evidence(&format!("context-excluded-{route}"));
+    }
+}
+
+#[test]
+fn compact_identity_summaries_keep_medium_width_picker_rows_short() {
+    for cols in [40, 60, 80] {
+        let directory = tempdir().unwrap();
+        let identity = IdentityFixture::new();
+        identity.github(
+            json!({"name": DEFAULT_AUTHOR, "login": "account-login-not-for-display"}),
+            json!({"data": {"viewer": {
+                "login": "account-login-not-for-display",
+                "organizations": {
+                    "nodes": [{"name": "Example organisation", "login": "organisation-login-not-for-display"}],
+                    "pageInfo": {"hasNextPage": false, "endCursor": null}
+                }
+            }}}),
+        );
+        let mut session = Session::with_settings(
+            directory.path(),
+            &["init"],
+            None,
+            None,
+            TerminalSettings {
+                cols,
+                rows: 16,
+                identity: Some(identity),
+                ..Default::default()
+            },
+        );
+        session.wait_for("Name");
+        session.send(b"example\r");
+        let frame = session.author_frame();
+        assert_eq!(focused_author(&frame), (DEFAULT_AUTHOR, true));
+        assert_eq!(author_detail(&frame), "Git, GitHub");
+        let selected = frame
+            .lines()
+            .find(|line| line.starts_with("│  ● "))
+            .unwrap();
+        assert_eq!(selected, format!("│  ● {DEFAULT_AUTHOR} (Git, GitHub)"));
+        if cols >= 60 {
+            assert!(console::measure_text_width(selected) <= usize::from(cols));
+            assert!(session.screen().lines().any(|line| line == selected));
+        }
+        for detail in [
+            "account-login-not-for-display",
+            "organisation-login-not-for-display",
+            "GIT_AUTHOR_NAME",
+            "👤",
+            "🏢",
+            "✏️",
+            "⏭",
+        ] {
+            assert!(!frame.contains(detail), "{frame}");
+        }
+        session.evidence(&format!("concise-author-{cols}"));
+        let initial_screen = author_screen(&session.screen()).replace('●', "○");
+        for name in [
+            "Example organisation",
+            "Enter another author",
+            DEFAULT_AUTHOR,
+        ] {
+            let moved = session.focus_author(name, name == "Enter another author");
+            assert_eq!(author_rows(&frame), author_rows(&moved));
+            assert_eq!(
+                author_screen(&session.screen()).replace('●', "○"),
+                initial_screen
+            );
+        }
+        session.evidence(&format!("stable-author-{cols}"));
+        session.send(b"\r");
+        finish_after_author(&mut session, directory.path());
+        assert_eq!(
+            layer_manifest(directory.path()),
+            json!({"name": "example", "author": {"name": DEFAULT_AUTHOR}})
+        );
+    }
 }
 
 fn layer_manifest(directory: &Path) -> Value {
@@ -1012,8 +2468,7 @@ fn guided_header_preserves_the_grid_hierarchy_and_once_per_session_opening() {
             );
         }
         session.send(b"example\r");
-        session.wait_for("Author (optional");
-        session.send(b"\r");
+        session.skip_author();
         session.wait_for("Description (optional");
         session.send(b"\r");
         session.choose_format(directory.path(), LayerManifestFormat::Yaml);
@@ -1046,8 +2501,7 @@ fn explicit_colour_disables_beat_force_without_disabling_guided_questions() {
         session.wait_for("Enter a non-blank name.");
         assert_no_layer_manifests(directory.path());
         session.send(b"\x7fexample\r");
-        session.wait_for("Author (optional");
-        session.send(b"\r");
+        session.skip_author();
         session.wait_for("Description (optional");
         session.send(b"\r");
         session.choose_format(directory.path(), LayerManifestFormat::Jsonc);
@@ -1267,9 +2721,20 @@ fn help_adapts_to_terminal_width_without_prompts_styling_or_writes() {
                             )
                         );
                         assert!(prose.contains(
-                            "Input flags are --name, --author, --description and --format."
+                            "Input flags are --name, --author, --author-email, --author-url, --description and --format."
                         ));
                         assert!(prose.contains("Format defaults to yaml (layer.yaml)."));
+                        for expected in [
+                            "Guided Author offers project-declared authors first; other suggestions can come from Git, local accounts and optional GitHub lookups",
+                            "with grouped source hints",
+                            "Choose a name, Enter another author, or Skip",
+                            "With no suggestions or after Enter another author, use an empty optional input; empty text and Skip omit author",
+                            "Optional GitHub requests use only existing gh authentication, never login or extra permissions",
+                            "Offline use and use without gh are supported",
+                            "Flag-only input performs no author discovery",
+                        ] {
+                            assert!(prose.contains(expected), "{help}");
+                        }
                         assert!(prose.contains("yaml, yml, toml, json, jsonc"));
                         assert!(help.contains("hydragen init --format json\r\n"));
                     }
@@ -1331,10 +2796,10 @@ fn guided_input_and_single_completion_use_stderr_without_a_stdout_result() {
     let directory = tempdir().unwrap();
     let mut session = Session::new(directory.path(), &["init"], None);
     session.wait_for("Name");
-    let guidance = "Enter accepts the default or skips an optional field.";
+    let guidance = "Enter accepts the current selection or default; empty optional text skips.";
     assert!(visible_text(&session.stderr).contains(guidance));
     session.send(b"@example/.config\r");
-    session.wait_for("Author (optional");
+    session.custom_author();
     session.send("  Example team 配置 🦀  \r".as_bytes());
     session.wait_for("Description (optional");
     session.send(b"Description\r");
@@ -1342,7 +2807,7 @@ fn guided_input_and_single_completion_use_stderr_without_a_stdout_result() {
     assert!(session.finish().success());
     assert_eq!(
         layer_manifest(directory.path()),
-        json!({"name": "@example/.config", "author": "  Example team 配置 🦀  ", "description": "Description"})
+        json!({"name": "@example/.config", "author": {"name": "  Example team 配置 🦀  "}, "description": "Description"})
     );
     session.assert_guided_success(directory.path(), LayerManifestFormat::Yaml);
     let transcript = visible_text(&session.stderr);
@@ -1363,8 +2828,7 @@ fn guided_name_shows_the_directory_default_and_enter_accepts_it() {
     session.wait_for("Name");
     session.wait_for(default_name);
     session.send(b"\r");
-    session.wait_for("Author (optional");
-    session.send(b"\r");
+    session.skip_author();
     session.wait_for("Description (optional");
     session.send(b"\r");
     session.choose_format(&directory, LayerManifestFormat::Yaml);
@@ -1429,8 +2893,7 @@ fn invalid_guided_name_rules_explain_correction_and_retry_before_any_write() {
         // The editor keeps rejected input. Clear exactly its characters, not bytes.
         session
             .send(format!("{}@scope/_config\r", "\x7f".repeat(invalid.chars().count())).as_bytes());
-        session.wait_for("Author (optional");
-        session.send(b"\r");
+        session.skip_author();
         session.wait_for("Description (optional");
         session.send(b"\r");
         session.choose_format(directory.path(), LayerManifestFormat::Yaml);
@@ -1473,16 +2936,20 @@ fn invalid_guided_name_can_be_cancelled_without_any_file_changes() {
 fn optional_fields_can_be_skipped_independently() {
     for (author, description, expected) in [
         ("", "", json!({"name": "example"})),
-        ("Team", "", json!({"name": "example", "author": "Team"})),
+        (
+            "Team",
+            "",
+            json!({"name": "example", "author": {"name": "Team"}}),
+        ),
         (
             "Skipped",
             "",
-            json!({"name": "example", "author": "Skipped"}),
+            json!({"name": "example", "author": {"name": "Skipped"}}),
         ),
         (
             "Team",
             "Layer",
-            json!({"name": "example", "author": "Team", "description": "Layer"}),
+            json!({"name": "example", "author": {"name": "Team"}, "description": "Layer"}),
         ),
         (
             "",
@@ -1494,7 +2961,7 @@ fn optional_fields_can_be_skipped_independently() {
         let mut session = Session::new(directory.path(), &["init"], None);
         session.wait_for("Name");
         session.send(b"example\r");
-        session.wait_for("Author (optional");
+        session.custom_author();
         assert!(!visible_text(&session.stderr).contains("Skipped"));
         session.send(format!("{author}\r").as_bytes());
         session.wait_for("Description (optional");
@@ -1509,7 +2976,9 @@ fn optional_fields_can_be_skipped_independently() {
             assert!(visible_text(&session.stderr).contains("Skipped"));
         }
         if !author.is_empty() && !description.is_empty() {
-            assert!(!visible_text(&session.stderr).contains("Skipped"));
+            assert!(!author_summary(&visible_text(&session.stderr)).contains("Skipped"));
+            assert!(visible_text(&session.stderr).contains("Author email (optional)"));
+            assert!(visible_text(&session.stderr).contains("Author URL (optional)"));
         }
         let transcript = visible_text(&session.stderr);
         session.assert_guided_success(directory.path(), LayerManifestFormat::Yaml);
@@ -1526,6 +2995,1297 @@ fn optional_fields_can_be_skipped_independently() {
         assert!(format_summary.contains("yaml"), "{format_summary}");
         assert!(!format_summary.contains("layer."), "{format_summary}");
         assert!(!format_summary.contains("Skipped"), "{format_summary}");
+    }
+}
+
+#[test]
+fn project_author_and_declared_organisation_are_default_without_changing_layer_name() {
+    for author in ["Project author", "Fixture organisation"] {
+        let directory = tempdir().unwrap();
+        let package = json!({"name": "not-the-layer-name", "author": {"name": author}}).to_string();
+        fs::write(directory.path().join("package.json"), &package).unwrap();
+        let mut session = Session::with_settings(
+            directory.path(),
+            &["init"],
+            None,
+            None,
+            TerminalSettings {
+                identity: Some(github_fixture(json!([
+                    {"name": "Fixture organisation", "login": "fixture-org"}
+                ]))),
+                ..Default::default()
+            },
+        );
+        let layer_name = directory.path().file_name().unwrap().to_str().unwrap();
+        session.wait_for("Name");
+        session.wait_for(layer_name);
+        session.send(b"\r");
+        let frame = session.author_frame();
+        assert!(
+            focused_author(&frame) == (author, true)
+                && author_detail(&frame).starts_with("project metadata"),
+            "{frame}"
+        );
+        assert!(frame.contains(DEFAULT_AUTHOR), "{frame}");
+        session.send(b"\r");
+        session.wait_for("Description (optional");
+        let transcript = visible_text(&session.stderr);
+        let summary = author_summary(&transcript);
+        assert!(summary.contains(author), "{summary}");
+        for hint in ["package.json", "GitHub", "GIT_AUTHOR_NAME", "fixture-org"] {
+            assert!(!summary.contains(hint), "{summary}");
+        }
+        finish_after_author(&mut session, directory.path());
+        assert_eq!(
+            layer_manifest(directory.path()),
+            json!({"name": layer_name, "author": {"name": author}})
+        );
+        assert_eq!(
+            fs::read_to_string(directory.path().join("package.json")).unwrap(),
+            package
+        );
+        assert_only_files(directory.path(), &["package.json", "layer.yaml"]);
+    }
+}
+
+#[test]
+fn project_sources_are_grouped_once_with_all_hints_before_identity_alternatives() {
+    let directory = tempdir().unwrap();
+    let files = [
+        (
+            "package.json",
+            json!({"author": {"name": format!("  {DEFAULT_AUTHOR}  ")}}).to_string(),
+        ),
+        (
+            "Cargo.toml",
+            format!(
+                "[package]\nauthors = [\"{DEFAULT_AUTHOR}\", \"Cargo alternative\", \"Cargo alternative\"]\n"
+            ),
+        ),
+        (
+            "pyproject.toml",
+            format!(
+                "[project]\nauthors = [{{name = \"{DEFAULT_AUTHOR}\"}}, {{name = \"Python alternative\"}}]\n"
+            ),
+        ),
+    ];
+    for (filename, contents) in &files {
+        fs::write(directory.path().join(filename), contents).unwrap();
+    }
+    let mut session = Session::new(directory.path(), &["init"], None);
+    session.wait_for("Name");
+    session.send(b"example\r");
+    let frame = session.author_frame();
+    assert_eq!(frame.matches(DEFAULT_AUTHOR).count(), 1, "{frame}");
+    let grouped = author_detail(&frame);
+    for hint in ["project metadata", "Git"] {
+        assert_eq!(grouped.matches(hint).count(), 1, "{grouped}");
+    }
+    let first = frame.find(DEFAULT_AUTHOR).unwrap();
+    let cargo = frame.find("Cargo alternative").unwrap();
+    let python = frame.find("Python alternative").unwrap();
+    assert!(first < cargo && cargo < python, "{frame}");
+    assert_eq!(frame.matches("Cargo alternative").count(), 1, "{frame}");
+    assert_eq!(grouped, "project metadata, Git");
+    assert!(
+        frame.contains(&format!("{DEFAULT_AUTHOR} ({grouped})")),
+        "{frame}"
+    );
+    let cargo_frame = session.focus_author("Cargo alternative", false);
+    assert_eq!(author_detail(&cargo_frame), "project metadata");
+    let python_frame = session.focus_author("Python alternative", false);
+    assert_eq!(author_detail(&python_frame), "project metadata");
+    session.choose_author("Python alternative", false);
+    finish_after_author(&mut session, directory.path());
+    assert_eq!(
+        layer_manifest(directory.path()),
+        json!({"name": "example", "author": {"name": "Python alternative"}})
+    );
+    for (filename, contents) in &files {
+        assert_eq!(
+            fs::read_to_string(directory.path().join(filename)).unwrap(),
+            *contents
+        );
+    }
+    assert_only_files(
+        directory.path(),
+        &["package.json", "Cargo.toml", "pyproject.toml", "layer.yaml"],
+    );
+}
+
+#[test]
+fn organisations_remain_selectable_without_optional_github_email_permissions() {
+    for scopes in [None, Some("admin:public_key, gist, read:org, repo")] {
+        let directory = tempdir().unwrap();
+        let identity = IdentityFixture::new();
+        identity.github_with_scopes(
+            json!({"name":"Fixture GitHub person","login":"fixture-person","email":"private@example.invalid"}),
+            json!({"data":{"viewer":{"login":"fixture-person","organizations":{
+                "nodes":[{"name":"Fixture organisation","login":"fixture-org","email":"public-team@example.invalid","websiteUrl":"https://team.invalid","url":"https://github.com/fixture-org"}],
+                "pageInfo":{"hasNextPage":false}
+            }}}}),
+            scopes,
+        );
+        fs::write(identity.path().join("reject-viewer-email"), "").unwrap();
+        let mut session = Session::with_settings(
+            directory.path(),
+            &["init"],
+            None,
+            None,
+            TerminalSettings {
+                identity: Some(identity),
+                ..Default::default()
+            },
+        );
+        session.wait_for("Name");
+        session.send(b"example\r");
+        let frame = session.author_frame();
+        assert_eq!(focused_author(&frame), (DEFAULT_AUTHOR, true));
+        let organisation = session.focus_author("Fixture organisation", false);
+        assert_eq!(author_detail(&organisation), "GitHub organisation");
+        let checkpoint = session.stderr.len();
+        session.send(b"\r");
+        let email = session.contact_frame_since(checkpoint, "Author email (optional)");
+        assert!(
+            email.contains("public-team@example.invalid (GitHub organisation)"),
+            "{email}"
+        );
+        assert!(!email.contains("private@example.invalid"));
+        let checkpoint = session.stderr.len();
+        session.send(b"\r");
+        let url = session.contact_frame_since(checkpoint, "Author URL (optional)");
+        assert!(
+            url.contains("https://team.invalid (GitHub organisation)"),
+            "{url}"
+        );
+        session.send(b"\r");
+        finish_after_author(&mut session, directory.path());
+        assert_eq!(
+            layer_manifest(directory.path()),
+            json!({"name":"example","author":{
+                "name":"Fixture organisation","email":"public-team@example.invalid","url":"https://team.invalid"
+            }})
+        );
+        let calls = fs::read_to_string(session.identity.path().join("gh-calls")).unwrap();
+        assert_eq!(calls.lines().count(), 2, "{calls}");
+        assert!(calls.contains("user --include"));
+        assert!(!calls.contains("viewer { login email"));
+        assert!(!calls.contains("auth "));
+        session.evidence("organisations-without-email-scope");
+    }
+}
+
+#[test]
+fn github_organisation_can_be_selected_without_storing_membership_or_leaking_credentials() {
+    let directory = tempdir().unwrap();
+    let mut session = Session::with_settings(
+        directory.path(),
+        &["init"],
+        None,
+        None,
+        TerminalSettings {
+            identity: Some(github_fixture(json!([
+                {"name": "Fixture organisation", "login": "fixture-org"}
+            ]))),
+            ..Default::default()
+        },
+    );
+    session.wait_for("Name");
+    session.send(b"example\r");
+    let frame = session.author_frame();
+    assert_eq!(focused_author(&frame), (DEFAULT_AUTHOR, true));
+    assert_eq!(author_detail(&frame), "Git");
+    let profile = session.focus_author("Fixture GitHub person", false);
+    assert_eq!(author_detail(&profile), "GitHub");
+    let organisation = session.focus_author("Fixture organisation", false);
+    assert_eq!(author_detail(&organisation), "GitHub organisation");
+    assert!(
+        organisation.contains("● Fixture organisation (GitHub organisation)"),
+        "{organisation}"
+    );
+    session.choose_author("Fixture organisation", false);
+    session.wait_for("Description (optional");
+    let text = visible_text(&session.stderr);
+    let summary = author_summary(&text);
+    assert!(summary.contains("Fixture organisation"), "{summary}");
+    assert!(
+        !summary.contains("fixture-org") && !summary.contains("GitHub"),
+        "{summary}"
+    );
+    finish_after_author(&mut session, directory.path());
+    assert_eq!(
+        layer_manifest(directory.path()),
+        json!({"name": "example", "author": {"name": "Fixture organisation"}})
+    );
+    let root = session.identity.path();
+    let environment = fs::read_to_string(root.join("gh-environment")).unwrap();
+    for (key, value) in [
+        ("HOME", root.join("home")),
+        ("XDG_CONFIG_HOME", root.join("xdg")),
+        ("GH_CONFIG_DIR", root.join("gh")),
+        ("GIT_CONFIG_GLOBAL", root.join("gitconfig")),
+        ("PATH", root.join("bin")),
+    ] {
+        assert!(
+            environment
+                .lines()
+                .any(|line| line == format!("{key}={}", value.display())),
+            "{environment}"
+        );
+    }
+    for line in environment.lines() {
+        let key = line.split_once('=').unwrap().0;
+        assert!(
+            !key.contains("TOKEN") && !key.contains("PASSWORD") && !key.contains("SECRET"),
+            "Unexpected credential variable: {key}"
+        );
+        assert!(!matches!(
+            key,
+            "GIT_CONFIG_COUNT"
+                | "GIT_CONFIG_SYSTEM"
+                | "GIT_AUTHOR_EMAIL"
+                | "GIT_COMMITTER_NAME"
+                | "GIT_COMMITTER_EMAIL"
+                | "USER"
+                | "LOGNAME"
+        ));
+    }
+    let calls = fs::read_to_string(root.join("gh-calls")).unwrap();
+    assert_eq!(calls.lines().count(), 2, "{calls}");
+    assert!(
+        calls
+            .lines()
+            .all(|line| line.starts_with("api --hostname github.com ")),
+        "{calls}"
+    );
+    assert!(
+        !calls.contains("auth login") && !calls.contains("auth refresh"),
+        "{calls}"
+    );
+    assert_only_files(directory.path(), &["layer.yaml"]);
+}
+
+#[test]
+fn long_author_lists_scroll_natively_without_dropping_declared_names() {
+    for cols in [40, 80] {
+        let directory = tempdir().unwrap();
+        let names: Vec<_> = (0..36)
+            .map(|index| format!("Project author {index:02}"))
+            .collect();
+        let cargo = format!(
+            "[package]\nauthors = {}\n",
+            serde_json::to_string(&names).unwrap()
+        );
+        fs::write(directory.path().join("Cargo.toml"), &cargo).unwrap();
+        let mut session = Session::with_settings(
+            directory.path(),
+            &["init"],
+            None,
+            None,
+            TerminalSettings {
+                rows: 16,
+                cols,
+                ..Default::default()
+            },
+        );
+        session.wait_for("Name");
+        session.send(b"example\r");
+        let frame = session.author_frame();
+        assert_eq!(focused_author(&frame), ("Project author 00", true));
+        assert_eq!(author_detail(&frame), "project metadata");
+        assert!(session.screen().contains("Project author 00"));
+        assert_eq!(inline_source_count(&frame), 7);
+        assert_eq!(
+            session
+                .screen()
+                .split_whitespace()
+                .collect::<String>()
+                .matches("projectmetadata")
+                .count(),
+            7
+        );
+        assert!(
+            !frame.contains("Project author 35"),
+            "Expected a scroll window, not every row: {frame}"
+        );
+        for name in ["Project author 18", "Project author 35"] {
+            let frame = session.focus_author(name, false);
+            assert_eq!(focused_author(&frame), (name, true));
+            assert_eq!(author_detail(&frame), "project metadata");
+            assert!(session.screen().contains(name), "{}", session.screen());
+            assert_eq!(inline_source_count(&frame), 7);
+            assert_eq!(
+                session
+                    .screen()
+                    .split_whitespace()
+                    .collect::<String>()
+                    .matches("projectmetadata")
+                    .count(),
+                7
+            );
+        }
+        session.choose_author("Project author 35", false);
+        finish_after_author(&mut session, directory.path());
+        let transcript = visible_text(&session.stderr);
+        for name in names {
+            assert!(transcript.contains(&name), "Missing {name}: {transcript}");
+        }
+        assert_eq!(
+            layer_manifest(directory.path()),
+            json!({"name": "example", "author": {"name": "Project author 35"}})
+        );
+        assert_eq!(
+            fs::read_to_string(directory.path().join("Cargo.toml")).unwrap(),
+            cargo
+        );
+        assert_only_files(directory.path(), &["Cargo.toml", "layer.yaml"]);
+    }
+}
+
+#[test]
+fn candidate_names_that_match_actions_remain_literal_author_metadata() {
+    for name in [
+        "Skip",
+        "Enter another author",
+        "👤 Literal ◇ name",
+        "✎  Enter another author",
+        "✏️ Enter another author",
+        "Team (tools)",
+        "Team (GitHub profile)",
+        "Team · identity",
+        "Team - project",
+    ] {
+        let directory = tempdir().unwrap();
+        let package = json!({"author": {"name": name}}).to_string();
+        fs::write(directory.path().join("package.json"), &package).unwrap();
+        let mut session = Session::new(directory.path(), &["init"], None);
+        session.wait_for("Name");
+        session.send(b"example\r");
+        let frame = session.author_frame();
+        assert!(
+            focused_author(&frame) == (name, true) && author_detail(&frame) == "project metadata",
+            "{frame}"
+        );
+        session.choose_author(name, false);
+        session.wait_for("Description (optional");
+        let text = visible_text(&session.stderr);
+        let summary = author_summary(&text);
+        assert!(summary.contains(name), "{summary}");
+        assert!(
+            !summary.contains("Skipped") && !summary.contains("package.json"),
+            "{summary}"
+        );
+        finish_after_author(&mut session, directory.path());
+        assert_eq!(
+            layer_manifest(directory.path()),
+            json!({"name": "example", "author": {"name": name}})
+        );
+        assert_only_files(directory.path(), &["package.json", "layer.yaml"]);
+    }
+}
+
+#[test]
+fn direct_skip_is_one_author_question_even_with_action_like_candidate_names() {
+    let directory = tempdir().unwrap();
+    fs::write(
+        directory.path().join("Cargo.toml"),
+        "[package]\nauthors = [\"Skip\", \"Enter another author\"]\n",
+    )
+    .unwrap();
+    let mut session = Session::new(directory.path(), &["init"], None);
+    session.wait_for("Name");
+    session.send(b"example\r");
+    session.skip_author();
+    let text = visible_text(&session.stderr);
+    assert_eq!(
+        text.lines()
+            .filter(|line| line.contains('◇') && line.contains("Author (optional)"))
+            .count(),
+        1,
+        "{text}"
+    );
+    let summary = author_summary(&text);
+    assert!(summary.contains("Skipped"), "{summary}");
+    assert!(
+        !summary.contains("Enter another author") && !summary.contains("Cargo.toml"),
+        "{summary}"
+    );
+    finish_after_author(&mut session, directory.path());
+    assert_eq!(layer_manifest(directory.path()), json!({"name": "example"}));
+    assert_only_files(directory.path(), &["Cargo.toml", "layer.yaml"]);
+}
+
+#[test]
+fn author_choices_and_hints_remain_meaningful_without_colour_or_on_basic_terminals() {
+    for settings in [
+        TerminalSettings {
+            no_color: Some("1"),
+            ..Default::default()
+        },
+        TerminalSettings {
+            term: "dumb",
+            colour: Some(false),
+            ..Default::default()
+        },
+    ] {
+        let directory = tempdir().unwrap();
+        let mut session = Session::with_settings(directory.path(), &["init"], None, None, settings);
+        session.wait_for("Name");
+        session.send(b"example\r");
+        let frame = session.author_frame();
+        for label in [DEFAULT_AUTHOR, "Git", "Enter another author", "Skip"] {
+            assert!(frame.contains(label), "{frame}");
+        }
+        assert!(
+            frame.contains(&format!("● {DEFAULT_AUTHOR} (Git)")),
+            "{frame}"
+        );
+        assert!(frame.contains("○ Enter another author"), "{frame}");
+        assert!(frame.contains("○ Skip"), "{frame}");
+        assert_eq!(author_detail(&frame), "Git");
+        let alternate = session.focus_author("Enter another author", true);
+        assert!(
+            alternate.contains(&format!("{DEFAULT_AUTHOR} (Git)")),
+            "{alternate}"
+        );
+        assert_eq!(author_rows(&frame), author_rows(&alternate));
+        session.focus_author(DEFAULT_AUTHOR, false);
+        session.send(b"\r");
+        finish_after_author(&mut session, directory.path());
+        assert_no_sgr(&session.stderr);
+        assert_eq!(
+            layer_manifest(directory.path()),
+            json!({"name": "example", "author": {"name": DEFAULT_AUTHOR}})
+        );
+        assert_only_files(directory.path(), &["layer.yaml"]);
+    }
+}
+
+#[test]
+fn focused_summaries_collapse_repeated_project_sources_without_losing_grouped_names() {
+    for (count, expected) in [
+        (1, "Git"),
+        (2, "project metadata, Git"),
+        (3, "project metadata, Git"),
+        (4, "project metadata, Git"),
+    ] {
+        let directory = tempdir().unwrap();
+        if count >= 2 {
+            fs::write(
+                directory.path().join("package.json"),
+                json!({"author": DEFAULT_AUTHOR}).to_string(),
+            )
+            .unwrap();
+        }
+        if count >= 3 {
+            fs::write(
+                directory.path().join("Cargo.toml"),
+                format!("[package]\nauthors = [\"{DEFAULT_AUTHOR}\", \"{DEFAULT_AUTHOR}\"]\n"),
+            )
+            .unwrap();
+        }
+        if count >= 4 {
+            fs::write(
+                directory.path().join("pyproject.toml"),
+                format!("[project]\nauthors = [{{name = \"{DEFAULT_AUTHOR}\"}}]\n"),
+            )
+            .unwrap();
+        }
+        let mut session = Session::new(directory.path(), &["init"], None);
+        session.wait_for("Name");
+        session.send(b"example\r");
+        let frame = session.author_frame();
+        assert_eq!(focused_author(&frame), (DEFAULT_AUTHOR, true));
+        assert_eq!(frame.matches(DEFAULT_AUTHOR).count(), 1, "{frame}");
+        assert_eq!(author_detail(&frame), expected);
+        assert_eq!(
+            frame.matches(&format!(" ({expected})")).count(),
+            1,
+            "{frame}"
+        );
+        // Even the full grouped list is one logical row, not a separate detail
+        // line. The terminal may wrap that row naturally at its right margin.
+        assert!(!frame.contains("│       "), "{frame}");
+        session.send(b"\r");
+        finish_after_author(&mut session, directory.path());
+        assert_eq!(
+            layer_manifest(directory.path()),
+            json!({"name": "example", "author": {"name": DEFAULT_AUTHOR}})
+        );
+    }
+}
+
+#[test]
+fn equal_project_identity_profile_and_memberships_keep_the_same_compact_summary_on_focus() {
+    let directory = tempdir().unwrap();
+    fs::write(
+        directory.path().join("package.json"),
+        json!({"author": DEFAULT_AUTHOR}).to_string(),
+    )
+    .unwrap();
+    let identity = IdentityFixture::new();
+    identity.github(
+        json!({"name": DEFAULT_AUTHOR, "login": "same-profile"}),
+        json!({"data": {"viewer": {"login": "same-profile", "organizations": {
+            "nodes": [
+                {"name": DEFAULT_AUTHOR, "login": "first-org"},
+                {"name": DEFAULT_AUTHOR, "login": "second-org"}
+            ],
+            "pageInfo": {"hasNextPage": false, "endCursor": null}
+        }}}}),
+    );
+    let mut session = Session::with_settings(
+        directory.path(),
+        &["init"],
+        None,
+        None,
+        TerminalSettings {
+            identity: Some(identity),
+            ..Default::default()
+        },
+    );
+    session.wait_for("Name");
+    session.send(b"example\r");
+    let frame = session.author_frame();
+    assert_eq!(focused_author(&frame), (DEFAULT_AUTHOR, true));
+    assert_eq!(frame.matches(DEFAULT_AUTHOR).count(), 1, "{frame}");
+    assert!(frame.contains(&format!("● {DEFAULT_AUTHOR}")), "{frame}");
+    let selected = frame
+        .lines()
+        .find(|line| line.starts_with("│  ● "))
+        .unwrap();
+    assert!(
+        !selected.contains('👤') && !selected.contains('🏢'),
+        "{selected}"
+    );
+    assert_eq!(
+        author_detail(&frame),
+        "project metadata, Git, GitHub, GitHub organisation"
+    );
+    let alternate = session.focus_author("Enter another author", true);
+    assert!(
+        alternate.contains(&format!(
+            "{DEFAULT_AUTHOR} (project metadata, Git, GitHub, GitHub organisation)"
+        )),
+        "{alternate}"
+    );
+    assert_eq!(author_rows(&frame), author_rows(&alternate));
+    session.focus_author(DEFAULT_AUTHOR, false);
+    session.send(b"\r");
+    finish_after_author(&mut session, directory.path());
+    let transcript = visible_text(&session.stderr);
+    let summary = author_summary(&transcript);
+    assert!(
+        summary.contains(&format!("│  {DEFAULT_AUTHOR}\r\n")),
+        "{summary}"
+    );
+    for decoration in [
+        "◈",
+        "package.json",
+        "GIT_AUTHOR_NAME",
+        "same-profile",
+        "first-org",
+        "second-org",
+    ] {
+        assert!(!summary.contains(decoration), "{summary}");
+    }
+    assert_eq!(
+        layer_manifest(directory.path()),
+        json!({"name": "example", "author": {"name": DEFAULT_AUTHOR}})
+    );
+}
+
+#[test]
+fn unicode_and_basic_summaries_stay_visible_without_guessing_project_entity_types() {
+    for term in ["xterm-256color", "dumb"] {
+        let directory = tempdir().unwrap();
+        fs::write(
+            directory.path().join("package.json"),
+            json!({"author": "A company-like project name"}).to_string(),
+        )
+        .unwrap();
+        let identity = github_fixture(json!([
+            {"name": DEFAULT_AUTHOR, "login": "same-name-org"},
+            {"name": "Membership-only name", "login": "only-org"}
+        ]));
+        let mut session = Session::with_settings(
+            directory.path(),
+            &["init"],
+            None,
+            None,
+            TerminalSettings {
+                term,
+                no_color: Some("1"),
+                identity: Some(identity),
+                ..Default::default()
+            },
+        );
+        session.wait_for("Name");
+        session.send(b"example\r");
+        let initial = session.author_frame();
+        for (name, summary) in [
+            (DEFAULT_AUTHOR, "Git, GitHub organisation"),
+            ("Fixture GitHub person", "GitHub"),
+            ("Membership-only name", "GitHub organisation"),
+        ] {
+            assert!(
+                initial.contains(&format!("{name} ({summary})")),
+                "{initial}"
+            );
+        }
+        for (name, action, expected_detail) in [
+            ("A company-like project name", false, "project metadata"),
+            (DEFAULT_AUTHOR, false, "Git, GitHub organisation"),
+            ("Fixture GitHub person", false, "GitHub"),
+            ("Membership-only name", false, "GitHub organisation"),
+            ("Enter another author", true, ""),
+            ("Skip", true, ""),
+        ] {
+            let frame = session.focus_author(name, action);
+            assert_eq!(focused_author(&frame), (name, !action));
+            assert!(frame.contains(&format!("│  ● {name}")), "{frame}");
+            let selected = frame
+                .lines()
+                .find(|line| line.starts_with("│  ● "))
+                .unwrap();
+            assert_eq!(
+                console::measure_text_width(selected.split_once(name).unwrap().0),
+                5
+            );
+            assert_eq!(author_detail(&frame), expected_detail);
+            if !action {
+                assert_eq!(author_rows(&initial), author_rows(&frame));
+            }
+            if name == DEFAULT_AUTHOR {
+                assert!(
+                    frame.contains("A company-like project name (project metadata)"),
+                    "{frame}"
+                );
+            }
+        }
+        session.send(b"\r");
+        finish_after_author(&mut session, directory.path());
+        assert_no_sgr(&session.stderr);
+        assert_eq!(layer_manifest(directory.path()), json!({"name": "example"}));
+    }
+}
+
+#[test]
+fn narrow_source_summaries_keep_text_and_wrapping_fixed_until_submission() {
+    for cols in [40, 60, 80] {
+        let directory = tempdir().unwrap();
+        // A wide label and a retained Enterprise host exercise display-column wrapping,
+        // not byte/character counts. No network or real account is consulted.
+        let profile_name = "配置 Profile 🦀";
+        let login = "profile-login-not-for-display";
+        let host = "longtoken-abcdefghijklmnopqrstuvwxyz-abcdefghijklmnopqrstuvwxyz.example";
+        let identity = IdentityFixture::new().with_github_host(host);
+        identity.github(
+            json!({"name": profile_name, "login": login}),
+            json!({"data": {"viewer": {"login": login, "organizations": {
+                "nodes": [{"name": "Short organisation", "login": "short-org"}],
+                "pageInfo": {"hasNextPage": false, "endCursor": null}
+            }}}}),
+        );
+        let mut session = Session::with_settings(
+            directory.path(),
+            &["init"],
+            None,
+            None,
+            TerminalSettings {
+                cols,
+                rows: 16,
+                identity: Some(identity),
+                ..Default::default()
+            },
+        );
+        session.wait_for("Name");
+        session.send(b"example\r");
+        let initial = session.author_frame();
+        let initial_screen = author_screen(&session.screen()).replace('●', "○");
+        let frame = session.focus_author(profile_name, false);
+        assert_eq!(focused_author(&frame), (profile_name, true));
+        assert_style(&session.stderr, " (GitHub on", |style| {
+            style.dim && !style.bold && style.foreground.is_none()
+        });
+        let detail = author_detail(&frame);
+        // The concise summary is not shortened or split by the renderer, even when the
+        // terminal must wrap the row across several physical lines.
+        assert_eq!(detail, format!("GitHub on {host}"));
+        assert!(!frame.contains(login), "{frame}");
+        let selected = frame.lines().find(|line| line.contains('●')).unwrap();
+        let name_column = console::measure_text_width(selected.split_once(profile_name).unwrap().0);
+        assert_eq!(name_column, 5);
+        assert_eq!(selected, format!("│  ● {profile_name} ({detail})"));
+        assert!(console::measure_text_width(selected) > usize::from(cols));
+        assert!(!frame.contains("│       "), "{frame}");
+        let screen = session.screen();
+        assert!(screen.contains(profile_name), "{screen}");
+        assert_eq!(author_rows(&initial), author_rows(&frame));
+        assert_eq!(author_screen(&screen).replace('●', "○"), initial_screen);
+        assert!(
+            screen
+                .split_whitespace()
+                .collect::<String>()
+                .contains(&detail.split_whitespace().collect::<String>()),
+            "wrapped source text is missing: {screen}"
+        );
+        assert!(
+            !screen.contains("GIT_AUTHOR_NAME"),
+            "old detail survived: {screen}"
+        );
+        let organisation = session.focus_author("Short organisation", false);
+        assert_eq!(
+            author_detail(&organisation),
+            format!("GitHub organisation on {host}")
+        );
+        assert_eq!(author_rows(&initial), author_rows(&organisation));
+        let short = session.focus_author(DEFAULT_AUTHOR, false);
+        assert_eq!(author_detail(&short), "Git");
+        let screen = session.screen();
+        assert_eq!(author_rows(&initial), author_rows(&short));
+        assert_eq!(author_screen(&screen).replace('●', "○"), initial_screen);
+        for action in ["Enter another author", "Skip"] {
+            let frame = session.focus_author(action, true);
+            assert_eq!(focused_author(&frame), (action, false));
+            assert!(author_detail(&frame).is_empty(), "{frame}");
+            assert_eq!(author_rows(&initial), author_rows(&frame));
+            assert_eq!(
+                author_screen(&session.screen()).replace('●', "○"),
+                initial_screen
+            );
+        }
+        session.choose_author(DEFAULT_AUTHOR, false);
+        session.wait_for("Description (optional)");
+        let screen = session.screen();
+        assert!(
+            !screen.contains(" (Git)")
+                && !screen.contains(" (GitHub")
+                && !screen.contains("longtoken")
+                && !screen.contains("short-org"),
+            "submitted answer retained sources: {screen}"
+        );
+        let transcript = visible_text(&session.stderr);
+        let summary = author_summary(&transcript);
+        assert!(
+            summary.contains(&format!("│  {DEFAULT_AUTHOR}\r\n")),
+            "{summary}"
+        );
+        for glyph in [
+            "👤",
+            "🏢",
+            "◈",
+            "✏️",
+            "⏭",
+            " (Git)",
+            " · identity",
+            " · organisation",
+        ] {
+            assert!(!summary.contains(glyph), "{summary}");
+        }
+        finish_after_author(&mut session, directory.path());
+        assert_eq!(
+            layer_manifest(directory.path()),
+            json!({"name": "example", "author": {"name": DEFAULT_AUTHOR}})
+        );
+    }
+}
+
+#[test]
+fn contact_sources_wrap_and_clear_independently_with_scoped_themes_in_real_terminals() {
+    for cols in [40, 60, 80] {
+        for (term, colour) in [
+            ("xterm-256color", true),
+            ("xterm-256color", false),
+            ("dumb", false),
+        ] {
+            let directory = tempdir().unwrap();
+            let email = "work@example.com";
+            let website =
+                "https://example.com/long-shared-author-contact/website-with-an-explicit-scheme";
+            let login = "contact-longtoken-abcdefghijklmnopqrstuvwxyz-ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+            let host = "longtoken-abcdefghijklmnopqrstuvwxyz-abcdefghijklmnopqrstuvwxyz.example";
+            fs::write(
+                directory.path().join("package.json"),
+                json!({"author":{"name":DEFAULT_AUTHOR,"email":email,"url":website}}).to_string(),
+            )
+            .unwrap();
+            fs::write(
+                directory.path().join("Cargo.toml"),
+                format!("[package]\nauthors = ['{DEFAULT_AUTHOR} <alternate@example.com>']\n"),
+            )
+            .unwrap();
+            fs::write(
+                directory.path().join("pyproject.toml"),
+                format!(
+                    "[project]\nauthors = [{{name = '{DEFAULT_AUTHOR}', email = '{email}'}}]\n"
+                ),
+            )
+            .unwrap();
+            let identity = IdentityFixture::new().with_github_host(host);
+            identity.github(
+                json!({"name":DEFAULT_AUTHOR,"login":login,"blog":website,"html_url":format!("https://{host}/{login}")}),
+                json!({"data":{"viewer":{"login":login,"email":email,"organizations":{"nodes":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}),
+            );
+            let mut session = Session::with_settings(
+                directory.path(),
+                &["init"],
+                None,
+                None,
+                TerminalSettings {
+                    cols,
+                    rows: 24,
+                    term,
+                    colour: Some(colour),
+                    identity: Some(identity),
+                    ..Default::default()
+                },
+            );
+            session.wait_for_frame_since(0, "◆", "Name", "");
+            session.send(b"example\r");
+            session.author_frame();
+            let checkpoint = session.stderr.len();
+            session.send(b"\r");
+            let email_frame = session.contact_frame_since(checkpoint, "Author email (optional)");
+            let hint = format!("project metadata, GitHub on {host}");
+            assert!(
+                email_frame.contains(&format!("{email} ({hint})")),
+                "{email_frame}"
+            );
+            assert!(
+                console::measure_text_width(
+                    email_frame.lines().find(|line| line.contains('●')).unwrap()
+                ) > usize::from(cols)
+            );
+            let screen = session.screen();
+            let initial_email_screen =
+                selector_screen(&screen, "Author email (optional)").replace('●', "○");
+            session.evidence(&format!(
+                "author-contact-email-active-{cols}-{term}-{colour}"
+            ));
+            assert!(
+                screen
+                    .split_whitespace()
+                    .collect::<String>()
+                    .contains(&hint.split_whitespace().collect::<String>()),
+                "wrapped contact summary missing: {screen}"
+            );
+            assert!(email_frame.contains("○ alternate@example.com (project metadata)"));
+            for hidden in [
+                "author.email",
+                "package.authors",
+                login,
+                " (Git,",
+                "👤",
+                "◇   ",
+                "✏️",
+                "⏭",
+            ] {
+                assert!(!email_frame.contains(hidden), "{email_frame}");
+            }
+            if colour {
+                assert_style(
+                    &session.stderr[checkpoint..],
+                    " (project metadata",
+                    |style| style.dim && !style.bold && style.foreground.is_none(),
+                );
+            }
+            assert_no_layer_manifests(directory.path());
+            for label in ["alternate@example.com", "Enter another email", "Skip"] {
+                let moved = session.focus_contact("Author email (optional)", label);
+                assert_eq!(author_rows(&email_frame), author_rows(&moved));
+                assert_eq!(
+                    selector_screen(&session.screen(), "Author email (optional)").replace('●', "○"),
+                    initial_email_screen
+                );
+                if label.contains("another") || label == "Skip" {
+                    assert_eq!(author_detail(&moved), "");
+                    assert!(moved.contains(&format!("│  ● {label}\n")));
+                }
+            }
+            let checkpoint = session.stderr.len();
+            session.send(b"\r");
+            let url_frame = session.contact_frame_since(checkpoint, "Author URL (optional)");
+            assert!(url_frame.contains(website), "{url_frame}");
+            assert!(url_frame.contains(&format!("https://{host}/{login} (GitHub on {host})")));
+            assert!(url_frame.contains(&format!("{website} ({hint})")));
+            assert!(!url_frame.contains("authors email"));
+            let screen = session.screen();
+            let initial_url_screen =
+                selector_screen(&screen, "Author URL (optional)").replace('●', "○");
+            session.evidence(&format!("author-contact-url-active-{cols}-{term}-{colour}"));
+            assert!(
+                screen
+                    .split_whitespace()
+                    .collect::<String>()
+                    .contains(&website.split_whitespace().collect::<String>()),
+                "{screen}"
+            );
+            for label in [
+                format!("https://{host}/{login}"),
+                "Enter another URL".into(),
+            ] {
+                let moved = session.focus_contact("Author URL (optional)", &label);
+                assert_eq!(author_rows(&url_frame), author_rows(&moved));
+                assert_eq!(
+                    selector_screen(&session.screen(), "Author URL (optional)").replace('●', "○"),
+                    initial_url_screen
+                );
+            }
+            let checkpoint = session.stderr.len();
+            session.send(b"\r");
+            let custom = session.contact_frame_since(checkpoint, "Author URL (optional)");
+            assert!(
+                !custom.contains('●') && !custom.contains("https://"),
+                "{custom}"
+            );
+            let screen = session.screen();
+            assert!(
+                !screen.contains("GitHub on") && !screen.contains("longtoken"),
+                "{screen}"
+            );
+            session.send(b"mailto:custom@example.com\r");
+            session.wait_for_frame_since(checkpoint, "◆", "Description (optional)", "");
+            assert_no_layer_manifests(directory.path());
+            let screen = session.screen();
+            assert!(
+                !screen.contains(" (GitHub") && !screen.contains("author.url"),
+                "completed source leak: {screen}"
+            );
+            session.send(b"\r");
+            session.choose_format(directory.path(), LayerManifestFormat::Yaml);
+            assert!(session.finish().success());
+            assert_eq!(
+                layer_manifest(directory.path()),
+                json!({"name":"example","author":{"name":DEFAULT_AUTHOR,"url":"mailto:custom@example.com"}})
+            );
+            let text = visible_text(&session.stderr);
+            let format = text.rsplit_once("◆  Layer manifest format").unwrap().1;
+            assert!(
+                !format.contains("👤")
+                    && !format.contains("Enter another URL")
+                    && !format.contains("GitHub profile")
+            );
+            if !colour {
+                assert_no_sgr(&session.stderr);
+            }
+            session.evidence(&format!("author-contact-stable-{cols}-{term}-{colour}"));
+        }
+    }
+}
+
+#[test]
+fn contact_lists_scroll_natively_with_stable_summaries_and_plain_actions() {
+    for cols in [40, 60, 80] {
+        let directory = tempdir().unwrap();
+        let authors = (0..16)
+            .map(|index| format!("'{DEFAULT_AUTHOR} <contact-{index:02}@example.com>'"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        fs::write(
+            directory.path().join("Cargo.toml"),
+            format!("[package]\nauthors = [{authors}]\n"),
+        )
+        .unwrap();
+        let identity = IdentityFixture::new();
+        let nodes = (0..16)
+            .map(|index| {
+                json!({
+                    "name": DEFAULT_AUTHOR, "login": format!("org-{index:02}"),
+                    "url": format!("https://example.com/{index:02}")
+                })
+            })
+            .collect::<Vec<_>>();
+        identity.github(
+            json!({"name":"Other profile", "login":"other"}),
+            json!({
+                "data":{"viewer":{"login":"other","organizations":{
+                    "nodes":nodes,"pageInfo":{"hasNextPage":false,"endCursor":null}
+                }}}
+            }),
+        );
+        let mut session = Session::with_settings(
+            directory.path(),
+            &["init"],
+            None,
+            None,
+            TerminalSettings {
+                cols,
+                identity: Some(identity),
+                ..Default::default()
+            },
+        );
+        session.wait_for_frame_since(0, "◆", "Name", "");
+        session.send(b"example\r");
+        session.author_frame();
+        let checkpoint = session.stderr.len();
+        session.send(b"\r");
+        let initial = session.contact_frame_since(checkpoint, "Author email (optional)");
+        assert!(author_rows(&initial).len() <= 7, "{initial}");
+        assert!(!initial.contains("contact-15@"), "{initial}");
+        let last = session.focus_contact("Author email (optional)", "contact-15@example.com");
+        assert!(
+            last.contains("● contact-15@example.com (project metadata)"),
+            "{last}"
+        );
+        assert!(session.screen().contains("contact-15@example.com"));
+        assert!(author_rows(&last).len() <= 7);
+        for action in ["Enter another email", "Skip"] {
+            let frame = session.focus_contact("Author email (optional)", action);
+            assert!(frame.contains(&format!("│  ● {action}\n")), "{frame}");
+            assert!(frame.contains("contact-15@example.com (project metadata)"));
+        }
+        session.focus_contact("Author email (optional)", "contact-15@example.com");
+        let checkpoint = session.stderr.len();
+        session.send(b"\r");
+        let initial = session.contact_frame_since(checkpoint, "Author URL (optional)");
+        assert!(author_rows(&initial).len() <= 7);
+        let last = session.focus_contact("Author URL (optional)", "https://example.com/15");
+        assert!(
+            last.contains("● https://example.com/15 (GitHub organisation)"),
+            "{last}"
+        );
+        assert!(session.screen().contains("https://example.com/15"));
+        assert!(author_rows(&last).len() <= 7);
+        for action in ["Enter another URL", "Skip"] {
+            let frame = session.focus_contact("Author URL (optional)", action);
+            assert!(frame.contains(&format!("│  ● {action}\n")), "{frame}");
+            assert!(frame.contains("https://example.com/15 (GitHub organisation)"));
+        }
+        session.focus_contact("Author URL (optional)", "https://example.com/15");
+        let checkpoint = session.stderr.len();
+        session.send(b"\r");
+        session.wait_for_frame_since(checkpoint, "◆", "Description (optional)", "");
+        let screen = session.screen();
+        assert!(
+            !screen.contains(" (project metadata)") && !screen.contains(" (GitHub organisation)"),
+            "{screen}"
+        );
+        finish_after_author(&mut session, directory.path());
+        assert_eq!(
+            layer_manifest(directory.path()),
+            json!({"name":"example","author":{
+                "name":DEFAULT_AUTHOR,"email":"contact-15@example.com","url":"https://example.com/15"
+            }})
+        );
+        session.evidence(&format!("author-contact-scroll-{cols}"));
+    }
+}
+
+#[test]
+fn contact_candidate_punctuation_and_action_words_stay_literal_in_real_terminals() {
+    for cols in [40, 60, 80] {
+        let directory = tempdir().unwrap();
+        let name = "Skip (literal)";
+        let email = "Skip@example.com";
+        let url = "https://example.com/Enter_another_URL(Skip)";
+        fs::write(
+            directory.path().join("package.json"),
+            json!({"author":{
+                "name":name,"email":email,"url":url
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        let mut session = Session::with_settings(
+            directory.path(),
+            &["init"],
+            None,
+            None,
+            TerminalSettings {
+                cols,
+                ..Default::default()
+            },
+        );
+        session.wait_for_frame_since(0, "◆", "Name", "");
+        session.send(b"example\r");
+        let author = session.author_frame();
+        assert_eq!(focused_author(&author), (name, true));
+        let checkpoint = session.stderr.len();
+        session.send(b"\r");
+        let email_frame = session.contact_frame_since(checkpoint, "Author email (optional)");
+        assert_eq!(focused_author(&email_frame), (email, true));
+        let checkpoint = session.stderr.len();
+        session.send(b"\r");
+        let url_frame = session.contact_frame_since(checkpoint, "Author URL (optional)");
+        assert_eq!(focused_author(&url_frame), (url, true));
+        let checkpoint = session.stderr.len();
+        session.send(b"\r");
+        session.wait_for_frame_since(checkpoint, "◆", "Description (optional)", "");
+        let text = visible_text(&session.stderr[checkpoint..]);
+        assert!(text.contains(&format!("│  {url}\r\n")), "{text}");
+        assert!(!text.contains("project metadata"));
+        finish_after_author(&mut session, directory.path());
+        assert_eq!(
+            layer_manifest(directory.path()),
+            json!({"name":"example","author":{
+                "name":name,"email":email,"url":url
+            }})
+        );
+    }
+}
+
+#[test]
+fn contact_cancellation_clears_wrapped_selector_decoration_and_creates_nothing() {
+    for (cols, key) in [
+        (40, b"\x1b".as_slice()),
+        (60, b"\x03".as_slice()),
+        (80, b"\x03".as_slice()),
+    ] {
+        for field in ["Author email (optional)", "Author URL (optional)"] {
+            let directory = tempdir().unwrap();
+            fs::write(directory.path().join("package.json"),json!({"author":{"name":DEFAULT_AUTHOR,"email":"long-contact-for-cancellation@example.com","url":"https://example.com/long-contact-for-cancellation"}}).to_string()).unwrap();
+            let mut session = Session::with_settings(
+                directory.path(),
+                &["init"],
+                None,
+                None,
+                TerminalSettings {
+                    cols,
+                    rows: 16,
+                    ..Default::default()
+                },
+            );
+            session.wait_for_frame_since(0, "◆", "Name", "");
+            session.send(b"example\r");
+            session.author_frame();
+            let checkpoint = session.stderr.len();
+            session.send(b"\r");
+            session.contact_frame_since(checkpoint, "Author email (optional)");
+            if field == "Author URL (optional)" {
+                let checkpoint = session.stderr.len();
+                session.send(b"\r");
+                session.contact_frame_since(checkpoint, field);
+            }
+            assert_no_layer_manifests(directory.path());
+            session.wait_for_shared_input();
+            session.send(key);
+            assert!(!session.finish().success());
+            assert!(session.stdout.is_empty());
+            let screen = session.screen();
+            for stale in [
+                " (project metadata)",
+                "author.email)",
+                "author.url)",
+                "✏️",
+                "⏭",
+            ] {
+                assert!(!screen.contains(stale), "stale {stale}: {screen}");
+            }
+            let text = visible_text(&session.stderr);
+            assert_eq!(
+                text.matches("Layer initialisation cancelled. No files were changed.")
+                    .count(),
+                1
+            );
+            assert!(!text.contains("Description (optional)"));
+            assert_no_layer_manifests(directory.path());
+        }
+    }
+}
+
+#[test]
+fn author_cancellation_clears_all_source_summaries_from_the_visible_frame() {
+    for (cols, key) in [(40, b"\x1b".as_slice()), (80, b"\x03".as_slice())] {
+        let directory = tempdir().unwrap();
+        let mut session = Session::with_settings(
+            directory.path(),
+            &["init"],
+            None,
+            None,
+            TerminalSettings {
+                cols,
+                rows: 16,
+                ..Default::default()
+            },
+        );
+        session.wait_for("Name");
+        session.send(b"example\r");
+        let frame = session.author_frame();
+        assert_eq!(author_detail(&frame), "Git");
+        session.send(key);
+        assert!(!session.finish().success());
+        let screen = session.screen();
+        assert!(
+            !screen.contains(" (Git)")
+                && !screen.contains(" · identity")
+                && !screen.contains(" · organisation"),
+            "{screen}"
+        );
+        for glyph in ["👤", "🏢", "◈", "✏️", "⏭"] {
+            assert!(!screen.contains(glyph), "{screen}");
+        }
+        let transcript = visible_text(&session.stderr);
+        assert_eq!(
+            transcript
+                .matches("Layer initialisation cancelled. No files were changed.")
+                .count(),
+            1,
+            "{transcript}"
+        );
+        assert!(session.stdout.is_empty());
+        assert_no_layer_manifests(directory.path());
+    }
+}
+
+#[test]
+fn missing_git_and_gh_still_allow_empty_custom_author_without_restoring_suggestions() {
+    let directory = tempdir().unwrap();
+    let fixture = IdentityFixture::new();
+    fixture.without_tools();
+    let mut session = Session::with_settings(
+        directory.path(),
+        &["init"],
+        None,
+        None,
+        TerminalSettings {
+            identity: Some(fixture),
+            ..Default::default()
+        },
+    );
+    session.wait_for("Name");
+    session.send(b"example\r");
+    session.custom_author();
+    session.send(b"\r");
+    session.wait_for("Description (optional");
+    let text = visible_text(&session.stderr);
+    assert!(author_summary(&text).contains("Skipped"), "{text}");
+    assert!(
+        !text.contains("Warning:") && !text.contains("Error:"),
+        "{text}"
+    );
+    finish_after_author(&mut session, directory.path());
+    assert_eq!(layer_manifest(directory.path()), json!({"name": "example"}));
+    assert_only_files(directory.path(), &["layer.yaml"]);
+}
+
+#[test]
+fn cancelling_custom_author_input_reports_once_and_creates_nothing() {
+    for key in [b"\x1b".as_slice(), b"\x03"] {
+        let directory = tempdir().unwrap();
+        let mut session = Session::new(directory.path(), &["init"], None);
+        session.wait_for("Name");
+        session.send(b"example\r");
+        session.custom_author();
+        session.send(b"unsubmitted author");
+        session.send(key);
+        assert!(!session.finish().success());
+        let text = visible_text(&session.stderr);
+        assert_eq!(text.matches("cancelled").count(), 1, "{text}");
+        assert_eq!(
+            text.to_lowercase().matches("no files were changed").count(),
+            1,
+            "{text}"
+        );
+        assert!(
+            !text.contains("Error:")
+                && !text.contains("Description (optional")
+                && !text.contains("Layer initialised"),
+            "{text}"
+        );
+        assert!(session.stdout.is_empty());
+        assert_no_layer_manifests(directory.path());
+        assert_only_files(directory.path(), &[]);
     }
 }
 
@@ -1563,7 +4323,7 @@ fn invalid_answers_can_be_corrected_without_creating_files_early() {
             }
             assert_no_layer_manifests(directory.path());
             session.send(b"\x7f@example/_config\r");
-            session.wait_for("Author (optional");
+            session.custom_author();
             session.send(b" \r");
             session
                 .wait_for("Enter a non-blank author, or clear the field and press Enter to skip.");
@@ -1590,7 +4350,7 @@ fn invalid_answers_can_be_corrected_without_creating_files_early() {
             session.choose_format(directory.path(), LayerManifestFormat::Yaml);
             assert!(session.finish().success());
             let expected = if supply_author {
-                json!({"name": "@example/_config", "author": "  Team 配置  "})
+                json!({"name": "@example/_config", "author": {"name": "  Team 配置  "}})
             } else {
                 json!({"name": "@example/_config", "description": "  Description 配置  "})
             };
@@ -1621,7 +4381,7 @@ fn unicode_schema_answers_reject_next_line_whitespace_and_accept_bom_without_nor
     session.wait_for("Enter a non-blank name.");
     assert_no_layer_manifests(directory.path());
     session.send(b"\x7fexample\r");
-    session.wait_for("Author (optional");
+    session.custom_author();
     session.send("\u{85}\r".as_bytes());
     session.wait_for("Enter a non-blank author, or clear the field and press Enter to skip.");
     assert_no_layer_manifests(directory.path());
@@ -1632,7 +4392,7 @@ fn unicode_schema_answers_reject_next_line_whitespace_and_accept_bom_without_nor
     assert!(session.finish().success());
     assert_eq!(
         layer_manifest_in_format(directory.path(), LayerManifestFormat::Jsonc),
-        json!({"name": "example", "author": "\u{feff}", "description": "\u{85}visible 配置 🦀\u{2003}"})
+        json!({"name": "example", "author": {"name": "\u{feff}"}, "description": "\u{85}visible 配置 🦀\u{2003}"})
     );
     assert_only_files(directory.path(), &["layer.jsonc"]);
     session.assert_guided_success(directory.path(), LayerManifestFormat::Jsonc);
@@ -1646,7 +4406,7 @@ fn every_guided_format_choice_uses_a_fixed_filename_and_independent_content() {
         session.wait_for("Name");
         assert_no_layer_manifests(directory.path());
         session.send(b"shared-agent-rules\r");
-        session.wait_for("Author (optional");
+        session.custom_author();
         assert_no_layer_manifests(directory.path());
         session.send("  Équipe 🦀  \r".as_bytes());
         session.wait_for("Description (optional");
@@ -1683,13 +4443,13 @@ fn every_guided_format_choice_uses_a_fixed_filename_and_independent_content() {
         assert_eq!(
             layer_manifest_in_format(directory.path(), format),
             json!({
-                "name": "shared-agent-rules", "author": "  Équipe 🦀  ", "description": "2026-10-16"
+                "name": "shared-agent-rules", "author": {"name": "  Équipe 🦀  "}, "description": "2026-10-16"
             })
         );
         assert_only_files(directory.path(), &[format.filename()]);
         session.assert_guided_success(directory.path(), format);
         let transcript = visible_text(&session.stderr);
-        assert!(!transcript.contains("Skipped"));
+        assert!(!author_summary(&transcript).contains("Skipped"));
         let summary = selector_summary(&transcript);
         assert!(summary.contains(format.extension()), "{summary}");
         assert!(!summary.contains("layer."), "{summary}");
@@ -1721,6 +4481,29 @@ fn format_only_flags_never_prompt_in_a_terminal() {
 fn metadata_flags_never_start_a_guided_session_in_a_terminal() {
     for arguments in [
         vec!["init", "--author", "Team"],
+        vec![
+            "init",
+            "--author",
+            "Team",
+            "--author-email",
+            "team@example.com",
+        ],
+        vec![
+            "init",
+            "--author",
+            "Team",
+            "--author-url",
+            "https://team.example",
+        ],
+        vec![
+            "init",
+            "--author",
+            "Team <team@example.com> (https://team.example)",
+            "--author-email",
+            "team@example.com",
+            "--author-url",
+            "https://team.example",
+        ],
         vec!["init", "--description", "Layer"],
         vec!["init", "--name", "example"],
         vec!["init", "--name", "example", "--author", "Team"],
@@ -1758,9 +4541,82 @@ fn metadata_flags_never_start_a_guided_session_in_a_terminal() {
 }
 
 #[test]
+fn author_component_and_conflict_errors_are_compact_clear_and_truthful_in_terminals() {
+    for cols in [40, 80, 100] {
+        for colour in [false, true] {
+            for (case, (arguments, facts)) in [
+                (
+                    vec!["init", "--author", "Alex <bad>"],
+                    vec!["Invalid value for '--author'.", "/author/email", "email"],
+                ),
+                (
+                    vec!["init", "--author", "Alex", "--author-url", "relative/path"],
+                    vec!["Invalid value for '--author-url'.", "/author/url", "uri"],
+                ),
+                (
+                    vec![
+                        "init",
+                        "--author",
+                        "Alex <a@example.com>",
+                        "--author-email",
+                        "b@example.com",
+                    ],
+                    vec![
+                        "Conflicting values in '--author' and '--author-email'.",
+                        "author.email",
+                        "same contact",
+                    ],
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let directory = tempdir().unwrap();
+                let mut session = Session::with_settings(
+                    directory.path(),
+                    &arguments,
+                    None,
+                    None,
+                    TerminalSettings {
+                        cols,
+                        colour: Some(colour),
+                        ..Default::default()
+                    },
+                );
+                assert!(!session.finish().success());
+                assert!(session.stdout.is_empty());
+                let text = visible_text(&session.stderr).replace('\r', "");
+                for fact in facts {
+                    assert!(text.contains(fact), "{text}");
+                }
+                assert_eq!(text.matches("No files were changed.").count(), 1);
+                assert!(
+                    !text.contains("Finding author suggestions")
+                        && !text.contains("Author (optional)")
+                );
+                diagnostic_body_support::assert_compact(&text);
+                if colour {
+                    assert_style(&session.stderr, "Error:", |style| {
+                        style.foreground == Some(31)
+                    });
+                } else {
+                    assert_no_sgr(&session.stderr);
+                }
+                assert_no_layer_manifests(directory.path());
+                session.evidence(&format!("author-contact-diagnostic-{case}-{cols}-{colour}"));
+            }
+        }
+    }
+}
+
+#[test]
 fn invalid_flags_error_instead_of_asking_for_replacements() {
     for arguments in [
         vec!["init", "--author", " "],
+        vec!["init", "--author-email", "a@example.com"],
+        vec!["init", "--author-url", "https://example.com"],
+        vec!["init", "--author", "Team", "--author-email", "invalid"],
+        vec!["init", "--author", "Team", "--author-url", "relative/path"],
         vec!["init", "--name", ""],
         vec!["init", "--name", "Shared-config"],
         vec!["init", "--name", "two words"],
@@ -1773,7 +4629,11 @@ fn invalid_flags_error_instead_of_asking_for_replacements() {
         let status = session.finish();
         assert_eq!(
             status.exit_code(),
-            if arguments.contains(&"--format") {
+            if arguments.contains(&"--format")
+                || (!arguments.contains(&"--author")
+                    && (arguments.contains(&"--author-email")
+                        || arguments.contains(&"--author-url")))
+            {
                 2
             } else {
                 1
@@ -1833,9 +4693,10 @@ fn escape_and_ctrl_c_cancel_before_or_after_metadata_and_at_format() {
             session.wait_for("Name");
             if answered >= 1 {
                 session.send(b"example\r");
-                session.wait_for("Author (optional");
+                session.author_frame();
             }
             if answered >= 2 {
+                session.custom_author();
                 session.send(b"Team\r");
                 session.wait_for("Description (optional");
             }
@@ -1977,8 +4838,7 @@ fn the_exact_default_target_created_during_questions_is_not_overwritten() {
     session.wait_for("Name");
     fs::write(directory.path().join("layer.yaml"), "another process").unwrap();
     session.send(b"example\r");
-    session.wait_for("Author (optional");
-    session.send(b"\r");
+    session.skip_author();
     session.wait_for("Description (optional");
     session.send(b"\r");
     session.wait_for("Layer manifest format");
@@ -2019,8 +4879,7 @@ fn alternate_formats_appearing_during_questions_allow_creation_in_both_priority_
         )
         .unwrap();
         session.send(b"example\r");
-        session.wait_for("Author (optional");
-        session.send(b"\r");
+        session.skip_author();
         session.wait_for("Description (optional");
         session.send(b"\r");
         session.wait_for("Layer manifest format");
@@ -2103,12 +4962,52 @@ fn redirecting_any_single_stream_disables_guided_input() {
 }
 
 #[test]
+fn absolute_stty_preamble_preserves_queued_keys_with_fixture_only_path() {
+    for cancel in [false, true] {
+        let directory = tempdir().unwrap();
+        let mut session = Session::new(directory.path(), &["init"], None);
+        assert!(!session.identity.path().join("bin/stty").exists());
+        assert!(Path::new("/bin/stty").is_file());
+        session.wait_for("Name");
+        // Queue editing keys together, rather than timing each byte to a read.
+        session.send(b"temp\x7f\x7f\x7f\x7fexample\r");
+        session.custom_author();
+        if cancel {
+            session.send(b"queued\x7f\x03");
+            assert!(!session.finish().success());
+            let text = visible_text(&session.stderr);
+            assert_eq!(text.matches("cancelled").count(), 1, "{text}");
+            assert_eq!(
+                text.to_lowercase().matches("no files were changed").count(),
+                1,
+                "{text}"
+            );
+            assert!(!text.contains("Error:") && !text.contains("Description (optional"));
+            assert!(session.stdout.is_empty());
+            assert_no_layer_manifests(directory.path());
+            assert_only_files(directory.path(), &[]);
+        } else {
+            session.send(b"temp\x7f\x7f\x7f\x7fChosen author\r");
+            finish_after_author(&mut session, directory.path());
+            assert_eq!(
+                layer_manifest(directory.path()),
+                json!({"name": "example", "author": {"name": "Chosen author"}})
+            );
+            assert_only_files(directory.path(), &["layer.yaml"]);
+        }
+    }
+}
+
+#[test]
 fn losing_terminal_input_reports_failure_without_creating_a_layer_manifest() {
-    for (at_selector, cols, colour) in [false, true].into_iter().flat_map(|at_selector| {
-        [40, 80, 100, 120]
-            .into_iter()
-            .flat_map(move |cols| [false, true].map(move |colour| (at_selector, cols, colour)))
-    }) {
+    for (stop_at, cols, colour) in ["name", "author-selector", "author-text", "format"]
+        .into_iter()
+        .flat_map(|stop_at| {
+            [40, 80, 100, 120]
+                .into_iter()
+                .flat_map(move |cols| [false, true].map(move |colour| (stop_at, cols, colour)))
+        })
+    {
         let directory = tempdir().unwrap();
         let terminal_session = TERMINAL_SESSION
             .lock()
@@ -2158,8 +5057,19 @@ fn losing_terminal_input_reports_failure_without_creating_a_layer_manifest() {
                 .get_termios()
                 .map(|mode| mode.local_flags)
         ));
-        if at_selector {
+        if stop_at == "format" {
             session.prepare_selector_on_input(input.master.as_ref(), &mut input_writer);
+        } else if stop_at != "name" {
+            session.answer_text_on_input(
+                input.master.as_ref(),
+                &mut input_writer,
+                "Name",
+                "example",
+                "Author (optional)",
+            );
+            if stop_at == "author-text" {
+                session.custom_author_on_input(input.master.as_ref(), &mut input_writer);
+            }
         }
         assert_no_layer_manifests(directory.path());
         // Frames are flushed before console selects its input. With no answer
@@ -2186,7 +5096,7 @@ fn losing_terminal_input_reports_failure_without_creating_a_layer_manifest() {
             fs::create_dir_all(&evidence).unwrap();
             fs::write(
                 Path::new(&evidence).join(format!(
-                    "input-loss-selector-{at_selector}-colour-{colour}-{cols}.trace.txt"
+                    "input-loss-{stop_at}-colour-{colour}-{cols}.trace.txt"
                 )),
                 input_trace.join("\n"),
             )
@@ -2201,13 +5111,13 @@ fn losing_terminal_input_reports_failure_without_creating_a_layer_manifest() {
                 })
                 .collect::<Vec<_>>();
             session.evidence(&format!(
-                "input-loss-UNEXPECTED-SUCCESS-selector-{at_selector}-colour-{colour}-{cols}"
+                "input-loss-UNEXPECTED-SUCCESS-{stop_at}-colour-{colour}-{cols}"
             ));
             if let Some(evidence) = std::env::var_os("HYDRAGEN_OPERATION_EVIDENCE") {
                 for (filename, bytes) in &files {
                     fs::write(
                         Path::new(&evidence).join(format!(
-                            "unexpected-selector-{at_selector}-colour-{colour}-{cols}.{filename}"
+                            "unexpected-{stop_at}-colour-{colour}-{cols}.{filename}"
                         )),
                         bytes,
                     )
@@ -2215,7 +5125,7 @@ fn losing_terminal_input_reports_failure_without_creating_a_layer_manifest() {
                 }
             }
             panic!(
-                "Unexpected input-loss success: selector={at_selector}, cols={cols}, colour={colour}; files={files:?}; trace={input_trace:#?}; stderr={}",
+                "Unexpected input-loss success: stop_at={stop_at}, cols={cols}, colour={colour}; files={files:?}; trace={input_trace:#?}; stderr={}",
                 visible_text(&session.stderr)
             );
         }
@@ -2241,7 +5151,7 @@ fn losing_terminal_input_reports_failure_without_creating_a_layer_manifest() {
         assert_no_layer_manifests(directory.path());
         assert_only_files(directory.path(), &[]);
         session.evidence(&format!(
-            "phase3-guided-input-loss-selector-{at_selector}-{}-{cols}",
+            "phase3-guided-input-loss-{stop_at}-{}-{cols}",
             if colour { "styled" } else { "plain" }
         ));
     }
@@ -2311,6 +5221,7 @@ fn guided_rejection_retry_completion_and_cancellation_keep_their_interaction_at_
                 session.edit_text("Name", "\x7f\x7f\x7fexample");
                 let checkpoint = session.send_key_when_reading(b"\r");
                 session.wait_for_frame_since(checkpoint, "◆", "Author (optional)", "");
+                session.custom_author();
                 session.edit_text("Author (optional)", " ");
                 let checkpoint = session.send_key_when_reading(b"\r");
                 session.wait_for_frame_since(
@@ -2414,7 +5325,7 @@ fn library_writer_drop_injects_submit_and_is_not_a_terminal_hangup() {
     let document = layer_manifest(directory.path());
     assert_eq!(
         document,
-        json!({"name":"example", "author":"Team", "description":"Description"})
+        json!({"name":"example", "author":{"name":"Team"}, "description":"Description"})
     );
     session.evidence("portable-writer-drop-submit-without-hangup");
     if let Some(evidence) = std::env::var_os("HYDRAGEN_OPERATION_EVIDENCE") {

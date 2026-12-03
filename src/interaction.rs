@@ -4,18 +4,53 @@ use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use hydragen::diagnostic_text::display;
 use hydragen::layer_manifest::schema;
-use hydragen::{InitError, LayerManifestFormat, Metadata, validate_metadata_value};
+use hydragen::{
+    Author, AuthorObject, InitError, LayerManifestFormat, Metadata, validate_metadata_value,
+};
 
+use crate::author_discovery::{Choice, ContactChoice, Preparation};
 use crate::diagnostics::{CliIoError, CompletionChannel};
 use crate::presentation::{self, Presentation};
+
+#[cfg(all(test, unix))]
+#[path = "interaction/author_terminal.rs"]
+mod author_tests;
+mod author_wait;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AuthorAction {
+    Candidate(usize),
+    EnterAnother,
+    Skip,
+}
+
+struct AuthorSelectorTheme {
+    // Theme hooks receive labels/hints, not selector values. Keep their exact
+    // display identities mapped to typed actions; never interpret a name as an action.
+    rows: Vec<(String, String, AuthorAction)>,
+    summaries: Vec<String>,
+    selected: AuthorAction,
+}
+
+type AuthorThemeState = Arc<Mutex<Option<AuthorSelectorTheme>>>;
+
+struct AuthorThemeScope<'a>(&'a AuthorThemeState);
+
+impl Drop for AuthorThemeScope<'_> {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap() = None;
+    }
+}
 
 struct InitTheme {
     presentation: Presentation,
     cancelled: Arc<AtomicBool>,
+    author: AuthorThemeState,
 }
 
 impl cliclack::Theme for InitTheme {
@@ -43,6 +78,9 @@ impl cliclack::Theme for InitTheme {
     }
 
     fn format_header(&self, state: &cliclack::ThemeState, prompt: &str) -> String {
+        if self.hide_author_transition(state) {
+            return String::new();
+        }
         let label_style = match state {
             cliclack::ThemeState::Active | cliclack::ThemeState::Error(_) => {
                 self.presentation.style().bold()
@@ -85,6 +123,9 @@ impl cliclack::Theme for InitTheme {
     }
 
     fn format_footer_with_message(&self, state: &cliclack::ThemeState, message: &str) -> String {
+        if self.hide_author_transition(state) {
+            return String::new();
+        }
         let footer = match state {
             cliclack::ThemeState::Active => format!("└  {message}"),
             cliclack::ThemeState::Submit => "│".to_owned(),
@@ -125,6 +166,43 @@ impl cliclack::Theme for InitTheme {
         {
             return String::new();
         }
+        let author_row = {
+            let mut context = self.author.lock().unwrap();
+            context.as_mut().and_then(|context| {
+                let action = context
+                    .rows
+                    .iter()
+                    .find_map(|(row_label, row_hint, action)| {
+                        (label == row_label && hint == row_hint).then_some(*action)
+                    });
+                if selected && let Some(action) = action {
+                    context.selected = action;
+                }
+                action.map(|action| {
+                    let summary = match action {
+                        AuthorAction::Candidate(index) => context.summaries[index].clone(),
+                        _ => String::new(),
+                    };
+                    (action, summary)
+                })
+            })
+        };
+        let author_action = author_row.as_ref().map(|(action, _)| *action);
+        if matches!(state, cliclack::ThemeState::Submit) {
+            match author_action {
+                Some(AuthorAction::Skip) => {
+                    return self
+                        .presentation
+                        .style()
+                        .dim()
+                        .italic()
+                        .apply_to("Skipped")
+                        .to_string();
+                }
+                Some(AuthorAction::EnterAnother) => return String::new(),
+                _ => {}
+            }
+        }
         let style = match state {
             cliclack::ThemeState::Active if selected => self.presentation.style().cyan(),
             cliclack::ThemeState::Submit | cliclack::ThemeState::Cancel => {
@@ -134,16 +212,46 @@ impl cliclack::Theme for InitTheme {
         };
         let symbol = self.radio_symbol(state, selected);
         let gap = if symbol.is_empty() { "" } else { " " };
-        let hint = if hint.is_empty() {
-            String::new()
-        } else {
-            self.presentation
-                .style()
-                .dim()
-                .apply_to(format!(" ({hint})"))
-                .to_string()
+        let detail = match author_row {
+            Some((AuthorAction::Candidate(_), summary))
+                if matches!(state, cliclack::ThemeState::Active) && !summary.is_empty() =>
+            {
+                format!(" ({summary})")
+            }
+            Some(_) => String::new(),
+            None if !hint.is_empty() => format!(" ({hint})"),
+            None => String::new(),
         };
-        format!("{symbol}{gap}{}{hint}", style.apply_to(label))
+        let detail = if detail.is_empty() {
+            detail
+        } else {
+            self.presentation.style().dim().apply_to(detail).to_string()
+        };
+        format!("{symbol}{gap}{}{detail}", style.apply_to(label))
+    }
+
+    fn format_select_item(
+        &self,
+        state: &cliclack::ThemeState,
+        selected: bool,
+        label: &str,
+        hint: &str,
+    ) -> String {
+        if (matches!(
+            state,
+            cliclack::ThemeState::Cancel | cliclack::ThemeState::Submit
+        ) && !selected)
+            || self.hide_author_transition(state)
+        {
+            return String::new();
+        }
+        // Leave natural terminal wrapping and redraw to cliclack, as for other
+        // selectors; do not insert a separate source-detail line.
+        format!(
+            "{}  {}\n",
+            self.bar_color(state).apply_to("│"),
+            self.radio_item(state, selected, label, hint)
+        )
     }
 
     fn format_placeholder(
@@ -183,21 +291,37 @@ impl cliclack::Theme for InitTheme {
     }
 }
 
+impl InitTheme {
+    fn hide_author_transition(&self, state: &cliclack::ThemeState) -> bool {
+        matches!(state, cliclack::ThemeState::Submit)
+            && self
+                .author
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|context| context.selected == AuthorAction::EnterAnother)
+    }
+}
+
 pub struct GuidedSession {
     presentation: Presentation,
     cancelled: Arc<AtomicBool>,
+    author: AuthorThemeState,
 }
 
 impl GuidedSession {
     pub fn install(presentation: Presentation) -> Self {
         let cancelled = Arc::new(AtomicBool::new(false));
+        let author = Arc::new(Mutex::new(None));
         cliclack::set_theme(InitTheme {
             presentation,
             cancelled: cancelled.clone(),
+            author: author.clone(),
         });
         Self {
             presentation,
             cancelled,
+            author,
         }
     }
 }
@@ -228,7 +352,7 @@ impl Mode {
         )
     }
 
-    fn select(
+    pub(crate) fn select(
         input_flags: bool,
         non_interactive: bool,
         terminals: [bool; 3],
@@ -247,6 +371,12 @@ impl Mode {
 fn validate_answer(field: &'static str, value: &str, optional: bool) -> Result<(), InitError> {
     if optional && value.is_empty() {
         Ok(())
+    } else if field == "author" {
+        hydragen::author::interpret(value)
+            .map(|_| ())
+            .map_err(InitError::from)
+    } else if field.starts_with("author.") {
+        schema::validate_field(field, value).map_err(InitError::from)
     } else {
         validate_metadata_value(field, value)
     }
@@ -287,7 +417,32 @@ impl PromptValidation {
             Err(error @ (InitError::InvalidMetadata { .. } | InitError::InvalidName { .. })) => {
                 Err(answer_error_message(error, optional))
             }
-            Err(error @ InitError::Schema(schema::Error::Content(_))) => Err(error.to_string()),
+            Err(InitError::Schema(schema::Error::Content(violation))) => {
+                let field = match violation.instance_path.as_str() {
+                    "/author/name" => "author",
+                    "/author/email" => "author email",
+                    "/author/url" => "author URL",
+                    _ => return Err(violation.to_string()),
+                };
+                let correction = match &violation.kind {
+                    schema::ViolationKind::NonBlank => format!("Enter a non-blank {field}"),
+                    schema::ViolationKind::Format { format } if format == "email" => {
+                        format!("Enter a valid {field} address, such as alex@example.com")
+                    }
+                    schema::ViolationKind::Format { format } if format == "uri" => {
+                        format!("Enter a valid {field} with an explicit scheme, such as 'https:'")
+                    }
+                    schema::ViolationKind::Format { format } => {
+                        format!("Enter a valid {field} in {} format", display(format))
+                    }
+                    _ => format!("Correct {field}: {violation}"),
+                };
+                Err(if optional {
+                    format!("{correction}, or clear the field and press Enter to skip.")
+                } else {
+                    format!("{correction}.")
+                })
+            }
             Err(error) => {
                 *self.0.borrow_mut() = Some(error);
                 Ok(())
@@ -361,9 +516,13 @@ pub struct InitInput {
     pub format: LayerManifestFormat,
 }
 
-pub fn collect_init_input(default_name: &str, session: &GuidedSession) -> io::Result<InitInput> {
+pub fn collect_init_input(
+    default_name: &str,
+    session: &GuidedSession,
+    preparation: &Preparation,
+) -> io::Result<InitInput> {
     collect_init_input_ready(schema::ensure_ready, || {
-        collect_ready_input(default_name, session)
+        collect_ready_input(default_name, session, preparation)
     })
 }
 
@@ -375,7 +534,11 @@ fn collect_init_input_ready(
     collect()
 }
 
-fn collect_ready_input(default_name: &str, session: &GuidedSession) -> io::Result<InitInput> {
+fn collect_ready_input(
+    default_name: &str,
+    session: &GuidedSession,
+    preparation: &Preparation,
+) -> io::Result<InitInput> {
     let result = (|| {
         let width = console::Term::stderr()
             .size_checked()
@@ -385,14 +548,13 @@ fn collect_ready_input(default_name: &str, session: &GuidedSession) -> io::Resul
                 .presentation
                 .init_header(width, env!("CARGO_PKG_VERSION")),
         )?;
-        cliclack::log::info(
-            console::Style::new()
-                .for_stderr()
-                .dim()
-                .apply_to("Enter accepts the default or skips an optional field."),
-        )?;
+        cliclack::log::info(console::Style::new().for_stderr().dim().apply_to(
+            "Enter accepts the current selection or default; empty optional text skips.",
+        ))?;
         let name = metadata_input("name", "Name", Some(default_name), false)?;
-        let author = optional_input("author", "Author")?;
+        let choices =
+            author_wait::snapshot(preparation, &session.cancelled, session.presentation.basic)?;
+        let author = collect_author(&choices, session)?;
         let description = optional_input("description", "Description")?;
         let mut selector = cliclack::select("Layer manifest format");
         for format in LayerManifestFormat::ALL {
@@ -404,15 +566,167 @@ fn collect_ready_input(default_name: &str, session: &GuidedSession) -> io::Resul
         Ok(InitInput {
             metadata: Metadata {
                 name,
-                author,
+                author: author.map(Author::Object),
                 description,
             },
             format,
         })
     })();
+    if result.is_err() {
+        // Close before any cancellation/error feedback, including errors at
+        // Name. Reporting must not keep optional lookups active in the meantime.
+        let _ = preparation.close_and_snapshot();
+    }
     finish_input(result, session.cancelled.load(Ordering::Relaxed), || {
         cliclack::outro_cancel("Layer initialisation cancelled. No files were changed.")
     })
+}
+
+fn author_initial(choices: &[Choice]) -> AuthorAction {
+    choices
+        .iter()
+        .position(|choice| choice.eligible)
+        .map_or(AuthorAction::EnterAnother, AuthorAction::Candidate)
+}
+
+fn collect_author(choices: &[Choice], session: &GuidedSession) -> io::Result<Option<AuthorObject>> {
+    let (mut author, group) = match select_author(choices, session)? {
+        SelectedAuthor::Omitted => return Ok(None),
+        SelectedAuthor::Group(index) => {
+            (AuthorObject::new(choices[index].name.clone()), Some(index))
+        }
+        SelectedAuthor::Custom(author) => (author, None),
+    };
+    if author.email.is_none() {
+        author.email = collect_contact(
+            "author.email",
+            "Author email",
+            "Enter another email",
+            group.map_or(&[], |index| choices[index].emails.as_slice()),
+            session,
+        )?;
+    }
+    if author.url.is_none() {
+        author.url = collect_contact(
+            "author.url",
+            "Author URL",
+            "Enter another URL",
+            group.map_or(&[], |index| choices[index].urls.as_slice()),
+            session,
+        )?;
+    }
+    Ok(Some(author))
+}
+
+enum SelectedAuthor {
+    Omitted,
+    // Snapshot identity survives selection; custom text must never regain it by name.
+    Group(usize),
+    Custom(AuthorObject),
+}
+
+fn custom_author() -> io::Result<SelectedAuthor> {
+    optional_input("author", "Author")?.map_or(Ok(SelectedAuthor::Omitted), |value| {
+        hydragen::author::interpret(&value)
+            .map(SelectedAuthor::Custom)
+            .map_err(io::Error::other)
+    })
+}
+
+fn select_author(choices: &[Choice], session: &GuidedSession) -> io::Result<SelectedAuthor> {
+    if choices.is_empty() {
+        return custom_author();
+    }
+    let initial = author_initial(choices);
+    let mut rows: Vec<_> = choices
+        .iter()
+        .enumerate()
+        .map(|(index, choice)| {
+            (
+                choice.name.clone(),
+                choice.hint.clone(),
+                AuthorAction::Candidate(index),
+            )
+        })
+        .collect();
+    rows.push((
+        "Enter another author".into(),
+        String::new(),
+        AuthorAction::EnterAnother,
+    ));
+    rows.push(("Skip".into(), String::new(), AuthorAction::Skip));
+    let mut selector = cliclack::select("Author (optional)")
+        .max_rows(7)
+        .initial_value(initial);
+    for (label, hint, action) in &rows {
+        selector = selector.item(*action, label, hint);
+    }
+    let action = {
+        *session.author.lock().unwrap() = Some(AuthorSelectorTheme {
+            rows,
+            summaries: choices
+                .iter()
+                .map(|choice| choice.summary.clone())
+                .collect(),
+            selected: initial,
+        });
+        let _scope = AuthorThemeScope(&session.author);
+        selector.interact()?
+    };
+    match action {
+        AuthorAction::Candidate(index) => Ok(SelectedAuthor::Group(index)),
+        AuthorAction::EnterAnother => custom_author(),
+        AuthorAction::Skip => Ok(SelectedAuthor::Omitted),
+    }
+}
+
+fn collect_contact(
+    field: &'static str,
+    label: &str,
+    custom: &str,
+    choices: &[ContactChoice],
+    session: &GuidedSession,
+) -> io::Result<Option<String>> {
+    if choices.is_empty() {
+        return optional_input(field, label);
+    }
+    let initial = AuthorAction::Candidate(0);
+    let mut rows: Vec<_> = choices
+        .iter()
+        .enumerate()
+        .map(|(index, choice)| {
+            (
+                choice.value.clone(),
+                choice.hint.clone(),
+                AuthorAction::Candidate(index),
+            )
+        })
+        .collect();
+    rows.push((custom.into(), String::new(), AuthorAction::EnterAnother));
+    rows.push(("Skip".into(), String::new(), AuthorAction::Skip));
+    let mut selector = cliclack::select(format!("{label} (optional)"))
+        .max_rows(7)
+        .initial_value(initial);
+    for (label, hint, action) in &rows {
+        selector = selector.item(*action, label, hint);
+    }
+    let action = {
+        *session.author.lock().unwrap() = Some(AuthorSelectorTheme {
+            rows,
+            summaries: choices
+                .iter()
+                .map(|choice| choice.summary.clone())
+                .collect(),
+            selected: initial,
+        });
+        let _scope = AuthorThemeScope(&session.author);
+        selector.interact()?
+    };
+    match action {
+        AuthorAction::Candidate(index) => Ok(Some(choices[index].value.clone())),
+        AuthorAction::EnterAnother => optional_input(field, label),
+        AuthorAction::Skip => Ok(None),
+    }
 }
 
 #[derive(Debug)]
@@ -504,6 +818,7 @@ fn finish_output(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::author_discovery::AuthorProvenanceKind;
     use cliclack::{StringCursor, Theme, ThemeState};
 
     fn theme() -> InitTheme {
@@ -513,6 +828,7 @@ mod tests {
                 basic: false,
             },
             cancelled: Arc::new(AtomicBool::new(false)),
+            author: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -772,6 +1088,42 @@ mod tests {
     }
 
     #[test]
+    fn nested_author_feedback_uses_structured_rules_and_optional_recovery_not_flags() {
+        for (field, value, label, rule) in [
+            ("author", "Alex <bad>", "author email", "email address"),
+            (
+                "author",
+                "Alex (https://bad host)",
+                "author URL",
+                "explicit scheme",
+            ),
+            ("author.email", "bad", "author email", "email address"),
+            (
+                "author.url",
+                "relative/path",
+                "author URL",
+                "explicit scheme",
+            ),
+            ("author.email", " ", "author email", "non-blank"),
+            ("author.url", " ", "author URL", "non-blank"),
+        ] {
+            let message = PromptValidation::default()
+                .check(validate_answer(field, value, true), true)
+                .unwrap_err();
+            for fact in [label, rule, "clear the field and press Enter to skip"] {
+                assert!(message.contains(fact), "{message}");
+            }
+            assert!(!message.contains("--author"));
+            if rule != "non-blank" {
+                assert!(!message.contains("non-blank"));
+            }
+        }
+        for field in ["author.email", "author.url"] {
+            assert!(validate_answer(field, "", true).is_ok());
+        }
+    }
+
+    #[test]
     fn generic_schema_content_feedback_keeps_its_rule_and_can_retry() {
         let validation = PromptValidation::default();
         let error = schema::validate(&serde_json::json!({"name": 42})).unwrap_err();
@@ -851,6 +1203,7 @@ mod tests {
         }
         for value in [" name ", "quoted \"value\"", "配置 🦀", "\u{feff}"] {
             assert!(validate_answer("name", value, false).is_err());
+            assert!(validate_answer("author", value, true).is_ok());
             assert!(validate_answer("description", value, true).is_ok());
         }
         for value in ["shared-config", "@example/.config", "@example/_config"] {
@@ -1006,5 +1359,330 @@ mod tests {
                 .radio_item(&ThemeState::Active, true, "yaml", "")
                 .contains("\x1b[36myaml")
         );
+    }
+
+    #[test]
+    fn author_defaults_use_eligibility_not_name_or_entity_spelling() {
+        let choices = vec![
+            Choice {
+                name: "Membership".into(),
+                hint: "membership".into(),
+                summary: "GitHub organisation".into(),
+                eligible: false,
+                kind: AuthorProvenanceKind::Organisation,
+                emails: Vec::new(),
+                urls: Vec::new(),
+                records: Vec::new(),
+            },
+            Choice {
+                name: "Declared organisation".into(),
+                hint: "project".into(),
+                summary: "project metadata".into(),
+                eligible: true,
+                kind: AuthorProvenanceKind::Unspecified,
+                emails: Vec::new(),
+                urls: Vec::new(),
+                records: Vec::new(),
+            },
+        ];
+        assert_eq!(author_initial(&choices), AuthorAction::Candidate(1));
+        assert_eq!(author_initial(&choices[..1]), AuthorAction::EnterAnother);
+        assert_eq!(author_initial(&[]), AuthorAction::EnterAnother);
+    }
+
+    #[test]
+    fn author_theme_uses_typed_actions_and_resets_without_changing_format_selector() {
+        let theme = theme();
+        *theme.author.lock().unwrap() = Some(AuthorSelectorTheme {
+            rows: vec![
+                (
+                    "Skip".into(),
+                    "package.json author".into(),
+                    AuthorAction::Candidate(0),
+                ),
+                (
+                    "Enter another author".into(),
+                    "Git local user.name".into(),
+                    AuthorAction::Candidate(1),
+                ),
+                (
+                    "Enter another author".into(),
+                    String::new(),
+                    AuthorAction::EnterAnother,
+                ),
+                ("Skip".into(), String::new(), AuthorAction::Skip),
+            ],
+            summaries: vec!["project metadata".into(), "Git".into()],
+            selected: AuthorAction::Candidate(0),
+        });
+        let scope = AuthorThemeScope(&theme.author);
+        assert_eq!(
+            theme.radio_item(&ThemeState::Submit, true, "Skip", "package.json author"),
+            "Skip"
+        );
+        assert_eq!(
+            theme.radio_item(
+                &ThemeState::Submit,
+                true,
+                "Enter another author",
+                "Git local user.name"
+            ),
+            "Enter another author"
+        );
+        assert_eq!(
+            theme.radio_item(&ThemeState::Submit, true, "Skip", ""),
+            "Skipped"
+        );
+        assert!(
+            !theme
+                .radio_item(&ThemeState::Submit, true, "Skip", "package.json author")
+                .contains("package.json")
+        );
+        assert_eq!(
+            theme.radio_item(&ThemeState::Active, true, "Skip", "package.json author"),
+            "● Skip (project metadata)"
+        );
+        drop(scope);
+        assert!(theme.author.lock().unwrap().is_none());
+        assert_eq!(
+            theme.radio_item(&ThemeState::Submit, true, "yaml", ""),
+            "yaml"
+        );
+        assert_eq!(
+            theme.radio_item(&ThemeState::Submit, true, "Skip", ""),
+            "Skip"
+        );
+    }
+
+    fn author_theme() -> InitTheme {
+        let theme = theme();
+        *theme.author.lock().unwrap() = Some(AuthorSelectorTheme {
+            rows: vec![
+                (
+                    "Alex".into(),
+                    "package.json author and Git local user.name".into(),
+                    AuthorAction::Candidate(0),
+                ),
+                (
+                    "Morgan".into(),
+                    "system account name".into(),
+                    AuthorAction::Candidate(1),
+                ),
+                (
+                    "No source".into(),
+                    String::new(),
+                    AuthorAction::Candidate(2),
+                ),
+                (
+                    "Enter another author".into(),
+                    String::new(),
+                    AuthorAction::EnterAnother,
+                ),
+                ("Skip".into(), String::new(), AuthorAction::Skip),
+            ],
+            summaries: vec![
+                "project metadata, Git".into(),
+                "local account".into(),
+                String::new(),
+            ],
+            selected: AuthorAction::Candidate(0),
+        });
+        theme
+    }
+
+    #[test]
+    fn active_author_summaries_stay_visible_and_unchanged_on_focus() {
+        let theme = author_theme();
+        let first_hint = "package.json author and Git local user.name";
+        let render = |selected, label, hint| {
+            theme.format_select_item(&ThemeState::Active, selected, label, hint)
+        };
+        assert_eq!(
+            render(true, "Alex", first_hint),
+            "│  ● Alex (project metadata, Git)\n"
+        );
+        assert_eq!(
+            render(false, "Alex", first_hint),
+            "│  ○ Alex (project metadata, Git)\n"
+        );
+        assert_eq!(
+            render(true, "Morgan", "system account name"),
+            "│  ● Morgan (local account)\n"
+        );
+        for label in ["Enter another author", "Skip", "No source"] {
+            assert_eq!(render(true, label, ""), format!("│  ● {label}\n"));
+        }
+        theme.author.lock().unwrap().as_mut().unwrap().rows[4].1 = "action hint".into();
+        assert_eq!(render(true, "Skip", "action hint"), "│  ● Skip\n");
+        // Lookup is the exact label/hint pair, not a candidate-like label alone.
+        assert_eq!(
+            render(true, "Alex", "unmapped hint"),
+            "│  ● Alex (unmapped hint)\n"
+        );
+    }
+
+    #[test]
+    fn author_details_never_leak_into_submit_cancel_or_error_rows() {
+        let theme = author_theme();
+        let hint = "package.json author and Git local user.name";
+        for state in [ThemeState::Submit, ThemeState::Cancel] {
+            assert_eq!(theme.radio_item(&state, true, "Alex", hint), "Alex");
+            assert_eq!(
+                theme.format_select_item(&state, true, "Alex", hint),
+                "│  Alex\n"
+            );
+            assert!(
+                theme
+                    .format_select_item(&state, false, "Alex", hint)
+                    .is_empty()
+            );
+        }
+        assert_eq!(
+            theme.format_select_item(&ThemeState::Error("Invalid".into()), true, "Alex", hint,),
+            "│  Alex\n"
+        );
+        for label in ["Enter another author", "Skip"] {
+            let cancelled = theme.format_select_item(&ThemeState::Cancel, true, label, "");
+            assert!(!cancelled.contains('('));
+        }
+    }
+
+    #[test]
+    fn active_author_details_are_dim_and_other_selectors_keep_their_layout() {
+        let mut author = author_theme();
+        author.presentation.decorated = true;
+        for selected in [false, true] {
+            let rendered = author.format_select_item(
+                &ThemeState::Active,
+                selected,
+                "Morgan",
+                "system account name",
+            );
+            assert!(rendered.contains("\x1b[2m (local account)"));
+            assert_eq!(
+                console::strip_ansi_codes(&rendered),
+                format!(
+                    "│  {} Morgan (local account)\n",
+                    if selected { "●" } else { "○" }
+                )
+            );
+        }
+
+        let ordinary = theme();
+        for state in [ThemeState::Active, ThemeState::Submit, ThemeState::Cancel] {
+            for selected in [false, true] {
+                assert_eq!(
+                    console::strip_ansi_codes(
+                        &author.format_select_item(&state, selected, "yaml", "")
+                    ),
+                    ordinary.format_select_item(&state, selected, "yaml", "")
+                );
+            }
+        }
+        assert_eq!(
+            ordinary.format_select_item(&ThemeState::Active, true, "toml", "ordinary hint",),
+            "│  ● toml (ordinary hint)\n"
+        );
+    }
+
+    #[test]
+    fn inline_sources_preserve_complete_text_without_forced_line_breaks() {
+        for hint in [
+            "package.json author, Cargo.toml package.authors, and Git local user.name".to_owned(),
+            "long-token-".repeat(24),
+            "界e\u{301}".repeat(60),
+        ] {
+            let theme = author_theme();
+            theme.author.lock().unwrap().as_mut().unwrap().rows[0].1 = hint.clone();
+            theme.author.lock().unwrap().as_mut().unwrap().summaries[0] = hint.clone();
+            for selected in [false, true] {
+                let rendered =
+                    theme.format_select_item(&ThemeState::Active, selected, "Alex", &hint);
+                assert_eq!(
+                    rendered,
+                    format!("│  {} Alex ({hint})\n", if selected { "●" } else { "○" })
+                );
+                assert_eq!(rendered.lines().count(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn stable_author_summaries_keep_names_aligned_and_completed_values_undecorated() {
+        let variants = [
+            (AuthorAction::Candidate(0), "Git"),
+            (AuthorAction::Candidate(0), "GitHub organisation"),
+            (AuthorAction::Candidate(0), "Git, GitHub organisation"),
+            (AuthorAction::Candidate(0), "project metadata"),
+            (AuthorAction::EnterAnother, ""),
+            (AuthorAction::Skip, ""),
+        ];
+        for basic in [false, true] {
+            for decorated in [false, true] {
+                for (action, summary) in variants {
+                    let mut theme = author_theme();
+                    theme.presentation.basic = basic;
+                    theme.presentation.decorated = decorated;
+                    let (label, hint) = {
+                        let mut context = theme.author.lock().unwrap();
+                        let context = context.as_mut().unwrap();
+                        context.summaries[0] = summary.to_owned();
+                        let (label, hint, _) = context
+                            .rows
+                            .iter()
+                            .find(|(_, _, row_action)| *row_action == action)
+                            .unwrap();
+                        (label.clone(), hint.clone())
+                    };
+                    for selected in [false, true] {
+                        let output =
+                            theme.format_select_item(&ThemeState::Active, selected, &label, &hint);
+                        if !decorated {
+                            assert!(!output.contains('\x1b'), "{output:?}");
+                        }
+                        let plain = console::strip_ansi_codes(&output);
+                        let mut lines = plain.lines();
+                        let row = lines.next().unwrap();
+                        let (before_name, _) = row.split_once(&label).unwrap();
+                        let name_column = console::measure_text_width(before_name);
+                        assert_eq!(name_column, 5);
+                        let expected_hint = if matches!(action, AuthorAction::Candidate(_)) {
+                            format!(" ({summary})")
+                        } else {
+                            String::new()
+                        };
+                        assert_eq!(
+                            row,
+                            format!(
+                                "│  {} {label}{expected_hint}",
+                                if selected { "●" } else { "○" }
+                            )
+                        );
+                        assert!(lines.next().is_none());
+                    }
+                    // Rendering decorates neither the raw label/hint identity
+                    // nor its accepted or cancelled answer.
+                    for state in [ThemeState::Submit, ThemeState::Cancel] {
+                        let summary = theme.radio_item(&state, true, &label, &hint);
+                        let plain = console::strip_ansi_codes(&summary);
+                        let expected = match (&state, action) {
+                            (ThemeState::Submit, AuthorAction::Skip) => "Skipped",
+                            (ThemeState::Submit, AuthorAction::EnterAnother) => "",
+                            _ => label.as_str(),
+                        };
+                        assert_eq!(plain, expected);
+                    }
+                    let context = theme.author.lock().unwrap();
+                    assert!(
+                        context
+                            .as_ref()
+                            .unwrap()
+                            .rows
+                            .iter()
+                            .any(|row| { row == &(label.clone(), hint.clone(), action) })
+                    );
+                }
+            }
+        }
     }
 }
