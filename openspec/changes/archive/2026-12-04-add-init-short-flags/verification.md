@@ -71,3 +71,20 @@ Terminal evidence is in the sibling `add-init-short-flags-evidence/` directory,
 including `short-flags-help-*`, `short-flags-parser-*`, and
 `context-excluded-short-*` transcripts. These are local verification evidence,
 not build/test inputs or portable repository assets.
+
+## Pull-request integration verification
+
+Before creating the pull request, merged `origin/main` at `4ec5de3` (PR #20,
+safe init layer-name suggestions). Resolved overlapping guidance and specification
+changes by preserving the newer directory-only suggestion behaviour and adding
+the equivalent short spellings, not restoring the older default rules. The
+archived delta requirements exactly match their synced main-spec counterparts.
+
+Re-ran `cargo +stable test --locked -- --test-threads=1` on the combined code:
+**815 passed, zero failed, three existing ignored tests**. Formatting, strict
+validation of both affected main specifications, and diff whitespace checks also
+passed. These results supersede the earlier baseline-only run for the PR.
+
+The combined test log is
+`/private/var/folders/p9/02qtjw2138dd0jbmmjb0k45r0000gp/T/opencode/add-init-short-flags-pr-tests.log`;
+terminal captures are in the sibling `add-init-short-flags-pr-evidence/` directory.
