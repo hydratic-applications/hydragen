@@ -99,11 +99,11 @@ struct AddArgs {
 #[command(next_line_help = true, after_help = INIT_HELP)]
 struct InitArgs {
     /// Optional name override: lowercase, optionally @scope/name (otherwise uses a safe directory-name suggestion)
-    #[arg(long)]
+    #[arg(short = 'n', long)]
     name: Option<String>,
 
     /// Optional person or organisation name, or npm shorthand: Name <email> (URL)
-    #[arg(long)]
+    #[arg(short = 'a', long)]
     author: Option<String>,
 
     /// Optional author email (requires --author)
@@ -115,11 +115,11 @@ struct InitArgs {
     author_url: Option<String>,
 
     /// Optional explanation of what the layer provides or is used for
-    #[arg(long)]
+    #[arg(short = 'd', long)]
     description: Option<String>,
 
     /// Layer manifest format (defaults to yaml, creating layer.yaml)
-    #[arg(long, value_parser = ["yaml", "yml", "toml", "json", "jsonc"])]
+    #[arg(short = 'f', long, value_parser = ["yaml", "yml", "toml", "json", "jsonc"])]
     format: Option<String>,
 }
 
@@ -541,6 +541,145 @@ mod tests {
         assert!(matches!(cli.command, Command::Add(AddArgs { sources }) if sources == [raw]));
     }
 
+    #[test]
+    fn init_short_options_populate_the_existing_fields_and_mix_with_long_options() {
+        for (short, long, value) in [
+            ("-n", "--name", "example"),
+            ("-a", "--author", "  Équipe 🦀  "),
+            ("-d", "--description", "  Shared \"setup\"\n  "),
+            ("-f", "--format", "toml"),
+        ] {
+            let parse = |flag| {
+                let cli = Cli::try_parse_from(["hydragen", "init", flag, value]).unwrap();
+                let Command::Init(arguments) = cli.command else {
+                    panic!("expected init");
+                };
+                (
+                    arguments.name,
+                    arguments.author,
+                    arguments.description,
+                    arguments.format,
+                )
+            };
+            assert_eq!(parse(short), parse(long), "{short}");
+        }
+        let cli = Cli::try_parse_from([
+            "hydragen",
+            "init",
+            "-n",
+            "example",
+            "--author",
+            "Alex",
+            "-d",
+            "Shared setup",
+            "--format",
+            "toml",
+        ])
+        .unwrap();
+        let Command::Init(arguments) = cli.command else {
+            panic!("expected init");
+        };
+        assert_eq!(arguments.name.as_deref(), Some("example"));
+        assert_eq!(arguments.author.as_deref(), Some("Alex"));
+        assert_eq!(arguments.description.as_deref(), Some("Shared setup"));
+        assert_eq!(arguments.format.as_deref(), Some("toml"));
+
+        let cli = Cli::try_parse_from([
+            "hydragen",
+            "init",
+            "-a",
+            "Alex",
+            "--author-email",
+            "alex@example.com",
+            "--author-url",
+            "https://example.com",
+        ])
+        .unwrap();
+        assert!(matches!(cli.command, Command::Init(arguments)
+            if arguments.author.as_deref() == Some("Alex")
+            && arguments.author_email.as_deref() == Some("alex@example.com")
+            && arguments.author_url.as_deref() == Some("https://example.com")));
+    }
+
+    #[test]
+    fn init_short_options_keep_clap_value_repeat_and_scope_rules() {
+        use clap::error::ErrorKind;
+        for (short, long, value) in [
+            ("-n", "--name", "example"),
+            ("-a", "--author", "Alex"),
+            ("-d", "--description", "Shared setup"),
+            ("-f", "--format", "toml"),
+        ] {
+            for flag in [short, long] {
+                assert_eq!(
+                    Cli::try_parse_from(["hydragen", "init", flag])
+                        .err()
+                        .unwrap()
+                        .kind(),
+                    ErrorKind::InvalidValue,
+                );
+                for other in [short, long] {
+                    assert_eq!(
+                        Cli::try_parse_from(["hydragen", "init", flag, value, other, value])
+                            .err()
+                            .unwrap()
+                            .kind(),
+                        ErrorKind::ArgumentConflict,
+                    );
+                }
+            }
+            for arguments in [
+                vec!["hydragen", short, value],
+                vec!["hydragen", "add", short, value],
+            ] {
+                assert_eq!(
+                    Cli::try_parse_from(arguments).err().unwrap().kind(),
+                    ErrorKind::UnknownArgument,
+                );
+            }
+        }
+        assert_eq!(
+            Cli::try_parse_from(["hydragen", "init", "-f", "invalid"])
+                .err()
+                .unwrap()
+                .kind(),
+            ErrorKind::InvalidValue,
+        );
+        for (flag, value) in [
+            ("--author-email", "alex@example.com"),
+            ("--author-url", "https://example.com"),
+        ] {
+            assert_eq!(
+                Cli::try_parse_from(["hydragen", "init", flag, value])
+                    .err()
+                    .unwrap()
+                    .kind(),
+                ErrorKind::MissingRequiredArgument,
+            );
+        }
+    }
+
+    #[test]
+    fn contact_and_interaction_controls_remain_long_only_and_lowercase_v_is_unsupported() {
+        let mut root = Cli::command();
+        root.build();
+        let init = root.find_subcommand("init").unwrap();
+        for id in ["author_email", "author_url", "non_interactive"] {
+            let argument = init.get_arguments().find(|arg| arg.get_id() == id).unwrap();
+            assert_eq!(argument.get_short(), None, "{id}");
+            assert!(
+                argument
+                    .get_all_short_aliases()
+                    .unwrap_or_default()
+                    .is_empty()
+            );
+        }
+        let output = parse_output(&["hydragen", "-v"], false);
+        assert_eq!(output.exit_code, 2);
+        assert!(output.stderr);
+        assert!(output.text.contains("'-v'"));
+    }
+
     #[cfg(unix)]
     #[test]
     fn invalid_utf8_is_a_parser_outcome_not_an_args_unicode_panic() {
@@ -836,12 +975,12 @@ mod tests {
                         ] {
                             assert!(prose.contains(phrase), "{phrase}: {help}");
                         }
-                        assert!(help.contains("--name <NAME>\n"));
-                        assert!(help.contains("--author <AUTHOR>\n"));
+                        assert!(help.contains("-n, --name <NAME>\n"));
+                        assert!(help.contains("-a, --author <AUTHOR>\n"));
                         assert!(help.contains("--author-email <AUTHOR_EMAIL>\n"));
                         assert!(help.contains("--author-url <AUTHOR_URL>\n"));
-                        assert!(help.contains("--description <DESCRIPTION>\n"));
-                        assert!(help.contains("--format <FORMAT>\n"));
+                        assert!(help.contains("-d, --description <DESCRIPTION>\n"));
+                        assert!(help.contains("-f, --format <FORMAT>\n"));
                         assert!(prose.contains("yaml, yml, toml, json, jsonc"));
                         let examples = INIT_HELP.split("\n\nInput:").next().unwrap();
                         assert!(help.contains(examples), "examples changed: {help}");
@@ -924,6 +1063,10 @@ mod tests {
             ],
             vec!["hydragen", "init", "--description", "description"],
             vec!["hydragen", "init", "--format", "json"],
+            vec!["hydragen", "init", "-n", "explicit"],
+            vec!["hydragen", "init", "-a", " Explicit author "],
+            vec!["hydragen", "init", "-d", "description"],
+            vec!["hydragen", "init", "-f", "yaml"],
         ] {
             for non_interactive in [false, true] {
                 for terminals in [

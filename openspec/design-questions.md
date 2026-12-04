@@ -208,6 +208,13 @@ design everything upfront.
      [mode-selection decision](changes/archive/2026-10-16-add-interactive-init/design.md#select-interactive-mode-conservatively),
      and [future-command convention](changes/archive/2026-10-16-add-interactive-init/design.md#keep-the-convention-reusable-without-adding-future-commands).
      This does not select an MCP server or skills as an agent-specific interface.
+   - **Implemented short-flag increment:** Accept init spellings
+     `-n`/`--name`, `-a`/`--author`, `-d`/`--description`, and `-f`/`--format`
+     as the same input options, including flag-only execution and no discovery.
+     Keep contact flags and `--non-interactive` long-only, and retain clap's
+     help/version defaults without lowercase `-v`. This does not require a short
+     form for every future option. See the
+     [short-flag decisions](changes/archive/2026-12-04-add-init-short-flags/design.md#decisions).
    - **Implemented directory-suggestion refinement:** The
      reported `HT001` rejection is replaced by a conservative `ht001` suggestion;
      digits remain valid. Both input routes use the same transformed candidate

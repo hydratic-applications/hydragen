@@ -379,6 +379,15 @@ fn assert_failure(output: &Output, message: &str) {
 #[test]
 fn each_input_flag_keeps_project_and_identity_authors_out_of_flag_only_init() {
     for (arguments, expected) in [
+        (vec!["init", "-n", "explicit"], json!({"name": "explicit"})),
+        (
+            vec!["init", "-a", "Explicit team"],
+            json!({"name": "existing-project", "author": {"name": "Explicit team"}}),
+        ),
+        (
+            vec!["init", "-d", "Existing layer"],
+            json!({"name": "existing-project", "description": "Existing layer"}),
+        ),
         (
             vec!["init", "--name", "explicit"],
             json!({"name": "explicit"}),
@@ -419,9 +428,11 @@ fn each_input_flag_keeps_project_and_identity_authors_out_of_flag_only_init() {
     // Explicit yaml must select the same flag-only route as every other format;
     // its value matching the inferred default must not make it look unsupplied.
     for format in LayerManifestFormat::ALL {
-        let fixture = Fixture::new();
-        let output = fixture.run(&["init", "--format", format.extension()]);
-        fixture.assert_created(&output, format, json!({"name": "existing-project"}));
+        for flag in ["--format", "-f"] {
+            let fixture = Fixture::new();
+            let output = fixture.run(&["init", flag, format.extension()]);
+            fixture.assert_created(&output, format, json!({"name": "existing-project"}));
+        }
     }
 }
 
@@ -613,6 +624,12 @@ fn help_version_and_usage_errors_do_not_invoke_sources_or_change_files() {
         (vec!["help", "init"], true),
         (vec!["--version"], true),
         (vec!["-V"], true),
+        (vec!["-v"], false),
+        (vec!["init", "-n"], false),
+        (vec!["init", "-a"], false),
+        (vec!["init", "-d"], false),
+        (vec!["init", "-f"], false),
+        (vec!["init", "-f", "invalid"], false),
         (vec!["init", "--unknown"], false),
         (vec!["init", "--name"], false),
         (vec!["init", "--author"], false),
