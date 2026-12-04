@@ -267,11 +267,15 @@ before a concrete need exists.
 When a command offers guided input and input flags, keep those routes separate.
 With no input flags, allow a guided flow when interaction is available; any input
 flag selects flag-only execution without questions to complete it. For init, the input
-flags are `--name`, `--author`, `--author-email`, `--author-url`, `--description`,
-and `--format`. Contact flags require `--author` through clap before operational
-dispatch. Explicit format alone selects flag-only execution; the inferred YAML
-default does not count as an
-input flag. Global controls such as `--non-interactive` are not input flags.
+flags are `-n`/`--name`, `-a`/`--author`, `--author-email`, `--author-url`,
+`-d`/`--description`, and `-f`/`--format`. Short and long forms are the same
+options and may be mixed; either spelling selects flag-only execution. Contact
+flags require `-a` or `--author` through clap before operational
+dispatch. Contact flags and `--non-interactive` remain long-only; keep clap's
+help/version defaults (`-h`/`--help`, root `-V`/`--version`) without lowercase
+`-v`. Explicit format alone selects flag-only execution; the inferred YAML
+default does not count as an input flag. Global controls such as
+`--non-interactive` are not input flags.
 Preserve flags for input overrides, apply documented defaults without prompting,
 and reject missing input that has no default. Init defaults omitted name to the
 current directory's name. Its guided name prompt shows that default and accepts

@@ -156,6 +156,11 @@ YAML. This route performs no author or contact discovery. `--author` accepts a
 name or npm shorthand; contact flags require `--author`. If a contact flag and
 shorthand supply the same field, their values must agree.
 
+For shorter terminal commands, use `-n` for `--name`, `-a` for `--author`, `-d`
+for `--description`, and `-f` for `--format`. These work identically to the long
+forms and can be mixed with them. Contact flags and `--non-interactive` have no
+short forms.
+
 ```sh
 hydragen init --name shared-agent-rules \
   --author "Example team" \
