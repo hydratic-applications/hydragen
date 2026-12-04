@@ -1,7 +1,7 @@
 ## Context
 
-Hydragen uses clap to parse arguments in `src/main.rs`. Init's name, author,
-description, and format options currently have long spellings only. Its
+Hydragen uses clap to parse arguments in `src/main.rs`. At the start of this
+change, init's name, author, description, and format options had long spellings only. Its
 flag-only route is selected from the parsed option values, not by scanning the
 original argument text. This lets short forms reuse the same execution path.
 
@@ -55,7 +55,7 @@ Custom argument rewriting would duplicate clap and risk changing error handling.
 
 Continue deriving flag-only execution from the existing parsed fields. In
 particular, `-f toml` alone selects flag-only input, and `-n valid-name` bypasses
-an invalid directory-name default. No short flag starts author preparation or
+directory-name suggestion derivation. No short flag starts author preparation or
 adds prompts to complete omitted data.
 
 Because `-a` populates the existing author field, it satisfies contact flags'
@@ -99,6 +99,20 @@ and author shorthand/contact conflicts. Extend discovery-route tests with the
 short forms. In bounded terminal tests, verify that each short input flag
 suppresses prompts, including `-f` alone, with child cleanup on failure.
 Implementation tests must use maintained project assets, never OpenSpec files.
+
+### Preserve the newer directory-name suggestion behaviour during integration
+
+PR #20 reached `main` before this change's pull request was created. Its
+directory-only name suggestions supersede the earlier fail-on-invalid-default
+behaviour. Short forms reuse that newer path unchanged: `-f` without a name
+uses the same validated suggestion as `--format`, and explicit `-n` bypasses
+suggestion derivation just as `--name` does. An unavailable suggestion still
+does not block eligible guided input.
+
+Merge the two increments without restoring the older default rules. The archived
+deltas and main specifications retain the newer suggestion requirements alongside
+the short-form equivalence rules; no suggestion implementation or acceptance
+policy is introduced by the short-flag change.
 
 ## Risks / Trade-offs
 

@@ -192,12 +192,12 @@ design everything upfront.
      historical interaction decision. Its exact-filename selector labels are
      superseded by the shorter-label decision above.
      The explicit and automatic non-interactive policy still prevents prompts in
-     unattended environments. Supplying name is optional: both routes default it
-     to the current directory's name, with Enter accepting the displayed prompt
-     default when it satisfies the shared lowercase layer-name policy. An invalid
-     directory default fails before prompts or author preparation, with guidance
-     to supply a valid `--name`; that override selects flag-only input and bypasses
-     default derivation. Author names and description retain their non-blank
+     unattended environments. Supplying name is optional: both routes use a
+     validated directory-derived suggestion when available, with Enter accepting
+     the displayed guided default. Without a suggestion, guided Name requires an
+     answer without a default; flag-only input requires a valid `--name`.
+     That override selects flag-only input and bypasses suggestion derivation.
+     Author names and description retain their non-blank
      string rules, not the layer-name restrictions; author contacts use the
      shared schema's email and absolute-URI rules (a URL including a scheme such
      as `https:`). See the
@@ -215,6 +215,20 @@ design everything upfront.
      help/version defaults without lowercase `-v`. This does not require a short
      form for every future option. See the
      [short-flag decisions](changes/archive/2026-12-04-add-init-short-flags/design.md#decisions).
+   - **Implemented directory-suggestion refinement:** The
+     reported `HT001` rejection is replaced by a conservative `ht001` suggestion;
+     digits remain valid. Both input routes use the same transformed candidate
+     when name is omitted. Uncertain conversion leaves guided Name required
+     without a default and does not suppress bounded author preparation;
+     flag-only input instead fails with specific `--name` recovery. Explicit
+     input and schema validity remain unchanged. Limited Latin accent removal
+     (`café` → `cafe`) supports composed/decomposed accent spellings using
+     maintained Unicode composition data and original-character/attachment
+     evidence, not blanket mark stripping, broader transliteration or unsupported
+     remainder salvage. CLI-wide errors explain actual known causes and useful
+     corrections without unrelated rule lists. See the
+     [suggestion and diagnostic design](changes/suggest-safe-init-layer-names/design.md)
+     and [verification evidence and limitations](changes/suggest-safe-init-layer-names/verification.md).
    - **Guided-author decision:** Prefer directly declared authors in the init
      directory's `package.json`, `Cargo.toml`, and `pyproject.toml`, followed by
      Git/account names and optional GitHub profile/organisation names through

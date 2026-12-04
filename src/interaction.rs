@@ -384,7 +384,7 @@ fn validate_answer(field: &'static str, value: &str, optional: bool) -> Result<(
 
 fn answer_error_message(error: InitError, optional: bool) -> String {
     match error {
-        InitError::InvalidName { guidance } => format!("Name is invalid. {}", display(guidance)),
+        InitError::InvalidName { guidance } => display(guidance).to_string(),
         InitError::InvalidMetadata { field } if optional => {
             format!(
                 "Enter a non-blank {}, or clear the field and press Enter to skip.",
@@ -477,47 +477,13 @@ fn metadata_input(
     validation.finish(input.interact())
 }
 
-pub fn directory_name(directory: &Path) -> io::Result<String> {
-    directory_name_validating(directory, validate_metadata_value)
-}
-
-fn directory_name_validating(
-    directory: &Path,
-    validate: impl FnOnce(&'static str, &str) -> Result<(), InitError>,
-) -> io::Result<String> {
-    let unusable = || {
-        CliIoError::DirectoryName {
-            directory: directory.to_owned(),
-            source: None,
-        }
-        .into_io()
-    };
-    let name = directory
-        .file_name()
-        .and_then(OsStr::to_str)
-        .ok_or_else(unusable)?;
-    match validate("name", name) {
-        Ok(()) => Ok(name.to_owned()),
-        Err(
-            error @ (InitError::InvalidMetadata { .. }
-            | InitError::InvalidName { .. }
-            | InitError::Schema(schema::Error::Content(_))),
-        ) => Err(CliIoError::DirectoryName {
-            directory: directory.to_owned(),
-            source: Some(error),
-        }
-        .into_io()),
-        Err(error) => Err(io::Error::other(error)),
-    }
-}
-
 pub struct InitInput {
     pub metadata: Metadata,
     pub format: LayerManifestFormat,
 }
 
 pub fn collect_init_input(
-    default_name: &str,
+    default_name: Option<&str>,
     session: &GuidedSession,
     preparation: &Preparation,
 ) -> io::Result<InitInput> {
@@ -535,7 +501,7 @@ fn collect_init_input_ready(
 }
 
 fn collect_ready_input(
-    default_name: &str,
+    default_name: Option<&str>,
     session: &GuidedSession,
     preparation: &Preparation,
 ) -> io::Result<InitInput> {
@@ -551,7 +517,7 @@ fn collect_ready_input(
         cliclack::log::info(console::Style::new().for_stderr().dim().apply_to(
             "Enter accepts the current selection or default; empty optional text skips.",
         ))?;
-        let name = metadata_input("name", "Name", Some(default_name), false)?;
+        let name = metadata_input("name", "Name", default_name, false)?;
         let choices =
             author_wait::snapshot(preparation, &session.cancelled, session.presentation.basic)?;
         let author = collect_author(&choices, session)?;
@@ -1009,50 +975,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn default_name_uses_the_last_component_without_normalising_it() {
-        assert_eq!(
-            directory_name(Path::new("parent/my-project.config_2")).unwrap(),
-            "my-project.config_2"
-        );
-    }
-
-    #[test]
-    fn unusable_directory_names_require_an_explicit_name() {
-        for directory in [
-            Path::new("/"),
-            Path::new(""),
-            Path::new("   "),
-            Path::new("\u{85}"),
-            Path::new("My-Project"),
-            Path::new(" my-project "),
-            Path::new("配置"),
-            Path::new("\u{feff}"),
-        ] {
-            let error = directory_name(directory).unwrap_err();
-            assert!(error.to_string().contains("Supply --name explicitly"));
-        }
-    }
-
     fn setup_failure() -> schema::Error {
         schema::validate_field("unknown", "valid").unwrap_err()
-    }
-
-    #[test]
-    fn internal_default_validation_errors_do_not_request_a_name_override() {
-        let error = directory_name_validating(Path::new("valid-directory"), |field, name| {
-            assert_eq!((field, name), ("name", "valid-directory"));
-            Err(InitError::from(setup_failure()))
-        })
-        .unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::Other);
-        assert!(
-            error
-                .to_string()
-                .contains("Internal layer manifest schema error")
-        );
-        assert!(!error.to_string().contains("Supply --name"));
-        assert!(!error.to_string().contains("non-blank"));
     }
 
     #[test]
@@ -1137,13 +1061,6 @@ mod tests {
         assert!(expected.contains("/name (type)"));
         assert!(!expected.contains("non-blank"));
         assert!(validation.finish(Ok("corrected".into())).is_ok());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn non_utf8_directory_names_are_not_lossily_converted() {
-        use std::os::unix::ffi::OsStrExt;
-        assert!(directory_name(Path::new(OsStr::from_bytes(b"parent/\xff"))).is_err());
     }
 
     #[test]
@@ -1234,12 +1151,17 @@ mod tests {
 
     #[test]
     fn guided_name_policy_errors_explain_correction_without_flags() {
-        for name in ["Uppercase", " name ", "_config", &"a".repeat(215)] {
+        for (name, cause) in [
+            ("Uppercase", "uppercase"),
+            (" name ", "spaces"),
+            ("_config", "start"),
+            (&"a".repeat(215), "214"),
+        ] {
             let retry = PromptValidation::default()
                 .check(validate_answer("name", name, false), false)
                 .unwrap_err();
-            assert!(retry.contains("Name is invalid"));
-            assert!(retry.contains("lowercase ASCII"));
+            assert!(retry.to_ascii_lowercase().contains("name"), "{retry}");
+            assert!(retry.contains(cause), "{retry}");
             assert!(!retry.contains("--name"));
             assert!(!retry.contains("non-blank"));
             assert!(!retry.contains("skip"));
@@ -1247,6 +1169,29 @@ mod tests {
                 .unwrap_err()
                 .to_string();
             assert!(flag.contains("--name"));
+        }
+    }
+
+    #[test]
+    fn typed_names_are_not_converted_and_uppercase_feedback_stays_relevant() {
+        let retry = PromptValidation::default()
+            .check(validate_answer("name", "HT001", false), false)
+            .unwrap_err();
+        assert_eq!(
+            retry,
+            "Name contains uppercase letters. Use lowercase letters."
+        );
+        assert!(retry.contains("uppercase"), "{retry}");
+        assert!(retry.contains("lowercase"), "{retry}");
+        assert!(!retry.contains("Name is invalid"), "{retry}");
+        for unrelated in ["digits", "scope", "214", "dot", "hyphen", "--name"] {
+            assert!(!retry.contains(unrelated), "{retry}");
+        }
+        for rejected in ["Café", "My_Project", " My Project "] {
+            assert!(validate_answer("name", rejected, false).is_err());
+        }
+        for unchanged in ["my_project", "@scope/_config", "---"] {
+            assert!(validate_answer("name", unchanged, false).is_ok());
         }
     }
 

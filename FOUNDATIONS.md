@@ -102,6 +102,10 @@ useful choice over existing approaches.
    results, and errors—not only guided flows. The experience should feel
    intentionally designed, including when plain output is appropriate, without
    requiring a particular visual style.
+   Errors should explain the actual known problem and a useful next action, with
+   relevant context rather than unrelated rule lists. Preserve uncertainty when
+   the cause is unknown, and retain useful locations, independent failures, and
+   an accurate account of any work already completed.
 
    Scale presentation to the interaction: richer openings can orient developers
    in guided or long-running terminal sessions, while routine one-shot actions
@@ -118,6 +122,10 @@ useful choice over existing approaches.
    a useful suggestion is not proof that an inferred answer is correct. Apply
    evidence only where it is relevant to the field being answered, and preserve
    explicit user choices rather than replacing them with inferred values.
+   Suggestions are best-effort help, not prerequisites: an unavailable or unsuitable
+   suggestion must not prevent entering a required answer in an otherwise eligible
+   guided session. Keep real safety and system failures distinct from missing
+   suggestions.
 
 3. **Granular reuse — Take what you need.** Let projects share individual needs
    without adopting an entire set of technologies. This includes directory
@@ -502,7 +510,16 @@ feel easier, even when reuse would benefit other projects later.
 Slow startup and repeated waits can have the same effect, even when the steps
 themselves are simple.
 
-Consider a guided layer initialisation flow that offers author suggestions from
+Consider running `hydragen init` in a directory named `HT001`. Init can offer
+`ht001` as an editable layer-name default without renaming the directory; its
+digits are already valid. Likewise, `café` can usefully suggest `cafe` by removing
+the accent. A suggestion should save typing, not silently rewrite an explicitly
+entered name. If unfamiliar text cannot be converted confidently, guided setup
+should still open a required Name prompt without a default rather than guess or
+discard part of the name. If an explicitly entered name is rejected for uppercase
+letters alone, explain the lowercase correction, not unrelated naming rules.
+
+The same guided layer initialisation flow offers author suggestions from
 project files, local settings, or optional GitHub lookups. Preparing these while
 the developer answers the earlier Name question can make the Author step ready
 when they reach it. If preparation is unfinished, a short, clearly indicated wait

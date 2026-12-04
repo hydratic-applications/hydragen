@@ -11,6 +11,7 @@ use hydragen::{InitCreationError, InitCreationState, InitError};
 use super::content::{metadata_details, metadata_diagnostic, schema_details};
 use super::{AddCommandError, AddCompletionState, AuthorInputError, CliIoError, CompletionChannel};
 use crate::diagnostic_body::Diagnostic;
+use crate::name_suggestion::Unavailability;
 
 fn unchanged(mut model: Diagnostic) -> Diagnostic {
     model.state = Some("No files were changed.".into());
@@ -121,36 +122,60 @@ pub(super) fn current_directory(source: &io::Error) -> Diagnostic {
 pub(super) fn io_context(error: &CliIoError) -> Diagnostic {
     match error {
         CliIoError::CurrentDirectory { source } => current_directory(source),
-        CliIoError::DirectoryName { directory, source } => {
-            if let Some(InitError::Schema(error @ schema::Error::Setup { .. })) = source {
+        CliIoError::DirectoryName { directory, reason } => {
+            if let Unavailability::InvalidCandidate(InitError::Schema(
+                error @ schema::Error::Setup { .. },
+            )) = reason
+            {
                 return unchanged(schema_error(error));
             }
-            let mut model = Diagnostic::new(format!(
-                "Could not use directory '{}' as the layer name.",
-                display(directory.display())
-            ));
-            if let Some(source) = source {
-                match source {
-                    InitError::InvalidName { guidance } => {
-                        model.details.push(display(guidance).to_string())
-                    }
-                    InitError::InvalidMetadata { .. } => model.details.push(
-                        "The directory name must contain at least one non-whitespace character."
+            let mut model = Diagnostic::new(match directory.file_name() {
+                Some(name) => format!(
+                    "Could not suggest a layer name from directory name '{}'.",
+                    display(Path::new(name).display())
+                ),
+                None => "Could not suggest a layer name from this directory.".into(),
+            });
+            match reason {
+                Unavailability::MissingComponent => model
+                    .details
+                    .push("The directory path has no final name component.".into()),
+                Unavailability::InvalidEncoding => model
+                    .details
+                    .push("The directory name is not valid UTF-8 text.".into()),
+                Unavailability::UnsupportedCharacters => model.details.push(
+                    "The directory name contains characters that cannot be converted safely."
+                        .into(),
+                ),
+                Unavailability::NoLettersOrDigits => model.details.push(
+                    "The converted directory name contains no ASCII letters or digits.".into(),
+                ),
+                Unavailability::InvalidCandidate(source) => {
+                    model.details.push(
+                        "The converted directory name does not satisfy the layer-name rules."
                             .into(),
-                    ),
-                    InitError::Schema(error) => schema_details(error, &mut model),
-                    other => {
-                        let cause = init(other);
-                        model.details.push(cause.summary);
-                        model.details.extend(cause.details);
+                    );
+                    match source {
+                        InitError::InvalidName { guidance } => {
+                            model.details.push(display(guidance).to_string())
+                        }
+                        InitError::InvalidMetadata { .. } => model.details.push(
+                            "The directory name must contain at least one non-whitespace character."
+                                .into(),
+                        ),
+                        InitError::Schema(error) => schema_details(error, &mut model),
+                        other => {
+                            let cause = init(other);
+                            model.details.push(cause.summary);
+                            model.details.extend(cause.details);
+                        }
                     }
                 }
-            } else {
-                model
-                    .details
-                    .push("The directory has no usable UTF-8 name.".into());
             }
-            model.correction = Some("Supply --name explicitly with a valid layer name; directory names are not rewritten automatically.".into());
+            model.correction = Some(
+                "Supply --name explicitly with a valid layer name; the directory itself is not renamed."
+                    .into(),
+            );
             unchanged(model)
         }
         CliIoError::Input { source } => {
@@ -243,7 +268,10 @@ pub(super) fn init(error: &InitError) -> Diagnostic {
         InitError::InvalidName { guidance } => {
             let mut model = Diagnostic::new("Invalid value for '--name'.");
             model.details.push(display(guidance).to_string());
-            model.correction = Some("Correct '--name' using the constraint above; names are not rewritten automatically.".into());
+            model.correction = Some(
+                "Correct '--name' using the guidance above; names are not rewritten automatically."
+                    .into(),
+            );
             model
         }
         InitError::Schema(source) => schema_error(source),
@@ -638,7 +666,7 @@ mod tests {
         };
         let model = io_context(&CliIoError::DirectoryName {
             directory: RAW.into(),
-            source: Some(source),
+            reason: Unavailability::InvalidCandidate(source),
         });
         assert_family(&model);
         assert!(model.body().contains("approved lowercase policy"));
@@ -646,16 +674,91 @@ mod tests {
         assert!(!model.body().contains("Invalid value for '--name'"));
         let model = io_context(&CliIoError::DirectoryName {
             directory: RAW.into(),
-            source: None,
+            reason: Unavailability::InvalidEncoding,
         });
-        assert!(model.body().contains("no usable UTF-8 name"));
+        assert!(model.body().contains("not valid UTF-8 text"));
         let model = io_context(&CliIoError::DirectoryName {
             directory: RAW.into(),
-            source: Some(InitError::Schema(setup())),
+            reason: Unavailability::InvalidCandidate(InitError::Schema(setup())),
         });
         assert_family(&model);
         assert!(model.summary.starts_with("Internal"));
         assert!(!model.body().contains("Supply --name"));
+    }
+
+    #[test]
+    fn approved_name_failures_replace_raw_regex_dump_but_keep_locations() {
+        for name in ["HT001", "two words", &"A".repeat(215)] {
+            let source = schema::validate_field("name", name).unwrap_err();
+            let model = schema_error(&source);
+            assert_family(&model);
+            let text = model.body();
+            assert!(text.contains("Input flag: --name"));
+            assert!(text.contains("/name (pattern)"));
+            assert!(text.contains("Schema rule: '/$defs/layerNameSyntax/pattern'"));
+            for raw in ["does not match", "^(?:", "[a-z0-9", "optionally as"] {
+                assert!(!text.contains(raw), "{text}");
+            }
+            let expected = match source {
+                schema::Error::Content(violation) => match violation.kind {
+                    schema::ViolationKind::Name { guidance } => guidance,
+                    other => panic!("expected name guidance: {other:?}"),
+                },
+                other => panic!("expected content rejection: {other:?}"),
+            };
+            assert_eq!(text.matches(&expected).count(), 1, "{text}");
+        }
+    }
+
+    #[test]
+    fn suggestion_unavailability_retains_reason_basename_and_no_write_state() {
+        for (reason, detail) in [
+            (Unavailability::MissingComponent, "no final name component"),
+            (Unavailability::InvalidEncoding, "not valid UTF-8 text"),
+            (
+                Unavailability::UnsupportedCharacters,
+                "cannot be converted safely",
+            ),
+            (
+                Unavailability::NoLettersOrDigits,
+                "no ASCII letters or digits",
+            ),
+        ] {
+            let error = CliIoError::DirectoryName {
+                directory: Path::new("/private/parent").join(RAW),
+                reason,
+            };
+            assert!(std::error::Error::source(&error).is_none());
+            let io = error.into_io();
+            assert_eq!(io.kind(), io::ErrorKind::InvalidInput);
+            let model = diagnostic(&io);
+            assert_family(&model);
+            let text = model.body();
+            assert!(text.contains(&display(RAW).to_string()));
+            assert!(text.contains(detail), "{text}");
+            assert!(!text.contains("/private/parent"));
+            assert!(text.contains("Supply --name explicitly"));
+            assert_eq!(text.matches("No files were changed.").count(), 1);
+        }
+        let missing = io_context(&CliIoError::DirectoryName {
+            directory: "/".into(),
+            reason: Unavailability::MissingComponent,
+        });
+        assert_eq!(
+            missing.summary,
+            "Could not suggest a layer name from this directory."
+        );
+        let error = CliIoError::DirectoryName {
+            directory: "/private/parent/.hidden".into(),
+            reason: Unavailability::InvalidCandidate(
+                hydragen::validate_metadata_value("name", ".hidden").unwrap_err(),
+            ),
+        };
+        assert!(std::error::Error::source(&error).unwrap().is::<InitError>());
+        let text = error.to_string();
+        assert!(text.contains("directory name '.hidden'"));
+        assert!(text.contains("cannot start with a dot or underscore"));
+        assert!(!text.contains("/private/parent"));
     }
 
     #[test]

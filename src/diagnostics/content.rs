@@ -67,7 +67,7 @@ pub(super) fn metadata_details(source: &MetadataError, model: &mut Diagnostic) {
         ),
         MetadataError::InvalidName { guidance } => (
             format!("Metadata field 'name' is invalid. {}", display(guidance)),
-            "Correct the 'name' field using the constraint above; names are not rewritten automatically.".into(),
+            "Correct the 'name' field using the guidance above; names are not rewritten automatically.".into(),
         ),
         MetadataError::Schema(source) => { schema_details(source, model); return; }
     };
@@ -87,10 +87,32 @@ pub(super) fn schema_details(source: &schema::Error, model: &mut Diagnostic) {
             );
         }
         schema::Error::Content(violation) => {
-            violation_details(violation, model);
+            if let schema::ViolationKind::Name { guidance } = &violation.kind
+                && matches!(
+                    (violation.schema_path.as_str(), violation.keyword.as_str()),
+                    ("/$defs/layerNameSyntax/pattern", "pattern")
+                        | ("/$defs/layerName/allOf/2/pattern", "pattern")
+                        | ("/$defs/layerName/allOf/2/maxLength", "maxLength")
+                )
+            {
+                // The approved explanation replaces the opaque regex dump, not
+                // the field/rule locations needed to find and fix loaded data.
+                model.details.push(format!(
+                    "{} ({}): {}",
+                    display(&violation.instance_path),
+                    display(&violation.keyword),
+                    display(guidance)
+                ));
+                model.details.push(format!(
+                    "Schema rule: '{}'",
+                    display(&violation.schema_path)
+                ));
+            } else {
+                violation_details(violation, model);
+            }
             model.correction = Some(match &violation.kind {
                 schema::ViolationKind::NonBlank => "Provide a string containing at least one non-whitespace character at the reported field.".into(),
-                schema::ViolationKind::Name { guidance } => format!("Correct the layer name: {}", display(guidance)),
+                schema::ViolationKind::Name { .. } => "Correct the layer name at the reported field; names are not rewritten automatically.".into(),
                 schema::ViolationKind::Type => "Use the value type required by the reported schema constraint.".into(),
                 schema::ViolationKind::Format { format } => format!("Provide a value in the required {} format at the reported field.", display(format)),
                 schema::ViolationKind::Required { property } => format!("Add the required '{}' property at the reported location.", display(property)),

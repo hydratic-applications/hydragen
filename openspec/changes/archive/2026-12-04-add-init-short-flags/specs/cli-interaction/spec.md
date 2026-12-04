@@ -14,13 +14,14 @@ disable it by themselves.
 
 When interaction is disabled, the CLI MUST NOT prompt, read answers from standard
 input, or open another terminal. Init MUST use supplied flags and documented
-defaults: omitted layer name uses the directory name subject to schema validation;
-omitted author and description stay absent; omitted author contacts stay absent
-unless supplied explicitly through shorthand or contact flags; omitted format is
-YAML (`layer.yaml`). Contact flags without `-a` or `--author` MUST fail usage
-validation, not trigger a default author or a question. The inferred format MUST
-NOT count as an input flag. Prompt eligibility MUST remain separate from compact
-status styling and colour preferences.
+defaults: omitted layer name uses the validated directory-name suggestion under
+the layer-initialization specification or fails with specific `--name` recovery
+when unavailable; omitted author and description stay absent; omitted author
+contacts stay absent unless supplied explicitly through shorthand or contact flags;
+omitted format is YAML (`layer.yaml`). Contact flags without `-a` or `--author`
+MUST fail usage validation, not trigger a default author or a question. The inferred format
+MUST NOT count as an input flag. Prompt eligibility MUST remain separate from
+compact status styling and colour preferences.
 
 The initial add command MUST require source arguments and remain prompt-free in
 every environment. Missing arguments MUST be a clap usage failure, not a guided
@@ -42,19 +43,19 @@ arguments or disabling otherwise eligible compact status styling.
 #### Scenario: Optional metadata flags without a name override
 
 - **WHEN** init receives author or description flags through either short or long spellings without layer name, even in an eligible interactive terminal
-- **THEN** it uses the schema-valid directory default and supplied metadata
+- **THEN** it uses the validated directory-name suggestion and supplied metadata, or fails with specific `--name` recovery when no suggestion exists
 - **AND** it does not ask for name, other metadata, or format
 
 #### Scenario: Format alone selects flag-only input
 
 - **WHEN** init receives `--format jsonc` or `-f jsonc` without metadata flags in an otherwise eligible interactive terminal
-- **THEN** it uses the schema-valid directory default, omits author and description, and creates `layer.jsonc` if other conditions are satisfied
+- **THEN** it uses the validated directory-name suggestion, omits author and description, and creates `layer.jsonc` if other conditions are satisfied
 - **AND** it asks no questions and uses no guided-session presentation
 
 #### Scenario: Explicitly disable interaction in a terminal
 
 - **WHEN** `--non-interactive` is supplied before or after `init`, even with terminal streams
-- **THEN** init does not prompt and uses supplied flags, the directory-name default, and the YAML format default when omitted
+- **THEN** init does not prompt and uses supplied flags, the directory-name suggestion, and the YAML format default when omitted
 - **AND** omitted author and description remain absent
 - **AND** the flag does not independently disable eligible compact terminal styling
 
@@ -67,7 +68,7 @@ arguments or disabling otherwise eligible compact status styling.
 
 - **WHEN** init runs without input flags, CI mode is enabled, including by `CI=1` or `CI=true`, and all standard streams are terminals
 - **THEN** init still runs non-interactively
-- **AND** it uses the directory-name and YAML defaults without asking questions
+- **AND** it uses the directory-name suggestion and YAML default without asking questions
 
 #### Scenario: CI is explicitly disabled
 
