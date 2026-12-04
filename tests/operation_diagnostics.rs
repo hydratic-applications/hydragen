@@ -5,6 +5,153 @@ mod output_failure_support;
 mod permission_support;
 
 #[test]
+fn explicit_names_report_relevant_causes_without_normalising_or_writing() {
+    for (name, causes, absent) in [
+        (
+            "HT001".to_owned(),
+            vec!["uppercase letters", "Use lowercase letters"],
+            vec!["214", "digits", "spaces", "@scope"],
+        ),
+        (
+            "two words".to_owned(),
+            vec!["contains spaces", "Replace spaces"],
+            vec!["uppercase", "214", "digits", "@scope"],
+        ),
+        (
+            "A".repeat(215),
+            vec!["uppercase letters", "exceeds 214 characters"],
+            vec!["spaces", "digits", "@scope"],
+        ),
+        (
+            "café".to_owned(),
+            vec!["non-ASCII characters", "Replace them with lowercase ASCII"],
+            vec![
+                "uppercase",
+                "214",
+                "@scope",
+                "dots",
+                "underscores",
+                "hyphens",
+                "punctuation",
+            ],
+        ),
+        (
+            "a+b".to_owned(),
+            vec!["unsupported punctuation", "Remove it or replace it"],
+            vec![
+                "uppercase",
+                "non-ASCII",
+                "214",
+                "@scope",
+                "dots",
+                "underscores",
+                "hyphens",
+            ],
+        ),
+        (
+            "Café+".to_owned(),
+            vec![
+                "uppercase letters",
+                "non-ASCII characters",
+                "unsupported punctuation",
+            ],
+            vec!["214", "@scope", "dots", "underscores", "hyphens"],
+        ),
+    ] {
+        let mut case = operation_diagnostic_support::Case::new("name-case");
+        case.arguments[2] = name;
+        let output = case.captured(&[]);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(text.starts_with("Error: Invalid value for '--name'."));
+        for cause in causes {
+            assert!(text.contains(cause), "{text}");
+        }
+        for irrelevant in absent
+            .into_iter()
+            .chain(["^(?:", "optionally as", "does not match"])
+        {
+            assert!(!text.contains(irrelevant), "{text}");
+        }
+        assert_eq!(text.matches("No files were changed.").count(), 1);
+        assert_eq!(std::fs::read_dir(&case.app).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn add_loaded_name_errors_preserve_field_file_and_all_independent_causes() {
+    use hydragen::layer_manifest::schema::{self, Error, ViolationKind};
+    use serde_json::json;
+    for name in ["HT001", "Upper Name", &"A".repeat(215)] {
+        let Error::Content(violation) = schema::validate_field("name", name).unwrap_err() else {
+            panic!("expected content rejection");
+        };
+        let ViolationKind::Name { guidance } = violation.kind else {
+            panic!("expected relevant name guidance");
+        };
+        for origin in ["current", "argument", "existing"] {
+            let mut case = operation_diagnostic_support::Case::new("name-case");
+            let bad = case.app.parent().unwrap().join("bad");
+            std::fs::create_dir(&bad).unwrap();
+            let bad_path = bad.join("layer.json");
+            let bad_text = json!({"name": name}).to_string();
+            std::fs::write(&bad_path, &bad_text).unwrap();
+            let good = case.app.parent().unwrap().join("good");
+            std::fs::create_dir(&good).unwrap();
+            std::fs::write(good.join("layer.json"), r#"{"name":"good"}"#).unwrap();
+            let current_path = case.app.join("layer.json");
+            let current = match origin {
+                "current" => json!({"name": name}),
+                "existing" => json!({"name":"app", "dependencies":["../bad"]}),
+                _ => json!({"name":"app"}),
+            }
+            .to_string();
+            std::fs::write(&current_path, &current).unwrap();
+            case.arguments = [
+                "add",
+                if origin == "argument" {
+                    "../bad"
+                } else {
+                    "../good"
+                },
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+            let output = case.captured(&[]);
+            assert_eq!(output.status.code(), Some(1), "{origin}: {output:?}");
+            assert!(output.stdout.is_empty());
+            let text = String::from_utf8(output.stderr).unwrap();
+            assert_eq!(text.matches(&guidance).count(), 1, "{origin}: {text}");
+            assert!(text.contains("field 'name'"), "{text}");
+            assert!(text.contains("layer.json"), "{text}");
+            let affected = if origin == "current" {
+                &current_path
+            } else {
+                &bad_path
+            };
+            // Supplied/stored references may shorten the directory spelling, but
+            // must still identify the actual invalid file, not its parent layer.
+            assert!(
+                text.contains(if origin == "current" {
+                    affected.to_str().unwrap()
+                } else {
+                    "../bad/layer.json"
+                }),
+                "{text}"
+            );
+            assert_eq!(text.matches("No files were changed.").count(), 1);
+            assert!(!text.contains("^(?:"));
+            assert!(!text.contains("optionally as"));
+            assert!(!text.contains("hydragen init"));
+            assert_eq!(std::fs::read_to_string(&current_path).unwrap(), current);
+            assert_eq!(std::fs::read_to_string(&bad_path).unwrap(), bad_text);
+        }
+    }
+}
+
+#[test]
 fn captured_operations_share_structure_without_flattening_write_state_or_constraints() {
     for label in operation_diagnostic_support::labels() {
         for environment in [

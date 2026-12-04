@@ -258,7 +258,7 @@ fn terminal_driver() {
         }))
     });
     let before = terminal_flags();
-    let result = collect_init_input("directory-default", &session, &preparation);
+    let result = collect_init_input(Some("directory-default"), &session, &preparation);
     let after = terminal_flags();
     fs::write(
         root.join("terminal-settings"),

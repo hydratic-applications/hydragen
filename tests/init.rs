@@ -597,6 +597,7 @@ fn every_format_rejects_invalid_name_flags_without_normalization_or_writes() {
         " shared-config",
         "shared-config ",
         "shared config",
+        "café",
         "配置",
         "\u{feff}",
         ".config",
@@ -639,6 +640,8 @@ fn every_format_rejects_invalid_name_flags_without_normalization_or_writes() {
 fn every_format_preserves_valid_scoped_names_and_full_name_length_boundaries() {
     let mut names: Vec<_> = [
         "shared-config.v2_rules",
+        "my_project",
+        "---",
         "@scope/.config",
         "@scope/_config",
         "node_modules",
@@ -651,9 +654,12 @@ fn every_format_preserves_valid_scoped_names_and_full_name_length_boundaries() {
     for format in LayerManifestFormat::ALL {
         for name in &names {
             let directory = tempdir().unwrap();
+            // Equals syntax keeps leading hyphens in the explicit value rather
+            // than asking clap to treat them as another option.
+            let name_flag = format!("--name={name}");
             let output = init(
                 directory.path(),
-                &["--format", format.extension(), "--name", name],
+                &["--format", format.extension(), &name_flag],
             );
             assert_success_in_format(&output, format);
             assert_eq!(
@@ -724,7 +730,7 @@ fn captured_help_uses_the_unknown_width_fallback_and_stays_plain() {
     assert!(output.stderr.is_empty());
     assert!(!output.stdout.contains(&b'\x1b'));
     let help = String::from_utf8(output.stdout).unwrap();
-    let longest = help.lines().map(str::len).max().unwrap();
+    let longest = help.lines().map(console::measure_text_width).max().unwrap();
     assert!((81..=100).contains(&longest), "{help}");
     assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
 }
@@ -790,13 +796,48 @@ fn copied_help_examples_keep_their_shell_arguments() {
 }
 
 #[test]
-fn invalid_directory_defaults_are_not_sanitized_and_allow_explicit_overrides() {
+fn transformed_directory_suggestions_are_shared_by_flag_only_routes() {
+    for format in LayerManifestFormat::ALL {
+        for (name, expected) in [
+            ("HT001", "ht001"),
+            ("MyProject", "myproject"),
+            ("My_Project", "my-project"),
+            (" My__ Project ", "my-project"),
+            ("Café", "cafe"),
+            ("Cafe\u{301}", "cafe"),
+            ("Crème_Brûlée", "creme-brulee"),
+            ("São Paulo", "sao-paulo"),
+            ("123", "123"),
+            ("my--project", "my--project"),
+            ("my.project", "my.project"),
+        ] {
+            let parent = tempdir().unwrap();
+            let directory = parent.path().join(name);
+            fs::create_dir(&directory).unwrap();
+            let output = init(&directory, &["--format", format.extension()]);
+            assert_success_in_format(&output, format);
+            assert_eq!(
+                independently_read_format(&directory, format),
+                json!({"name": expected})
+            );
+            assert!(directory.is_dir(), "the directory spelling must not change");
+            assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+        }
+    }
+}
+
+#[test]
+fn unavailable_directory_suggestions_allow_explicit_overrides() {
     for name in [
-        "MyProject",
-        "my project",
         " My Project 配置 🦀 ",
         ".project",
-        "_project",
+        "東京-project",
+        "straße",
+        "\u{301}project",
+        "project\u{fe0f}",
+        "project!\u{301}",
+        "K-project",
+        "Å-project",
     ] {
         let parent = tempdir().unwrap();
         let directory = parent.path().join(name);
@@ -1137,7 +1178,7 @@ fn all_formats_preserve_metadata_and_omit_unsupplied_fields() {
 }
 
 #[test]
-fn all_formats_validate_unchanged_valid_directory_defaults_and_optional_combinations() {
+fn all_formats_transform_directory_suggestions_and_preserve_optional_combinations() {
     for format in LayerManifestFormat::ALL {
         for author in [false, true] {
             for description in [false, true] {
@@ -1145,7 +1186,7 @@ fn all_formats_validate_unchanged_valid_directory_defaults_and_optional_combinat
                 let directory = parent.path().join("my-project.v2_config");
                 fs::create_dir(&directory).unwrap();
                 let mut args = vec!["--format", format.extension()];
-                let mut expected = json!({"name": "my-project.v2_config"});
+                let mut expected = json!({"name": "my-project.v2-config"});
                 if author {
                     args.extend(["--author", "Team"]);
                     expected["author"] = json!({"name": "Team"});
@@ -1263,15 +1304,7 @@ fn every_format_retains_exact_full_output_and_invalid_input_diagnostics() {
 #[test]
 fn every_format_rejects_schema_invalid_defaults_but_preserves_explicit_overrides() {
     for format in LayerManifestFormat::ALL {
-        for name in [
-            "   ",
-            "\u{85}",
-            "MyProject",
-            "my project",
-            "配置",
-            ".project",
-            "_project",
-        ] {
+        for name in ["   ", "\u{85}", "配置", ".project", "straße"] {
             let parent = tempdir().unwrap();
             let directory = parent.path().join(name);
             fs::create_dir(&directory).unwrap();

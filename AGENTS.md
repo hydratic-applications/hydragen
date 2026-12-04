@@ -177,12 +177,13 @@ checks, repository-location checks, and safe file creation/replacement separate
 from content validity.
 
 Apply the shared lowercase name policy to every loader, init flag, guided answer,
-and directory default without trimming, lowercasing, or sanitising. Directory
-names and path text are not layer names. An invalid init directory-name default
-must fail before prompts or writes with `--name` override guidance; a valid
-explicit name bypasses default derivation. Preserve arbitrary accepted non-blank
-author strings, author-object names, and descriptions unchanged. Author also
-accepts an object requiring name with independently optional email/URL, and
+and completed directory-derived candidate. Never trim, lowercase, or sanitise
+explicit names or names loaded from layer manifests. Directory names and path
+text are not layer names. Only omitted init names use the conservative suggestion
+transformation below; a supplied `--name` bypasses it and is validated unchanged.
+Preserve arbitrary accepted non-blank author strings, author-object names, and
+descriptions unchanged. Author also accepts an object requiring name with
+independently optional email/URL, and
 uninterpreted additional data. Validate nested fields through the maintained
 schema's authorName/authorEmail/authorUrl definitions with offline format
 assertions, not separate Rust email/URL acceptance grammars. Keep useful nested
@@ -272,11 +273,39 @@ and `--format`. Contact flags require `--author` through clap before operational
 dispatch. Explicit format alone selects flag-only execution; the inferred YAML
 default does not count as an
 input flag. Global controls such as `--non-interactive` are not input flags.
-Preserve flags for input overrides, apply documented defaults without prompting,
-and reject missing input that has no default. Init defaults omitted name to the
-current directory's name. Its guided name prompt shows that default and accepts
-it on Enter; author discovery must not replace this default with a project or
-account name. Flag-only execution performs no author discovery: do not read
+On the flag-only route, preserve input overrides, apply documented defaults
+without prompting, and reject missing input that has no default.
+For an omitted init name, derive a best-effort suggestion from only the current
+directory's native final component, decoded losslessly as UTF-8. Remove only
+supported Latin accents using maintained Unicode composition data and
+original-character/attachment evidence: a precomposed
+letter must canonically decompose to an ASCII letter plus supported accents and
+recompose to that original letter. Supported accents are combining marks that
+Unicode composition data can combine with an ASCII Latin letter. An original
+combining mark must attach to an ASCII or supported precomposed Latin letter
+(possibly through other supported accents) and canonically decompose entirely
+to supported accents. Marks after digits, dots, spaces, underscores or hyphens,
+standalone marks, variation/enclosing marks, canonical symbols such as
+Kelvin/Angstrom signs, compatibility substitutions, and any unsupported remainder
+make the entire suggestion unavailable. Never globally
+decompose text and strip all marks or salvage the supported portion.
+After accent removal, allow only ASCII letters, digits, dots, underscores, hyphens
+and ordinary spaces as transformation input. Remove surrounding ordinary spaces,
+lowercase ASCII letters, and replace consecutive underscore/space runs with one
+hyphen, preserving existing dots, hyphens and digits. Require an ASCII letter or
+digit for usefulness and validate the complete candidate through the maintained
+schema; this heuristic does not constrain explicit names. Do not truncate, strip
+forbidden prefixes, infer a scope, invent a fallback, rename the directory, or use
+project/account names. See the
+[suggestion design](openspec/changes/suggest-safe-init-layer-names/design.md#treat-directory-names-as-suggestion-input-not-explicit-metadata).
+
+Guided Name shows an available suggestion as its Enter-accepted editable default.
+Without one, open an empty required Name prompt with no warning or fabricated
+default; empty submission stays at Name with required-field feedback.
+Flag-only execution uses the same deterministic candidate, or fails with the
+actual reason and `--name` recovery when unavailable, without questions or writes.
+Internal schema setup failures remain fatal before prompts or discovery.
+Flag-only execution performs no author discovery: do not read
 project authors, look up local identity, probe
 `gh` or its authentication, or make GitHub requests. Interpret explicit `--author`
 as full unambiguous npm shorthand with a name and optional `<email>` then `(URL)`,
@@ -417,7 +446,8 @@ supersedes the previous icon and exhaustive-picker-hint rules for all three
 selectors. Detailed contact hints retain actual field-level evidence internally.
 
 Start author preparation once, only after selecting guided input and completing
-target safety checks, schema readiness, and directory-name default validation.
+target safety checks, schema readiness, and optional directory-name suggestion
+derivation. An absent suggestion must not prevent preparation or the Name prompt.
 Do not wait for it before displaying Name or restart it on input retries. Bound
 preparation to 15 seconds from its start, separately from at most 1,500 ms of
 additional waiting once Author is reached; completion or either deadline ends
@@ -451,9 +481,18 @@ branded openings or guided-session frames.
 Follow the [CLI diagnostic reference](docs/cli-diagnostics.md) for all current and
 future errors, not only parser failures. Use shared compact composition from typed
 facts, or the supported guided variant; do not interpret English error strings or
-add per-command body templates. When adding an error, check its concrete problem,
-affected source and base, useful cause/recovery, known write state, escaped display
-data, representative family test and human wording review against the reference's
+add per-command body templates. Explain actual known causes and useful correction,
+not every constraint on a field. Check that each stated cause and rule applies to
+the rejected input, that recovery addresses all independent established causes,
+and that unknown causes remain uncertain. An uppercase-only name failure needs
+lowercase correction, not digit, punctuation, scope or length advice. Identify the
+actual name or directory component for suggestion failures; retain useful paths
+for genuine filesystem errors. Keep schema-backed acceptance separate from
+explanations, gate policy-specific guidance on approved schema evidence, and use
+structured fallback when that evidence changes.
+When adding an error, check its concrete problem, affected source and base,
+relevant cause/recovery, known write state, escaped display data, representative
+family test and human wording review against the reference's
 [new-error checklist](docs/cli-diagnostics.md#new-error-checklist).
 Single failures are direct; multiple dependency failures use ordered source labels
 and a failure count, without redundant numbering. Prefer original reference

@@ -464,8 +464,9 @@ specifications and decisions MUST remain permitted.
 
 The CLI and initialisation library MUST use the maintained schema to determine
 metadata-content validity rather than independently reproduce its constraints in
-Rust. This MUST apply to supplied flags, resolved guided answers, directory-name
-defaults, and the complete candidate layer manifest before file creation.
+Rust. This MUST apply to supplied flags, resolved guided answers, completed
+directory-derived suggestions, and the complete candidate layer manifest before
+file creation.
 
 Individual field validation MUST use the corresponding definitions from the same
 maintained schema. Validating a field MUST NOT require fabricating valid values
@@ -476,9 +477,11 @@ Initialisation MUST validate the complete candidate content before filesystem
 access in the library creation operation, including for direct library callers.
 The content encoded in the selected format MUST be the content that passed
 complete validation. Input interpretation and filesystem checks MUST remain
-separate: empty optional prompt answers mean omission, directory-name selection
-resolves a default, and exclusive creation protects the output path independently
-of content validity.
+separate: empty optional prompt answers mean omission, directory-name suggestion
+derivation supplies a possible default under the layer-initialization specification,
+and exclusive creation protects the output path independently of content validity.
+Suggestion usefulness checks MUST NOT become another content-validity grammar or
+change acceptance of explicit names.
 
 #### Scenario: Metadata is supplied through flags
 
@@ -502,10 +505,11 @@ of content validity.
 
 #### Scenario: Name comes from the directory default
 
-- **WHEN** init derives a usable UTF-8 name from the directory's final path component
-- **THEN** it validates that name using the maintained name definition without normalization
-- **AND** a schema-invalid default fails before prompts or writes with guidance to supply `--name`
-- **AND** a valid explicit name bypasses default derivation but still receives schema validation
+- **WHEN** init derives a directory-name suggestion, such as `ht001` from `HT001`, under the conservative suggestion policy
+- **THEN** it validates the completed candidate using the maintained name definition
+- **AND** unavailable or schema-invalid suggestions leave eligible guided Name required without a default, while flag-only init fails with specific `--name` recovery before writes
+- **AND** an explicit name bypasses suggestion derivation and is validated unchanged
+- **AND** internal schema setup failures remain fatal before prompts or discovery rather than being treated as unavailable suggestions
 
 #### Scenario: Direct library creation receives invalid metadata
 

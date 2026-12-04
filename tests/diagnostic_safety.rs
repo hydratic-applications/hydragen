@@ -312,6 +312,11 @@ fn init_directory_default_errors_are_safe_without_changing_name_validation() {
     let stderr = safe_text(&output.stderr);
     assert!(stderr.contains(r"bad\x1b[H\r\n\t"), "{stderr:?}");
     assert!(stderr.contains("Supply --name explicitly with a valid layer name"));
+    assert!(stderr.contains("characters that cannot be converted safely"));
+    assert!(!stderr.contains(&root.path().display().to_string()));
+    assert!(!stderr.contains("lowercase"));
+    assert!(!stderr.contains("214"));
+    assert_eq!(stderr.matches("No files were changed.").count(), 1);
     assert_eq!(fs::read_dir(&directory).unwrap().count(), 0);
     let output = run(&directory, &["init", "--name", "valid", "--format", "json"]);
     assert!(

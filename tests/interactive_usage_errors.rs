@@ -267,7 +267,10 @@ fn explicit_help_and_version_stay_plain_at_existing_widths_in_hostile_layer_stat
                     if width == 40 && line == "Usage: hydragen add [OPTIONS] <SOURCE>..." {
                         continue;
                     }
-                    assert!(line.len() <= usize::from(width), "{width}: {line:?}");
+                    assert!(
+                        console::measure_text_width(line) <= usize::from(width),
+                        "{width}: {line:?}"
+                    );
                 }
             }
             let eligible = run(
