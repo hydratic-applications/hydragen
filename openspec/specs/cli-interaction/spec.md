@@ -22,13 +22,14 @@ interaction; unset, empty, `0`, and `false` MUST NOT disable it by themselves.
 
 When interaction is disabled, the CLI MUST NOT prompt, read answers from standard
 input, or open another terminal. Init MUST use supplied flags and documented
-defaults: omitted layer name uses the directory name subject to schema validation;
-omitted author and description stay absent; omitted author contacts stay absent
-unless supplied explicitly through shorthand or contact flags; omitted format is
-YAML (`layer.yaml`). Contact flags without `--author` MUST fail usage validation,
-not trigger a default author or a question. The inferred format MUST NOT count as
-an input flag. Prompt eligibility MUST remain separate from compact status styling
-and colour preferences.
+defaults: omitted layer name uses the validated directory-name suggestion under
+the layer-initialization specification or fails with specific `--name` recovery
+when unavailable; omitted author and description stay absent; omitted author
+contacts stay absent unless supplied explicitly through shorthand or contact flags;
+omitted format is YAML (`layer.yaml`). Contact flags without `--author` MUST fail
+usage validation, not trigger a default author or a question. The inferred format
+MUST NOT count as an input flag. Prompt eligibility MUST remain separate from
+compact status styling and colour preferences.
 
 The initial add command MUST require source arguments and remain prompt-free in
 every environment. Missing arguments MUST be a clap usage failure, not a guided
@@ -50,19 +51,19 @@ arguments or disabling otherwise eligible compact status styling.
 #### Scenario: Optional metadata flags without a name override
 
 - **WHEN** init receives author or description flags without layer name, even in an eligible interactive terminal
-- **THEN** it uses the schema-valid directory default and supplied metadata
+- **THEN** it uses the validated directory-name suggestion and supplied metadata, or fails with specific `--name` recovery when no suggestion exists
 - **AND** it does not ask for name, other metadata, or format
 
 #### Scenario: Format alone selects flag-only input
 
 - **WHEN** init receives `--format jsonc` without metadata flags in an otherwise eligible interactive terminal
-- **THEN** it uses the schema-valid directory default, omits author and description, and creates `layer.jsonc` if other conditions are satisfied
+- **THEN** it uses the validated directory-name suggestion, omits author and description, and creates `layer.jsonc` if other conditions are satisfied
 - **AND** it asks no questions and uses no guided-session presentation
 
 #### Scenario: Explicitly disable interaction in a terminal
 
 - **WHEN** `--non-interactive` is supplied before or after `init`, even with terminal streams
-- **THEN** init does not prompt and uses supplied flags, the directory-name default, and the YAML format default when omitted
+- **THEN** init does not prompt and uses supplied flags, the directory-name suggestion, and the YAML format default when omitted
 - **AND** omitted author and description remain absent
 - **AND** the flag does not independently disable eligible compact terminal styling
 
@@ -75,7 +76,7 @@ arguments or disabling otherwise eligible compact status styling.
 
 - **WHEN** init runs without input flags, CI mode is enabled, including by `CI=1` or `CI=true`, and all standard streams are terminals
 - **THEN** init still runs non-interactively
-- **AND** it uses the directory-name and YAML defaults without asking questions
+- **AND** it uses the directory-name suggestion and YAML default without asking questions
 
 #### Scenario: CI is explicitly disabled
 
@@ -112,7 +113,9 @@ Before the first prompt, the session MUST explain once that Enter accepts the
 current selection/default or skips empty optional text. Optional metadata prompts
 MUST be labelled as optional. Author, contact, and Description text inputs MUST
 start empty, without helper value placeholders, discovered defaults, or editable
-prefilling. The Name prompt's placeholder MUST represent its actual default value.
+prefilling. The Name prompt's placeholder MUST represent its actual default value
+when one exists; without a suggestion, Name MUST start empty and required without
+a fabricated default or helper value.
 
 After any bounded preparation wait and indicator cleanup, if the frozen snapshot
 contains at least one distinct name, the Author step MUST use a native cliclack
@@ -139,22 +142,24 @@ name interpreter and MUST NOT infer suggestions by matching its name back to
 discovered groups. Action identity MUST be separate from candidate name text.
 Omission MUST NOT depend on special input tokens or undocumented key combinations.
 
-Before prompts or author preparation, the directory-name default MUST satisfy the
-maintained schema's shared lowercase layer-name definition. An invalid default
-MUST fail with guidance to supply a valid `--name`, without silently trimming,
-lowercasing, or sanitising it. A valid explicit `--name` MUST bypass default
-derivation and select flag-only execution rather than author discovery.
+Before prompts or author preparation, init MUST derive an optional directory-name
+suggestion under the layer-initialization specification. A present suggestion MUST
+satisfy the maintained schema; absence MUST NOT prevent guided setup. Internal
+schema setup and existing target safety failures MUST still stop before prompts
+or discovery. An explicit `--name` MUST bypass suggestion derivation and select
+flag-only execution rather than author discovery.
 
-The Name prompt MUST display the schema-valid current directory's name as a
-default and accept it when the user presses Enter without text. A typed name MUST
-override that default and satisfy the same schema definition without silent
-conversion. Any schema-invalid typed name, including a whitespace-only answer,
-MUST receive field-specific inline correction feedback and another opportunity
-to answer. Literal author names and description MUST remain arbitrary non-blank
-strings, including Unicode and surrounding whitespace, not subject to layer-name
-syntax. Author and description MUST be optional independently. An empty text
-answer MUST skip the optional field, while a non-empty whitespace-only answer MUST
-be rejected with inline feedback. Accepted component values MUST be preserved,
+The Name prompt MUST display an available schema-valid suggestion as its default
+and accept it when the user presses Enter without text. Without a suggestion,
+empty submission MUST receive required-Name feedback and remain at Name. A typed
+name MUST override any default and satisfy the same schema definition without
+silent conversion. Any schema-invalid typed name, including a whitespace-only
+answer, MUST receive cause-specific inline correction feedback and another
+opportunity to answer. Literal author names and description MUST remain arbitrary
+non-blank strings, including Unicode and surrounding whitespace, not subject to
+layer-name syntax. Author and description MUST be optional independently. An empty
+text answer MUST skip the optional field, while a non-empty whitespace-only answer
+MUST be rejected with inline feedback. Accepted component values MUST be preserved,
 apart from recognised shorthand syntax removal; skipped fields MUST be absent
 rather than empty strings or `null`. The completed Author step MUST show the
 accepted name for a selected option or literal input, or the accepted explicit
@@ -184,10 +189,11 @@ starting prompts. The meaning of guided feedback MUST remain clear without colou
 Prompt-specific wording MUST be derived from structured schema failures, not a
 second validity check or matching human-readable validator messages. Known
 non-blank failures MUST receive non-blank correction guidance; other schema rule
-failures MUST retain accurate field/path and rule information, including captured
-author components. Internal schema setup failures MUST stop init before prompts
-or writes, without asking the user to retry valid metadata or mislabelling them
-as invalid answers.
+failures MUST retain accurate field/path and applicable rule information, including
+captured author components. Known name failures MUST explain applicable causes
+without dumping unrelated naming rules. Internal schema setup failures MUST stop
+init before prompts or writes, without asking the user to retry valid metadata
+or mislabelling them as invalid answers.
 
 #### Scenario: Initialise through prompts
 
@@ -203,10 +209,10 @@ as invalid answers.
 
 #### Scenario: Accept or override the directory-name default
 
-- **WHEN** the Name prompt opens
-- **THEN** it shows the current directory's name as the default
-- **AND** Enter without text accepts that name unchanged
-- **AND** typing a valid name uses that answer instead of the default
+- **WHEN** the directory supplies a valid suggestion such as `ht001` for `HT001`
+- **THEN** Name shows that suggestion as its default and Enter without text accepts it
+- **AND** typing a valid name uses that exact answer instead
+- **AND** parent-path text is not part of the default
 
 #### Scenario: One discovered name still offers visible alternatives
 
@@ -214,17 +220,19 @@ as invalid answers.
 - **THEN** the selector offers that name, Enter another author, and Skip
 - **AND** the discovered name is initially selected
 
-#### Scenario: Invalid directory default stops before author discovery
+#### Scenario: Unusable directory suggestion does not block guided setup
 
-- **WHEN** guided init would otherwise be eligible but the directory-name default violates the shared name definition, including uppercase or spaces
-- **THEN** init fails before prompts, author preparation, or writes with guidance to supply a valid `--name`
-- **AND** it does not lowercase, trim, sanitise, or replace the directory name with a discovered author
+- **WHEN** guided init passes target and schema checks but the directory supplies no usable suggestion
+- **THEN** init opens an empty required Name prompt without a warning, fabricated default, or `--name` error
+- **AND** author preparation starts once and continues while Name is answered or retried
+- **AND** empty submission remains at Name with required-field feedback and no write
 
 #### Scenario: Reject an invalid guided name without changing it
 
-- **WHEN** the directory default is valid but the developer types a layer name such as `Shared-Config` or `café`
-- **THEN** schema-derived inline feedback explains how to correct Name without referring to flags
+- **WHEN** the developer types a layer name such as `Shared-Config` or `café`, whether or not a default exists
+- **THEN** schema-derived inline feedback explains the applicable correction to Name without referring to flags
 - **AND** the answer remains editable rather than silently converted, no file is written, and author preparation is not restarted
+- **AND** uppercase-only feedback omits unrelated naming rules
 
 #### Scenario: Preserve arbitrary accepted author and description
 
@@ -515,8 +523,9 @@ MUST retain their distinct cause and red error treatment when styled.
 ### Requirement: Discover guided author names
 
 Guided init MUST start best-effort author discovery once in the background after
-successful target preflight, schema readiness, and directory-name default
-validation, before Name and without waiting for discovery to complete. It MUST
+successful target preflight, schema readiness, and optional directory-name
+suggestion derivation, before Name and without waiting for discovery to complete.
+An absent suggestion MUST NOT prevent discovery or guided setup. It MUST
 collect usable candidates from supported project author declarations,
 `GIT_AUTHOR_NAME`, applicable Git `author.name` and `user.name` values, the current
 local account's display/full name, and its login username. It MUST NOT stop after
@@ -669,11 +678,18 @@ argument-usage failures, and failed target preflight MUST NOT perform discovery.
 - **WHEN** help, version, an argument-usage failure, or a failed initial target check stops init
 - **THEN** no author or contact discovery occurs
 
+#### Scenario: Missing name suggestion does not suppress author preparation
+
+- **WHEN** guided init passes its safety and schema checks but supplies no directory-name suggestion
+- **THEN** author discovery starts once before the empty required Name prompt
+- **AND** it remains bounded and does not infer a layer name from author evidence
+
 ### Requirement: Prepare author suggestions during earlier input and bound visible waiting
 
 Eligible guided init MUST start one read-only preparation attempt before displaying
 Name, after interaction selection, target preflight, schema readiness, and
-directory-name default validation. It MUST NOT await optional discovery before
+optional directory-name suggestion derivation. Absence of a suggestion MUST NOT
+prevent preparation or the Name prompt. It MUST NOT await optional discovery before
 displaying Name. Preparation MUST continue while Name is answered or retried,
 without restarting work or consuming the additional Author-step wait allowance.
 Local and optional GitHub source work MUST be able to progress independently;
@@ -787,6 +803,12 @@ Flag-only and early-exit paths MUST start no preparation, timers, or workers.
 - **WHEN** a guided Author wait occurs without colour or animation support
 - **THEN** the loading message still explains the wait and cancellation remains available
 - **AND** the same deadlines, snapshot rules, and cleanup apply
+
+#### Scenario: Required Name without a default retains bounded preparation
+
+- **WHEN** Name has no suggestion and the user submits an empty answer, retries or cancels
+- **THEN** Name remains responsive and the original preparation deadline is unchanged
+- **AND** cancellation cleans up owned work and creates no file
 
 ### Requirement: Read project-declared authors before identity suggestions
 
@@ -1466,10 +1488,27 @@ NOT all receive one generic recovery paragraph. Internal setup failures MUST NOT
 blame valid input or suggest retrying it as correction.
 
 Adapters MUST preserve useful field/instance paths, parser line/column facts,
-flags, schema-derived constraints and underlying causes. Untrusted data and
-opaque external/unexpected errors MUST use the existing display-only escaping
-boundary without changing accepted arguments or stored data. Meaning MUST NOT be
-recovered by matching completed English diagnostic strings.
+flags, applicable schema-derived constraints and underlying causes. They MUST
+explain the actual known cause rather than list every possible constraint on the
+field. An uppercase-only name failure MUST identify uppercase letters and
+lowercase correction, without unrelated punctuation, digits, scope or length
+advice. Multiple established causes MUST remain actionable without implying that
+one correction fixes independent problems. A name or suggestion problem MUST
+identify its actual candidate or final directory component rather than imply the
+complete absolute path was submitted as a name; genuine filesystem errors MUST
+retain useful path context.
+
+Untrusted data and opaque external/unexpected errors MUST use the existing
+display-only escaping boundary without changing accepted arguments or stored
+data. Meaning MUST NOT be recovered by matching completed English diagnostic
+strings. Content acceptance MUST remain schema-backed; cause-specific explanations
+MUST NOT introduce a second validity grammar. Policy-specific explanations MUST
+be gated by approved schema evidence and fall back safely if that evidence changes
+or a cause cannot be established. An uncertain cause MUST NOT be invented.
+
+These diagnostic relevance rules MUST apply to current and future CLI commands,
+including guided, flag-only, plain and styled feedback, without changing shared
+layout, streams, statuses, write-state reporting or safety rules.
 
 #### Scenario: Invalid source contents need correction rather than initialisation
 
@@ -1482,6 +1521,23 @@ recovered by matching completed English diagnostic strings.
 - **WHEN** a failure is opaque or outside the known adapter shapes
 - **THEN** a clear generic problem preserves useful escaped cause information
 - **AND** controls cannot create terminal actions or spoof diagnostic structure
+
+#### Scenario: Uppercase-only name rejection
+
+- **WHEN** a user explicitly supplies `HT001` as Name or `--name` and the maintained schema rejects its uppercase letters
+- **THEN** the diagnostic identifies uppercase letters and lowercase correction, retaining prompt or flag context as appropriate
+- **AND** it does not imply the digits are invalid, print unrelated naming rules, or rewrite the value
+
+#### Scenario: More than one established cause
+
+- **WHEN** a rejected name has both uppercase letters and spaces under the approved schema policy
+- **THEN** feedback addresses both applicable causes without adding unrelated rules or claiming only one change is needed
+
+#### Scenario: Schema policy changes
+
+- **WHEN** schema evidence no longer approves the known name-policy explanation
+- **THEN** content validity still comes from the maintained schema
+- **AND** feedback preserves structured failure details instead of using a stale specific explanation
 
 ### Requirement: Preserve truthful mutation and reporting state
 

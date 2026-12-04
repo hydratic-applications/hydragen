@@ -22,6 +22,9 @@ mod terminal_identity;
 use terminal_identity::{DEFAULT_AUTHOR, IdentityFixture};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+const UPPERCASE_NAME_GUIDANCE: &str = "Name contains uppercase letters. Use lowercase letters.";
+const NON_ASCII_NAME_GUIDANCE: &str =
+    "Name contains non-ASCII characters. Replace them with lowercase ASCII letters or digits.";
 // Bound terminal allocation independently of the test runner's thread count.
 // Some macOS environments reject overlapping openpty calls.
 static TERMINAL_SESSION: Mutex<()> = Mutex::new(());
@@ -897,6 +900,7 @@ esac",
                 ];
                 for name in [
                     "git-trace.json",
+                    "git-lifecycle",
                     "git-calls",
                     "gh-calls",
                     "git-environment",
@@ -1447,7 +1451,9 @@ fn contextual_organisation_rows_and_contacts_stay_stable_at_review_widths() {
             assert_eq!(
                 focused_author(&initial),
                 ("Context organisation", true),
-                "{initial}"
+                "{cols} columns, {term}, colour {colour}: {initial}\nGit calls: {}\nGitHub calls: {}",
+                session.identity.calls("git"),
+                session.identity.calls("gh")
             );
             assert_eq!(author_detail(&initial), detail);
             let rows = author_rows(&initial);
@@ -1911,6 +1917,7 @@ fn effective_origin_equivalence_linked_roots_and_global_nonrepository_context_us
         session.send(b"example\r");
         let frame = session.author_frame();
         let promoted = !matches!(mode, "global-only" | "no-gh");
+        session.evidence(&format!("context-origin-{mode}"));
         assert_eq!(
             focused_author(&frame),
             (
@@ -1921,7 +1928,9 @@ fn effective_origin_equivalence_linked_roots_and_global_nonrepository_context_us
                 },
                 true
             ),
-            "{mode}: {frame}"
+            "{mode}: {frame}\nGit calls: {}\nGitHub calls: {}",
+            session.identity.calls("git"),
+            session.identity.calls("gh")
         );
         assert_eq!(frame.contains("GitHub remote"), promoted, "{mode}: {frame}");
         session.skip_author();
@@ -2161,11 +2170,16 @@ fn terminal_excluded_routes_do_not_inspect_context_after_static_repository_prefl
         "version",
         "usage",
         "occupied",
-        "invalid-default",
+        "unavailable-default",
+        "unavailable-default-ci",
+        "unavailable-default-stdin",
+        "unavailable-default-stdout",
+        "unavailable-default-stderr",
     ] {
         let sandbox = tempdir().unwrap();
-        let directory = sandbox.path().join(if route == "invalid-default" {
-            "Invalid Default"
+        let unavailable = route.starts_with("unavailable-default");
+        let directory = sandbox.path().join(if unavailable {
+            "東京-project"
         } else {
             "valid-layer"
         });
@@ -2188,14 +2202,18 @@ fn terminal_excluded_routes_do_not_inspect_context_after_static_repository_prefl
             "help" => &["init", "--help"],
             "version" => &["--version"],
             "usage" => &["init", "--unknown"],
+            "unavailable-default" => &["init", "--non-interactive"],
             _ => &["init"],
         };
-        let redirected = matches!(route, "stdin" | "stdout" | "stderr");
+        let redirected = route
+            .rsplit('-')
+            .next()
+            .filter(|stream| matches!(*stream, "stdin" | "stdout" | "stderr"));
         let mut session = Session::with_settings(
             &directory,
             arguments,
-            (route == "ci").then_some("true"),
-            redirected.then_some((route, capture.as_path())),
+            (route == "ci" || route == "unavailable-default-ci").then_some("true"),
+            redirected.map(|stream| (stream, capture.as_path())),
             TerminalSettings {
                 identity: Some(identity),
                 ..Default::default()
@@ -2203,7 +2221,7 @@ fn terminal_excluded_routes_do_not_inspect_context_after_static_repository_prefl
         );
         assert_eq!(
             session.finish().success(),
-            !matches!(route, "usage" | "occupied" | "invalid-default"),
+            !matches!(route, "usage" | "occupied") && !unavailable,
             "{route}"
         );
         session.assert_no_prompts();
@@ -2218,7 +2236,17 @@ fn terminal_excluded_routes_do_not_inspect_context_after_static_repository_prefl
             "{route}: GitHub ran on an excluded route"
         );
         assert_eq!(fs::read(directory.join(".git/config")).unwrap(), config);
-        if matches!(route, "usage" | "help" | "version" | "invalid-default") {
+        if unavailable {
+            assert_no_layer_manifests(&directory);
+            let error = if redirected == Some("stderr") {
+                fs::read(&capture).unwrap()
+            } else {
+                session.stderr.clone()
+            };
+            let text = visible_text(&error);
+            assert!(text.contains("--name"), "{route}: {text}");
+            assert!(!text.contains("Warning:"), "{route}: {text}");
+        } else if matches!(route, "usage" | "help" | "version") {
             assert_no_layer_manifests(&directory);
         } else if route == "occupied" {
             assert_eq!(
@@ -2706,7 +2734,7 @@ fn help_adapts_to_terminal_width_without_prompts_styling_or_writes() {
                     assert!(help.contains("Usage:"));
                     for line in help.lines() {
                         assert!(
-                            line.len() <= usize::from(cols.min(100)),
+                            console::measure_text_width(line) <= usize::from(cols.min(100)),
                             "{cols} columns: {line:?}"
                         );
                     }
@@ -2823,7 +2851,7 @@ fn guided_name_shows_the_directory_default_and_enter_accepts_it() {
     let parent = tempdir().unwrap();
     let directory = parent.path().join("my-project.v2_config");
     fs::create_dir(&directory).unwrap();
-    let default_name = directory.file_name().unwrap().to_str().unwrap();
+    let default_name = "my-project.v2-config";
     let mut session = Session::new(&directory, &["init"], None);
     session.wait_for("Name");
     session.wait_for(default_name);
@@ -2837,26 +2865,136 @@ fn guided_name_shows_the_directory_default_and_enter_accepts_it() {
 }
 
 #[test]
-fn invalid_directory_defaults_fail_before_guided_prompts_and_allow_explicit_overrides() {
-    for name in [
-        "MyProject",
-        "my project",
+fn guided_directory_suggestions_are_validated_defaults_in_every_format() {
+    for (index, (directory_name, expected)) in [
+        ("HT001", "ht001"),
+        ("MyProject", "myproject"),
+        ("my project", "my-project"),
+        (" My__ Project ", "my-project"),
+        ("_project", "-project"),
+        ("123", "123"),
+        ("Café", "cafe"),
+        ("Cafe\u{301}", "cafe"),
+        ("Crème_Brûlée", "creme-brulee"),
+        ("São Paulo", "sao-paulo"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let parent = tempdir().unwrap();
+        let directory = parent.path().join(directory_name);
+        fs::create_dir(&directory).unwrap();
+        let mut session = Session::with_settings(
+            &directory,
+            &["init"],
+            None,
+            None,
+            TerminalSettings {
+                cols: if index % 4 == 1 { 40 } else { 120 },
+                term: if index % 4 == 2 {
+                    "dumb"
+                } else {
+                    "xterm-256color"
+                },
+                colour: Some(index % 4 < 2),
+                ..Default::default()
+            },
+        );
+        session.wait_for_frame_since(0, "◆", "Name", "");
+        let frame = visible_text(&session.stderr);
+        let name = frame.rsplit_once("◆  Name").unwrap().1;
+        assert!(name.contains(expected), "{name}");
+        assert!(
+            !name.contains(&parent.path().display().to_string()),
+            "{name}"
+        );
+        assert!(
+            !frame.contains("Warning:") && !frame.contains("Error:"),
+            "{frame}"
+        );
+        assert_no_layer_manifests(&directory);
+        session.send_key_when_reading(b"\r");
+        session.skip_author();
+        session.send(b"\r");
+        let format = LayerManifestFormat::ALL[index % LayerManifestFormat::ALL.len()];
+        session.choose_format(&directory, format);
+        assert!(session.finish().success());
+        assert_eq!(
+            layer_manifest_in_format(&directory, format),
+            json!({"name": expected})
+        );
+        session.assert_guided_success(&directory, format);
+        assert_only_files(&directory, &[format.filename()]);
+        assert!(directory.is_dir(), "directory spelling changed");
+        if index % 4 >= 2 {
+            assert_no_sgr(&session.stderr);
+        }
+        session.evidence(&format!("name-suggestion-{index}-{}", format.extension()));
+    }
+}
+
+fn assert_empty_required_name(session: &Session) {
+    let text = visible_text(&session.stderr).replace('\r', "");
+    let frame = text.rsplit_once("◆  Name\n").unwrap().1;
+    let input = frame.split_once("└").unwrap().0;
+    assert!(
+        input.lines().all(|line| line.trim() == "│"),
+        "Name must have no fabricated placeholder or prefilled answer: {frame}"
+    );
+    for forbidden in ["Warning:", "Error:", "--name", "Finding author suggestions"] {
+        assert!(!text.contains(forbidden), "{text}");
+    }
+    assert!(session.stdout.is_empty());
+}
+
+fn name_rejection_since(session: &mut Session, checkpoint: usize) -> String {
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        let text = visible_text(&session.stderr[checkpoint..]).replace('\r', "");
+        if let Some((_, frame)) = text.rsplit_once("✕  Name\n")
+            && frame.split_inclusive('\n').any(|line| {
+                line.starts_with("└  ") && !line.trim_end().eq("└") && line.ends_with('\n')
+            })
+        {
+            return text;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "No complete Name rejection: {text}"
+        );
+        session.receive(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn uncertain_directory_names_open_empty_required_name_without_warnings_or_fabricated_defaults() {
+    for directory_name in [
         "   ",
         "配置",
         ".project",
-        "_project",
+        "東京-project",
+        "straße",
+        "___",
+        "\u{301}project",
+        "project\u{fe0f}",
+        "1\u{301}",
+        "project\tname",
     ] {
         let parent = tempdir().unwrap();
-        let directory = parent.path().join(name);
+        let directory = parent.path().join(directory_name);
         fs::create_dir(&directory).unwrap();
         let mut session = Session::new(&directory, &["init"], None);
-        assert!(!session.finish().success());
-        session.assert_no_prompts();
-        assert!(session.stdout.is_empty());
-        assert!(visible_text(&session.stderr).contains("Supply --name explicitly"));
+        session.wait_for_frame_since(0, "◆", "Name", "");
+        assert_empty_required_name(&session);
         assert_no_layer_manifests(&directory);
+        session.send_key_when_reading(b"\x1b");
+        assert!(!session.finish().success());
+        let text = visible_text(&session.stderr);
+        assert_eq!(text.matches("cancelled").count(), 1, "{text}");
+        assert!(!text.contains("Author (optional)") && !text.contains("Layer initialised"));
+        assert!(session.stdout.is_empty());
         assert_only_files(&directory, &[]);
-        // Drop the finished session to release the shared terminal-allocation lock.
+        // The explicit override remains exact even when derivation is unavailable.
         drop(session);
         let mut session = Session::new(&directory, &["init", "--name", "@scope/.config"], None);
         assert!(session.finish().success());
@@ -2870,21 +3008,329 @@ fn invalid_directory_defaults_fail_before_guided_prompts_and_allow_explicit_over
 }
 
 #[test]
+fn required_name_empty_retry_is_editable_in_ordinary_narrow_basic_and_colour_off_terminals() {
+    for (label, cols, term, colour) in [
+        ("ordinary", 120, "xterm-256color", true),
+        ("narrow", 40, "xterm-256color", true),
+        ("basic", 80, "dumb", false),
+        ("colour-off", 80, "xterm-256color", false),
+    ] {
+        for cancel in [false, true] {
+            let parent = tempdir().unwrap();
+            let directory = parent.path().join("東京-project");
+            fs::create_dir(&directory).unwrap();
+            let mut session = Session::with_settings(
+                &directory,
+                &["init"],
+                None,
+                None,
+                TerminalSettings {
+                    cols,
+                    term,
+                    colour: Some(colour),
+                    ..Default::default()
+                },
+            );
+            session.wait_for_frame_since(0, "◆", "Name", "");
+            assert_empty_required_name(&session);
+            let checkpoint = session.send_key_when_reading(b"\r");
+            let rejection = name_rejection_since(&mut session, checkpoint);
+            assert!(rejection.to_lowercase().contains("name"), "{rejection}");
+            assert!(
+                rejection.to_lowercase().contains("non-blank")
+                    || rejection.to_lowercase().contains("required"),
+                "{rejection}"
+            );
+            assert!(!rejection.contains("--name") && !rejection.contains("Author (optional)"));
+            assert_no_layer_manifests(&directory);
+            // Explicit uppercase/accented input is rejected, never converted as
+            // directory suggestion input would be. The editor retains each answer.
+            for (invalid, guidance) in [
+                ("HT001", UPPERCASE_NAME_GUIDANCE),
+                ("café", NON_ASCII_NAME_GUIDANCE),
+            ] {
+                session.edit_text("Name", invalid);
+                let checkpoint = session.send_key_when_reading(b"\r");
+                session.wait_for_frame_since(checkpoint, "✕", "Name", guidance);
+                let rejection = visible_text(&session.stderr[checkpoint..]);
+                assert!(rejection.contains(guidance), "{rejection}");
+                if invalid == "HT001" {
+                    for unrelated in ["214", "@scope", "digits", "underscore", "dot"] {
+                        assert!(!rejection.contains(unrelated), "{rejection}");
+                    }
+                }
+                assert_no_layer_manifests(&directory);
+                session.edit_text("Name", &"\x7f".repeat(invalid.chars().count()));
+            }
+            if cancel {
+                session.send_key_when_reading(b"\x03");
+                assert!(!session.finish().success());
+                let text = visible_text(&session.stderr);
+                assert_eq!(text.matches("cancelled").count(), 1, "{text}");
+                assert_eq!(text.matches("No files were changed.").count(), 1, "{text}");
+                assert!(!text.contains("Error:") && !text.contains("Layer initialised"));
+                assert_only_files(&directory, &[]);
+            } else {
+                session.edit_text("Name", "@scope/my_config");
+                session.send_key_when_reading(b"\r");
+                session.skip_author();
+                finish_after_author(&mut session, &directory);
+                assert_eq!(
+                    layer_manifest(&directory),
+                    json!({"name": "@scope/my_config"})
+                );
+                assert_only_files(&directory, &["layer.yaml"]);
+            }
+            assert!(session.stdout.is_empty());
+            if !colour {
+                assert_no_sgr(&session.stderr);
+            }
+            session.evidence(&format!("required-name-{label}-cancel-{cancel}"));
+        }
+    }
+}
+
+fn assert_owned_source_reaped(pid: i32) {
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        // SAFETY: signal zero observes only the PID recorded by our source fixture.
+        if unsafe { libc::kill(pid, 0) } == -1 {
+            assert_eq!(
+                std::io::Error::last_os_error().raw_os_error(),
+                Some(libc::ESRCH)
+            );
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "owned discovery child {pid} survived"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn no_default_name_retries_keep_one_preparation_attempt_and_cleanup_at_original_deadlines() {
+    for route in [
+        "cancel-name",
+        "author-timeout",
+        "cancel-wait-escape",
+        "cancel-wait-ctrl-c",
+        "lifetime",
+    ] {
+        let parent = tempdir().unwrap();
+        let directory = parent.path().join("東京-project");
+        fs::create_dir(&directory).unwrap();
+        let identity = IdentityFixture::new();
+        // Keep the existing fixture-only PATH and replace only its fake gh.
+        // exec gives production a single owned PID to terminate/reap, not a
+        // shell with an unowned sleeping descendant. No identity/network tool runs.
+        fs::write(
+            identity.path().join("bin/gh"),
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOME/../gh-calls\"\nprintf '%s\\n' \"$$\" > \"$HOME/../pending-gh-pid\"\nexec /bin/sleep 30\n",
+        )
+        .unwrap();
+        // Other tests may own the shared terminal. Harness contention is not
+        // process startup or part of this invocation's preparation lifetime.
+        let terminal_session = TERMINAL_SESSION
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let started = Instant::now();
+        let mut session = Session::spawn_with_lock(
+            &directory,
+            &["init"],
+            None,
+            None,
+            terminal_session,
+            TerminalSettings {
+                identity: Some(identity),
+                ..Default::default()
+            },
+        );
+        session.wait_for_frame_since(0, "◆", "Name", "");
+        let first_prompt_elapsed = started.elapsed();
+        let child_spawn_elapsed = session.spawned_at.elapsed();
+        if first_prompt_elapsed >= Duration::from_secs(1) {
+            session.evidence(&format!("required-name-slow-first-prompt-{route}"));
+        }
+        assert!(
+            first_prompt_elapsed < Duration::from_secs(1),
+            "optional discovery delayed the first useful prompt ({route}): fixture-to-prompt {:?}, child-spawn-to-prompt {:?}",
+            first_prompt_elapsed,
+            child_spawn_elapsed
+        );
+        assert_empty_required_name(&session);
+        let pid_path = session.identity.path().join("pending-gh-pid");
+        let source_start_deadline = Instant::now() + Duration::from_secs(1);
+        while !pid_path.exists() {
+            assert!(
+                Instant::now() < source_start_deadline,
+                "fake gh did not start"
+            );
+            session.receive(Duration::from_millis(5));
+        }
+        let pid: i32 = fs::read_to_string(pid_path)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        for retry in 0..2 {
+            if retry > 0 {
+                // A repeated Enter on the same rejected empty value need not
+                // redraw an identical frame. Exercise an actual editor change
+                // before requiring fresh feedback for the second submission.
+                session.edit_text("Name", "a\x7f");
+            }
+            let checkpoint = session.send_key_when_reading(b"\r");
+            let rejection = name_rejection_since(&mut session, checkpoint);
+            assert!(!rejection.contains("--name") && !rejection.contains("Author (optional)"));
+            assert_no_layer_manifests(&directory);
+        }
+        session.edit_text("Name", "HT001");
+        let checkpoint = session.send_key_when_reading(b"\r");
+        session.wait_for_frame_since(checkpoint, "✕", "Name", UPPERCASE_NAME_GUIDANCE);
+        assert!(!visible_text(&session.stderr).contains("Finding author suggestions"));
+        assert_eq!(session.identity.calls("gh").lines().count(), 1, "{route}");
+        // Git's independent 500 ms budget may expire before a process starts.
+        // If it starts, retries must not launch a second identity operation.
+        assert!(
+            session.identity.calls("git").lines().count() <= 1,
+            "{route}"
+        );
+
+        if route == "cancel-name" {
+            session.send_key_when_reading(b"\x03");
+            assert!(!session.finish().success());
+        } else {
+            if route == "lifetime" {
+                // The 15-second preparation lifetime starts before Name, not
+                // after these retries or only when Author eventually needs it.
+                let late_retry = started + Duration::from_secs(12);
+                while Instant::now() < late_retry {
+                    session.receive(Duration::from_millis(10));
+                }
+                // SAFETY: signal zero only observes our fixture-owned PID.
+                assert_eq!(
+                    unsafe { libc::kill(pid, 0) },
+                    0,
+                    "preparation expired before the original lifetime"
+                );
+                session.edit_text("Name", "\x7f\x7f\x7f\x7f\x7fHT001");
+                let checkpoint = session.send_key_when_reading(b"\r");
+                session.wait_for_frame_since(checkpoint, "✕", "Name", UPPERCASE_NAME_GUIDANCE);
+                let deadline = started + Duration::from_millis(16_500);
+                while Instant::now() < deadline {
+                    // SAFETY: read-only observation of our fixture-owned PID.
+                    if unsafe { libc::kill(pid, 0) } == -1 {
+                        break;
+                    }
+                    session.receive(Duration::from_millis(10));
+                }
+                assert_owned_source_reaped(pid);
+                assert!(
+                    started.elapsed() >= Duration::from_secs(14),
+                    "Name retries prematurely exhausted the preparation lifetime"
+                );
+                assert!(!visible_text(&session.stderr).contains("Finding author suggestions"));
+                assert_no_layer_manifests(&directory);
+            }
+            session.edit_text("Name", "\x7f\x7f\x7f\x7f\x7fmy_project");
+            let needed = Instant::now();
+            let checkpoint = session.send_key_when_reading(b"\r");
+            if route.starts_with("cancel-wait-") {
+                session.wait_for("Finding author suggestions");
+                session.send(if route == "cancel-wait-escape" {
+                    b"\x1b"
+                } else {
+                    b"\x03"
+                });
+                assert!(!session.finish().success());
+                assert!(!visible_text(&session.stderr).contains("Author (optional)"));
+            } else {
+                let frame = session.author_frame_since(checkpoint);
+                assert_eq!(focused_author(&frame), (DEFAULT_AUTHOR, true), "{frame}");
+                assert!(
+                    needed.elapsed() < Duration::from_secs(2),
+                    "Author exceeded its existing residual-wait bound"
+                );
+                let text = visible_text(&session.stderr);
+                if route == "lifetime" {
+                    assert!(
+                        needed.elapsed() < Duration::from_millis(750),
+                        "expired preparation caused a fresh wait"
+                    );
+                    assert!(!text.contains("Finding author suggestions"), "{text}");
+                } else {
+                    assert!(text.contains("Finding author suggestions"), "{text}");
+                    assert!(
+                        needed.elapsed() >= Duration::from_secs(1),
+                        "Name retries consumed the additional Author allowance"
+                    );
+                }
+                assert_owned_source_reaped(pid);
+                let frozen = author_screen(&session.screen()).to_owned();
+                let until = Instant::now() + Duration::from_millis(100);
+                while Instant::now() < until {
+                    session.receive(Duration::from_millis(5));
+                }
+                assert_eq!(author_screen(&session.screen()), frozen);
+                session.skip_author();
+                finish_after_author(&mut session, &directory);
+                assert_eq!(layer_manifest(&directory), json!({"name": "my_project"}));
+                assert_only_files(&directory, &["layer.yaml"]);
+            }
+        }
+        assert_owned_source_reaped(pid);
+        let text = visible_text(&session.stderr);
+        assert!(
+            !text.contains("Warning:") && !text.contains("Error:"),
+            "{text}"
+        );
+        if route.starts_with("cancel") {
+            assert_eq!(text.matches("cancelled").count(), 1, "{text}");
+            assert_eq!(text.matches("No files were changed.").count(), 1, "{text}");
+            assert!(!text.contains("Layer initialised"), "{text}");
+            assert_only_files(&directory, &[]);
+        }
+        assert_eq!(session.identity.calls("gh").lines().count(), 1, "{route}");
+        assert!(
+            session.identity.calls("git").lines().count() <= 1,
+            "{route}"
+        );
+        assert!(session.stdout.is_empty());
+        session.evidence(&format!("required-name-preparation-{route}"));
+    }
+}
+
+#[test]
 fn invalid_guided_name_rules_explain_correction_and_retry_before_any_write() {
-    for invalid in [
-        "Shared-config",
-        "two words",
-        ".config",
-        "@Scope/config",
-        "配置",
+    for (invalid, guidance) in [
+        ("Shared-config", UPPERCASE_NAME_GUIDANCE),
+        (
+            "two words",
+            "Name contains spaces. Replace spaces with hyphens or underscores.",
+        ),
+        (
+            ".config",
+            "Unscoped names cannot start with a dot or underscore. Choose a different first character.",
+        ),
+        ("@Scope/config", UPPERCASE_NAME_GUIDANCE),
+        ("配置", NON_ASCII_NAME_GUIDANCE),
     ] {
         let directory = tempdir().unwrap();
         let mut session = Session::new(directory.path(), &["init"], None);
         session.wait_for("Name");
+        let checkpoint = session.stderr.len();
         session.send(format!("{invalid}\r").as_bytes());
-        session.wait_for("Name is invalid.");
+        session.wait_for_frame_since(checkpoint, "✕", "Name", guidance);
         let transcript = visible_text(&session.stderr);
-        assert!(transcript.contains("lowercase"), "{transcript}");
+        assert!(transcript.contains(guidance), "{transcript}");
+        if invalid == "Shared-config" {
+            assert!(transcript.contains("lowercase"), "{transcript}");
+            for unrelated in ["214", "@scope", "digits", "underscore"] {
+                assert!(!transcript.contains(unrelated), "{transcript}");
+            }
+        }
         assert!(!transcript.contains("non-blank"), "{transcript}");
         assert!(!transcript.contains("--name"), "{transcript}");
         assert!(!transcript.contains("Author (optional"), "{transcript}");
@@ -2913,8 +3359,9 @@ fn invalid_guided_name_can_be_cancelled_without_any_file_changes() {
         let directory = tempdir().unwrap();
         let mut session = Session::new(directory.path(), &["init"], None);
         session.wait_for("Name");
+        let checkpoint = session.stderr.len();
         session.send(b"Shared-config\r");
-        session.wait_for("Name is invalid.");
+        session.wait_for_frame_since(checkpoint, "✕", "Name", UPPERCASE_NAME_GUIDANCE);
         assert_no_layer_manifests(directory.path());
         session.send(key);
         assert!(!session.finish().success());
@@ -5215,7 +5662,7 @@ fn guided_rejection_retry_completion_and_cancellation_keep_their_interaction_at_
                 session.wait_for_frame_since(0, "◆", "Name", "");
                 session.edit_text("Name", "Bad");
                 let checkpoint = session.send_key_when_reading(b"\r");
-                session.wait_for_frame_since(checkpoint, "✕", "Name", "Name is invalid.");
+                session.wait_for_frame_since(checkpoint, "✕", "Name", UPPERCASE_NAME_GUIDANCE);
                 assert_no_layer_manifests(directory.path());
                 assert!(!visible_text(&session.stderr).contains("--name"));
                 session.edit_text("Name", "\x7f\x7f\x7fexample");

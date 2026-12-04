@@ -12,6 +12,8 @@ use sha2::{Digest, Sha256};
 
 use crate::diagnostic_text::display;
 
+mod name_diagnostics;
+
 const SCHEMA: &str = include_str!("../../schemas/layer-manifest.schema.json");
 // An in-memory resource identifier, not a published URL or a layer manifest property.
 const SCHEMA_URI: &str = "urn:hydragen:layer-manifest";
@@ -60,7 +62,7 @@ pub struct Violation {
     pub kind: ViolationKind,
 }
 
-/// Classifications needed for friendly metadata diagnostics, without rechecking input.
+/// Diagnostic classifications derived after schema rejection, never acceptance rules.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ViolationKind {
     NonBlank,
@@ -92,7 +94,7 @@ impl Violation {
         error: ValidationError<'_>,
         field: Option<&str>,
         approved_nonblank_pattern: Option<&str>,
-        approved_name_guidance: Option<&str>,
+        approved_name_max_length: Option<u64>,
     ) -> Self {
         let schema_path = error.schema_path().to_string();
         let kind = match error.kind() {
@@ -105,7 +107,7 @@ impl Violation {
                 ViolationKind::NonBlank
             }
             ValidationErrorKind::Pattern { .. } | ValidationErrorKind::MaxLength { .. }
-                if approved_name_guidance.is_some()
+                if approved_name_max_length.is_some()
                     && matches!(
                         schema_path.as_str(),
                         "/$defs/layerNameSyntax/pattern"
@@ -113,9 +115,10 @@ impl Violation {
                             | "/$defs/layerName/allOf/2/maxLength"
                     ) =>
             {
-                ViolationKind::Name {
-                    guidance: approved_name_guidance.unwrap().to_owned(),
-                }
+                name_diagnostics::guidance(error.instance(), approved_name_max_length.unwrap())
+                    .map_or(ViolationKind::Other, |guidance| ViolationKind::Name {
+                        guidance,
+                    })
             }
             ValidationErrorKind::Type { .. } => ViolationKind::Type,
             ValidationErrorKind::Format { format } => ViolationKind::Format {
@@ -207,7 +210,7 @@ struct Validators {
     root: Validator,
     fields: Vec<(&'static str, Validator)>,
     approved_nonblank_pattern: Option<String>,
-    approved_name_guidance: Option<String>,
+    approved_name_max_length: Option<u64>,
     definitions: Vec<(&'static str, Validator)>,
 }
 
@@ -259,11 +262,12 @@ impl Validators {
         for byte in digest {
             write!(name_fingerprint, "{byte:02x}").expect("writing to a String cannot fail");
         }
-        let approved_name_guidance = schema["x-hydragen-name-policy-sha256"]
+        let approved_name_max_length = schema["x-hydragen-name-policy-sha256"]
             .as_str()
-            .filter(|approval| *approval == name_fingerprint)
-            .and_then(|_| schema["$defs"]["layerName"]["description"].as_str())
-            .map(str::to_owned);
+            .filter(|approval| {
+                *approval == name_fingerprint && *approval == name_diagnostics::REVIEWED_FINGERPRINT
+            })
+            .and_then(|_| schema["$defs"]["layerName"]["allOf"][2]["maxLength"].as_u64());
         let registry = Registry::new()
             .draft(Draft::Draft202012)
             .retriever(NoRetrieval)
@@ -302,7 +306,7 @@ impl Validators {
             root,
             fields,
             approved_nonblank_pattern,
-            approved_name_guidance,
+            approved_name_max_length,
             definitions,
         })
     }
@@ -313,7 +317,7 @@ impl Validators {
                 error,
                 None,
                 self.approved_nonblank_pattern.as_deref(),
-                self.approved_name_guidance.as_deref(),
+                self.approved_name_max_length,
             )))
         })
     }
@@ -337,7 +341,7 @@ impl Validators {
                 error,
                 Some(field),
                 self.approved_nonblank_pattern.as_deref(),
-                self.approved_name_guidance.as_deref(),
+                self.approved_name_max_length,
             )))
         })
     }
@@ -363,7 +367,7 @@ impl Validators {
                     error,
                     None,
                     self.approved_nonblank_pattern.as_deref(),
-                    self.approved_name_guidance.as_deref(),
+                    self.approved_name_max_length,
                 )))
             })?;
         if self.definition("localReference")?.is_valid(&instance) {
@@ -377,7 +381,7 @@ impl Validators {
                     error,
                     None,
                     self.approved_nonblank_pattern.as_deref(),
-                    self.approved_name_guidance.as_deref(),
+                    self.approved_name_max_length,
                 )))
             })?;
         let (name, version) = value.rsplit_once('@').ok_or_else(|| {
@@ -594,7 +598,7 @@ mod tests {
         );
         let validators = compile(&schema);
         assert!(validators.approved_nonblank_pattern.is_some());
-        assert!(validators.approved_name_guidance.is_some());
+        assert!(validators.approved_name_max_length.is_some());
         assert_eq!(
             violation(validators.validate_field("author", " \t").unwrap_err()).kind,
             ViolationKind::NonBlank
@@ -606,9 +610,31 @@ mod tests {
     }
 
     #[test]
+    fn approved_name_feedback_reports_only_actual_independent_causes() {
+        for (name, expected) in [
+            ("HT001".to_owned(), "Name contains uppercase letters. Use lowercase letters.".to_owned()),
+            ("two words".to_owned(), "Name contains spaces. Replace spaces with hyphens or underscores.".to_owned()),
+            ("Upper Name".to_owned(), "Name contains uppercase letters. Use lowercase letters. Name contains spaces. Replace spaces with hyphens or underscores.".to_owned()),
+            ("A".repeat(215), "Name contains uppercase letters. Use lowercase letters. Name exceeds 214 characters. Shorten the complete name to at most 214 characters.".to_owned()),
+            (".hidden".to_owned(), "Unscoped names cannot start with a dot or underscore. Choose a different first character.".to_owned()),
+            ("@.scope/name".to_owned(), "Scope cannot start with a dot or underscore. Choose a different first character for the scope.".to_owned()),
+            ("@scope/".to_owned(), "Scoped names need a non-empty scope and name separated by one slash: @scope/name.".to_owned()),
+            ("a/b".to_owned(), "Unscoped names cannot contain a slash. Use @scope/name for a scoped name.".to_owned()),
+            ("café".to_owned(), "Name contains non-ASCII characters. Replace them with lowercase ASCII letters or digits.".to_owned()),
+            ("a+b".to_owned(), "Name contains unsupported punctuation. Remove it or replace it with lowercase letters or digits.".to_owned()),
+            ("Café+".to_owned(), "Name contains uppercase letters. Use lowercase letters. Name contains non-ASCII characters. Replace them with lowercase ASCII letters or digits. Name contains unsupported punctuation. Remove it or replace it with lowercase letters or digits.".to_owned()),
+            ("bad\nname".to_owned(), "Name contains control characters. Remove control characters.".to_owned()),
+        ] {
+            let field = violation(validate_field("name", &name).unwrap_err());
+            assert_eq!(field.kind, ViolationKind::Name { guidance: expected }, "{name:?}");
+            assert_eq!(field, violation(validate(&json!({"name": name})).unwrap_err()));
+        }
+    }
+
+    #[test]
     fn names_use_one_schema_policy_without_normalisation_or_reserved_names() {
         let validators = compile(&schema());
-        assert!(validators.approved_name_guidance.is_some());
+        assert!(validators.approved_name_max_length.is_some());
         let longest = "a".repeat(214);
         let longest_scoped = format!("@s/{}", "a".repeat(211));
         for name in [
@@ -827,7 +853,7 @@ mod tests {
         let mut schema = schema();
         schema["$defs"]["layerNameSyntax"]["pattern"] = json!("^prefix-");
         let validators = compile(&schema);
-        assert!(validators.approved_name_guidance.is_none());
+        assert!(validators.approved_name_max_length.is_none());
         let field = violation(validators.validate_field("name", "layer").unwrap_err());
         assert_eq!(field.kind, ViolationKind::Other);
         assert_eq!(field.schema_path, "/$defs/layerNameSyntax/pattern");
@@ -857,11 +883,66 @@ mod tests {
     }
 
     #[test]
+    fn changed_name_policy_cannot_renew_unreviewed_specific_explanations() {
+        let mut changed = schema();
+        changed["$defs"]["layerNameSyntax"]["pattern"] = json!("^prefix-");
+        // Even a matching annotation for a different policy is not evidence that
+        // these reviewed explanations apply to its rejected values.
+        let rules = json!([
+            changed["$defs"]["layerName"],
+            changed["$defs"]["layerNameSyntax"]
+        ]);
+        let digest = Sha256::digest(rules.to_string().as_bytes());
+        let fingerprint: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        changed["x-hydragen-name-policy-sha256"] = json!(fingerprint);
+        let validators = compile(&changed);
+        assert!(validators.approved_name_max_length.is_none());
+        validators.validate_field("name", "prefix-UPPER").unwrap();
+        let failure = violation(validators.validate_field("name", "UPPER").unwrap_err());
+        assert_eq!(failure.kind, ViolationKind::Other);
+        assert_eq!(failure.schema_path, "/$defs/layerNameSyntax/pattern");
+        assert!(failure.message.contains("^prefix-"));
+    }
+
+    #[test]
+    fn diagnostic_approval_changes_explanations_never_name_acceptance() {
+        let shipped = compile(&schema());
+        let mut unapproved = schema();
+        unapproved
+            .as_object_mut()
+            .unwrap()
+            .remove("x-hydragen-name-policy-sha256");
+        let unapproved = compile(&unapproved);
+        for value in [
+            "-",
+            "0",
+            "HT001",
+            "my_project",
+            "@team/.config",
+            "@-/pkg",
+            ".hidden",
+            "café",
+            "two words",
+            "@",
+            "a/b",
+            "bad\nname",
+            &"A".repeat(215),
+            &"a".repeat(214),
+        ] {
+            assert_eq!(
+                shipped.validate_field("name", value).is_ok(),
+                unapproved.validate_field("name", value).is_ok(),
+                "{value:?}"
+            );
+        }
+    }
+
+    #[test]
     fn changed_name_constraints_or_stale_approval_never_blame_blank_input() {
         let mut changed = schema();
         changed["$defs"]["layerName"]["allOf"][2]["maxLength"] = json!(3);
         let validators = compile(&changed);
-        assert!(validators.approved_name_guidance.is_none());
+        assert!(validators.approved_name_max_length.is_none());
         let failure = violation(validators.validate_field("name", "layer").unwrap_err());
         assert_eq!(failure.kind, ViolationKind::Other);
         assert_eq!(failure.keyword, "maxLength");
@@ -889,7 +970,7 @@ mod tests {
                 }
             }
             let validators = compile(&changed);
-            assert!(validators.approved_name_guidance.is_none());
+            assert!(validators.approved_name_max_length.is_none());
             let failure = violation(validators.validate_field("name", "Uppercase").unwrap_err());
             assert_eq!(failure.kind, ViolationKind::Other);
             assert_eq!(failure.keyword, "pattern");

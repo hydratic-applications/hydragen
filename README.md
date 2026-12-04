@@ -79,9 +79,11 @@ hydragen init
 ```
 
 The prompts ask for Name, optional Author, Author email, Author URL, and
-Description, then Layer manifest format. Name defaults to the current directory's
-name, not a fetched project or account name; press Enter to accept it or type
-another name.
+Description, then Layer manifest format. Name offers a best-effort suggestion from
+the current directory's name: for example, `HT001` → `ht001`, `My_Project` →
+`my-project`, or `café` → `cafe`. Press Enter to accept it or type another name.
+If no safe suggestion is available, Name starts empty and requires your answer.
+Suggestions do not rename directories or come from project/account identities.
 
 Author offers names directly declared in the directory's `package.json`,
 `Cargo.toml`, and `pyproject.toml` first, whether they name individuals or teams.
@@ -141,17 +143,16 @@ to accept YAML (`layer.yaml`). Escape or Ctrl-C cancels prompts or suggestion
 waiting without creating a project file. Nothing is written until all answers,
 including format, are complete.
 
-To use the directory-name default, it must satisfy the
-[layer-name rules](#the-layer-manifest). If it contains uppercase letters or
-spaces, for example, init stops before prompting; supply a valid override such as
-`hydragen init --name my-project`. Hydragen does not rename the directory or
-silently convert the name.
+Every suggestion and entered name must satisfy the
+[layer-name rules](#the-layer-manifest). Names you type or supply with `--name`
+are validated unchanged, not converted like directory-derived suggestions.
 
 ### Using flags
 
 Supply any of `--name`, `--author`, `--author-email`, `--author-url`,
-`--description`, or `--format` to run without questions. Omitted name defaults to
-the directory's name, unsupplied metadata stays absent, and format defaults to
+`--description`, or `--format` to run without questions. Omitted name uses the same
+transformed directory-name suggestion as guided setup; if none is available,
+supply a valid `--name`. Unsupplied metadata stays absent, and format defaults to
 YAML. This route performs no author or contact discovery. `--author` accepts a
 name or npm shorthand; contact flags require `--author`. If a contact flag and
 shorthand supply the same field, their values must agree.
@@ -173,7 +174,7 @@ description: Coding-agent instructions shared across our projects.
 
 To choose another format in a fresh directory, use `--format` with `yaml`, `yml`,
 `toml`, `json`, or `jsonc`. For example, `hydragen init --format toml` creates
-`layer.toml` using the directory's name, without asking questions.
+`layer.toml` using the directory-name suggestion, without asking questions.
 
 ### Scripts and CI
 
@@ -183,10 +184,11 @@ Use `--non-interactive` to explicitly disable prompts:
 hydragen init --non-interactive
 ```
 
-Without input flags, this uses the directory's name and YAML format, omitting
-author and description. Prompts are also disabled in CI or when any standard
-stream is not a terminal. These modes perform no author discovery, and init does
-not read piped answers.
+Without input flags, this uses the same transformed directory-name suggestion and
+YAML format, omitting author and description. If no suggestion is available, it
+fails with guidance to supply `--name`, without writing a file.
+Prompts are also disabled in CI or when any standard stream is not a terminal.
+These modes perform no author discovery, and init does not read piped answers.
 
 Init confirms the created layer manifest filename once. Guided feedback uses
 standard error; flag-only success uses standard output.
@@ -268,10 +270,10 @@ a missing `dependencies` field and never reorders existing fields.
 and `-`, optionally as `@scope/name`, with at most 214 characters in the complete
 name. Unscoped names and scopes cannot start with `.` or `_`; the name after a
 scope can. Whitespace, uppercase, and other characters are rejected, never silently
-rewritten. These rules apply to init flags, answers, directory defaults, and every
-layer manifest loader; existing layer manifests with invalid names need deliberate
-correction. A layer's declared name is separate from its directory name and the
-fixed layer manifest filename.
+rewritten. These rules apply to init flags, answers, completed directory-derived
+suggestions, and every layer manifest loader; existing layer manifests with invalid
+names need deliberate correction. A layer's declared name is separate from its
+directory name and the fixed layer manifest filename.
 
 Author accepts an object with a required non-blank `name` and optional `email` and
 `url`, or a non-blank string, including npm shorthand. When author is supplied,

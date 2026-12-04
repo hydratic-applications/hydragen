@@ -547,6 +547,44 @@ fn schema_invalid_higher_priority_never_falls_back_or_loses_discovery() {
 }
 
 #[test]
+fn cause_specific_name_guidance_survives_init_and_loaded_layer_adapters() {
+    for name in ["HT001", "two words", "café", &"A".repeat(215)] {
+        let ViolationKind::Name { guidance } =
+            content(schema::validate_field("name", name).unwrap_err()).kind
+        else {
+            panic!("expected approved name explanation for {name:?}");
+        };
+        assert!(!guidance.contains("optionally as"));
+        match hydragen::validate_metadata_value("name", name).unwrap_err() {
+            InitError::InvalidName { guidance: actual } => assert_eq!(actual, guidance),
+            other => panic!("unexpected init adapter: {other:?}"),
+        }
+        for format in LayerManifestFormat::ALL {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join(format.filename());
+            let text = source(&json!({"name": name}), format);
+            fs::write(&path, &text).unwrap();
+            let LayerManifestError::Metadata {
+                path: actual,
+                source,
+            } = discover(directory.path()).unwrap().load().unwrap_err()
+            else {
+                panic!("expected loaded name failure");
+            };
+            assert_eq!(actual, path);
+            assert_eq!(
+                source,
+                MetadataError::InvalidName {
+                    guidance: guidance.clone()
+                }
+            );
+            assert!(source.to_string().contains("field 'name'"));
+            assert_eq!(fs::read_to_string(path).unwrap(), text);
+        }
+    }
+}
+
+#[test]
 fn error_adapters_do_not_relabel_arbitrary_rules_or_internal_failures_as_blank() {
     let setup = schema::validate_field("unknown", "otherwise valid").unwrap_err();
     assert!(matches!(setup, Error::Setup { .. }));

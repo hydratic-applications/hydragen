@@ -2,7 +2,10 @@
 
 This reference governs Hydragen's shared status conventions and all current and
 future CLI errors: clarify what happened, what to do next when needed, and whether
-work completed. Parser failures reject syntax
+work completed. Explain the actual known cause with relevant rules and context,
+not every possible constraint on the input; preserve uncertainty rather than
+inventing a cause. This applies to plain and styled output and guided feedback.
+Parser failures reject syntax
 before an operation runs; operational failures concern accepted commands, such as
 loading or writing a layer manifest. Both use shared compact composition. Guided
 field rejection and cancellation retain cliclack interaction, not compact layout.
@@ -133,6 +136,9 @@ different-directory conflicts retain both relevant identity paths; unknown
 identity is not equality. Keep precise file/field and line/column locations,
 current-file symlink refusal paths, and destination/staging/cleanup paths where
 needed. Do not blindly use basenames or edit opaque causes to shorten paths.
+For a name or directory-suggestion failure, identify the actual rejected name or
+final directory component, not the absolute path as though it were the name.
+This distinction does not remove useful paths from genuine filesystem failures.
 
 ## Recovery and interaction variants
 
@@ -147,6 +153,15 @@ locations and schema-derived constraints. For known invalid stored dependency
 references, explain the stored choices, including exact-version published
 declarations. Do not confuse that with add's separate refusal to add published
 dependencies.
+
+After schema rejection, explain only established applicable causes. For example,
+an uppercase-only Name failure needs `Name contains uppercase letters. Use lowercase
+letters.`, not advice about digits, punctuation, scopes or length. Retain independent
+known failures when more than one correction is needed. Derive explanations from
+structured failures and rejected values under approved schema evidence, never
+English error matching or a second acceptance grammar. If policy evidence changes
+or the cause is unknown, retain useful structured failure details instead of stale
+specific guidance. Schema setup failures remain distinct from invalid input.
 
 Describe a selected non-regular entry neutrally: it may be a directory, not a
 symlink. Keep current-layer symlink refusal distinct from readable dependency
@@ -243,6 +258,12 @@ When adding an error or known variant:
 
 - Supply a concrete typed problem, affected source/file/field and relevant base.
 - Preserve useful causes and provide cause-specific recovery when it helps.
+- Does each stated cause or rule apply to this actual input, and does the next
+  action address it? Omit unrelated constraints, retain independent known failures,
+  and preserve uncertainty when a cause cannot be established.
+- For name failures, keep schema-backed validity separate from explanation;
+  approved-policy evidence must gate specific guidance, with structured fallback.
+  Distinguish the rejected name or directory component from filesystem path context.
 - Identify known operation state; do not infer mutation from error wording. When
   reusing an adapter, do not assume the operation phase of its earlier callers.
 - Escape untrusted data at the display boundary, preserving accepted values.
@@ -266,6 +287,9 @@ Cover single/multiple failures, existing versus supplied sources, ambiguous
 occurrences, nested invocation bases, same-identity aliases, genuine conflicts and
 current versus dependency symlinks. Exercise rare state, I/O, reporting and cleanup
 failures through deterministic test seams, not unreliable real-disk failures.
+Review uppercase-only and mixed-cause name failures beside other error families;
+include changed/unknown schema policy and internal setup failures so concise
+feedback does not become incomplete, stale or misleading.
 
 Compare styled/plain structure and meaning, with colour only on eligible headlines.
 Check CI, every redirected-stream combination, dumb terminals, explicit colour

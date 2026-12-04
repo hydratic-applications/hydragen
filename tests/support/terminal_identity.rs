@@ -276,12 +276,21 @@ fn native_git_gate() -> &'static Path {
         // Record actual environments and invocations, then exec real Git without
         // a shell or observer subprocess. No Git result is cached or substituted.
         fs::write(&source, r#"
-use std::{env, fs, io::{self, Write}, path::PathBuf, process::Command, thread, time::Duration};
+use std::{env, fs, io::{self, Write}, path::{Path, PathBuf}, process::Command, thread, time::{Duration, SystemTime, UNIX_EPOCH}};
 use std::os::unix::{ffi::OsStringExt, process::CommandExt};
+fn trace(root: &Path, phase: &str, args: &[String]) -> io::Result<()> {
+    if env::var_os("GIT_TRACE2_EVENT").is_some() {
+        writeln!(fs::OpenOptions::new().create(true).append(true).open(root.join("git-lifecycle"))?,
+            "{} {} {phase} {}", SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos(),
+            std::process::id(), args.join(" "))?;
+    }
+    Ok(())
+}
 fn main() -> io::Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     if args == ["--fixture-ready"] { return Ok(()); }
     let root = PathBuf::from(env::var_os("HOME").unwrap()).parent().unwrap().to_owned();
+    trace(&root, "gate-start", &args)?;
     let text = args.join(" ");
     writeln!(fs::OpenOptions::new().create(true).append(true).open(root.join("git-calls"))?, "{text}")?;
     match fs::OpenOptions::new().write(true).create_new(true).open(root.join("git-environment")) {
@@ -311,6 +320,7 @@ fn main() -> io::Result<()> {
         thread::sleep(Duration::from_secs_f64(delay.trim().parse().unwrap()));
     }
     let git = std::ffi::OsString::from_vec(fs::read(root.join("git-executable"))?);
+    trace(&root, "git-exec", &args)?;
     Err(Command::new(git).args(args).exec())
 }
 "#).unwrap();

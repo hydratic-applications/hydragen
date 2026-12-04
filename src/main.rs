@@ -2,6 +2,7 @@ mod author_discovery;
 mod diagnostic_body;
 mod diagnostics;
 mod interaction;
+mod name_suggestion;
 mod presentation;
 mod usage_errors;
 
@@ -12,6 +13,7 @@ use std::process::ExitCode;
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use hydragen::{LayerManifestFormat, Metadata, create_init, inspect_init};
 use interaction::Mode;
+use name_suggestion::NameSuggestion;
 
 const INIT_HELP: &str = r#"Examples:
   hydragen init
@@ -26,9 +28,10 @@ const INIT_HELP: &str = r#"Examples:
 Input:
   No input flags: guided prompts only when stdin, stdout and stderr are terminals and CI is disabled.
   Any input flag: flag-only input; no follow-up questions. Input flags are --name, --author, --author-email, --author-url, --description and --format.
-  Name defaults to the current directory name. Author and description are optional and omitted when not supplied.
+  Name uses a safe suggestion from the current directory name: HT001 becomes ht001, My_Project becomes my-project, and café becomes cafe. Guided input lets you edit it; flag-only input uses the same suggestion.
+  Without a suggestion, guided input requires Name; flag-only input requires --name. Author and description are optional and omitted when not supplied.
   Names use lowercase ASCII letters, digits, dots, underscores and hyphens, optionally as @scope/name (214 characters maximum). Unscoped names and scopes cannot start with a dot or underscore.
-  Invalid names are not rewritten; supply --name to override an invalid directory default.
+  Explicit names are validated unchanged, never rewritten. Suggestions do not rename directories.
   --non-interactive always disables prompts.
 
 Author:
@@ -95,7 +98,7 @@ struct AddArgs {
 #[derive(Args)]
 #[command(next_line_help = true, after_help = INIT_HELP)]
 struct InitArgs {
-    /// Optional name override: lowercase, optionally @scope/name (defaults to the current directory name)
+    /// Optional name override: lowercase, optionally @scope/name (otherwise uses a safe directory-name suggestion)
     #[arg(long)]
     name: Option<String>,
 
@@ -235,7 +238,7 @@ fn run_in(
     select_mode: impl FnOnce(bool, bool) -> Mode,
     start: impl FnOnce(&std::path::Path) -> io::Result<author_discovery::Preparation>,
     collect: impl FnOnce(
-        &str,
+        Option<&str>,
         &interaction::GuidedSession,
         &author_discovery::Preparation,
     ) -> io::Result<interaction::InitInput>,
@@ -265,7 +268,7 @@ fn run_in(
             let interaction::InitInput { metadata, format } = if mode == Mode::Guided {
                 let (default_name, preparation) = author.as_ref().expect("guided preparation");
                 collect(
-                    default_name,
+                    default_name.as_deref(),
                     session.as_ref().expect("guided mode installs its theme"),
                     preparation,
                 )?
@@ -310,12 +313,12 @@ fn prepare_author(
     directory: &std::path::Path,
     ready: impl FnOnce() -> Result<(), hydragen::layer_manifest::schema::Error>,
     start: impl FnOnce(&std::path::Path) -> io::Result<author_discovery::Preparation>,
-) -> io::Result<Option<(String, author_discovery::Preparation)>> {
+) -> io::Result<Option<(NameSuggestion, author_discovery::Preparation)>> {
     ready().map_err(io::Error::other)?;
     if mode == Mode::FlagOnly {
         return Ok(None);
     }
-    let default_name = interaction::directory_name(directory)?;
+    let default_name = name_suggestion::from_directory(directory).map_err(io::Error::other)?;
     let preparation = start(directory)?;
     Ok(Some((default_name, preparation)))
 }
@@ -372,7 +375,17 @@ fn flag_metadata(
     // Resolve defaults after mode selection: an inferred name is not a supplied flag.
     let name = match arguments.name {
         Some(name) => name,
-        None => interaction::directory_name(directory)?,
+        None => match name_suggestion::from_directory(directory)? {
+            NameSuggestion::Suggested(name) => name,
+            NameSuggestion::Unavailable(reason) => {
+                return Err(diagnostics::CliIoError::DirectoryName {
+                    directory: directory.to_owned(),
+                    reason,
+                }
+                .into_io()
+                .into());
+            }
+        },
     };
     let author = arguments
         .author
@@ -781,7 +794,10 @@ mod tests {
                 for long in [false, true] {
                     let help = help_at_width(width, init, long);
                     for line in help.lines() {
-                        assert!(line.len() <= width, "width {width}: {line:?}");
+                        assert!(
+                            console::measure_text_width(line) <= width,
+                            "width {width}: {line:?}"
+                        );
                     }
                     assert!(!help.contains('\x1b'));
                     assert!(help.contains("Usage:"));
@@ -798,7 +814,9 @@ mod tests {
                             "Author and description are optional and omitted when not supplied.",
                             "Names use lowercase ASCII letters, digits, dots, underscores and hyphens, optionally as @scope/name (214 characters maximum).",
                             "Unscoped names and scopes cannot start with a dot or underscore.",
-                            "Invalid names are not rewritten; supply --name to override an invalid directory default.",
+                            "Without a suggestion, guided input requires Name; flag-only input requires --name.",
+                            "Explicit names are validated unchanged, never rewritten.",
+                            "Suggestions do not rename directories.",
                             "Guided Author offers project-declared authors first; other suggestions can come from Git, local accounts and optional GitHub lookups, with grouped source hints.",
                             "Choose a name, Enter another author, or Skip.",
                             "With no suggestions or after Enter another author, use an empty optional input; empty text and Skip omit author.",
@@ -1024,18 +1042,6 @@ mod tests {
         assert!(
             prepare_author(
                 Mode::Guided,
-                Path::new("/"),
-                || Ok(()),
-                |_| {
-                    starts.set(starts.get() + 1);
-                    panic!("directory default must validate before startup")
-                }
-            )
-            .is_err()
-        );
-        assert!(
-            prepare_author(
-                Mode::Guided,
                 Path::new("valid-directory"),
                 || {
                     Err(hydragen::layer_manifest::schema::Error::Setup {
@@ -1084,25 +1090,77 @@ mod tests {
     }
 
     #[test]
-    fn invalid_guided_directory_defaults_stop_before_discovery_without_rewriting() {
-        for name in ["Uppercase", " layer ", "配置", ".tmp-layer"] {
+    fn guided_preparation_starts_once_with_or_without_a_directory_suggestion() {
+        use std::cell::Cell;
+        for (name, expected) in [
+            ("Uppercase", Some("uppercase")),
+            (" layer ", Some("layer")),
+            ("配置", None),
+            (".tmp-layer", None),
+            ("/", None),
+        ] {
+            let starts = Cell::new(0);
             let error = prepare_author(
                 Mode::Guided,
                 Path::new(name),
                 || Ok(()),
-                |_| panic!("invalid directory default must not start discovery"),
+                |directory| {
+                    assert_eq!(directory, Path::new(name));
+                    starts.set(starts.get() + 1);
+                    Err(io::Error::other("observed startup"))
+                },
             )
             .err()
-            .expect("the directory name must fail validation");
-            assert!(error.to_string().contains("Supply --name explicitly"));
-            let context = error
-                .get_ref()
-                .unwrap()
-                .downcast_ref::<diagnostics::CliIoError>()
-                .unwrap();
-            assert!(matches!(context,
-                diagnostics::CliIoError::DirectoryName { directory, .. }
-                    if directory == Path::new(name)));
+            .expect("the injected preparation fails");
+            assert_eq!(error.to_string(), "observed startup");
+            assert_eq!(starts.get(), 1);
+            assert_eq!(
+                name_suggestion::from_directory(Path::new(name))
+                    .unwrap()
+                    .as_deref(),
+                expected
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn guided_route_passes_the_actual_optional_default_without_blocking_collection() {
+        use std::cell::Cell;
+        use std::sync::Arc;
+        use std::time::Instant;
+
+        for (name, expected) in [("HT001", Some("ht001")), (".hidden", None)] {
+            let parent = tempfile::tempdir().unwrap();
+            let directory = parent.path().join(name);
+            std::fs::create_dir(&directory).unwrap();
+            let starts = Cell::new(0);
+            let collections = Cell::new(0);
+            let error = run_in(
+                Cli::try_parse_from(["hydragen", "init"]).unwrap(),
+                &directory,
+                presentation::Presentation {
+                    decorated: false,
+                    basic: true,
+                },
+                |_, _| Mode::Guided,
+                |_| {
+                    starts.set(starts.get() + 1);
+                    author_discovery::testing::start(
+                        Arc::new(Instant::now),
+                        [Box::new(|_| Ok(())), Box::new(|_| Ok(()))],
+                    )
+                },
+                |default, _, _| {
+                    assert_eq!(default, expected);
+                    collections.set(collections.get() + 1);
+                    Err(io::Error::other("observed Name collection"))
+                },
+            )
+            .unwrap_err();
+            assert_eq!(error.to_string(), "observed Name collection");
+            assert_eq!((starts.get(), collections.get()), (1, 1));
+            assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 0);
         }
     }
 

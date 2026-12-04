@@ -36,8 +36,12 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_directory_name("existing-project")
+    }
+
+    fn with_directory_name(name: &str) -> Self {
         let sandbox = tempdir().unwrap();
-        let target = sandbox.path().join("existing-project");
+        let target = sandbox.path().join(name);
         fs::create_dir(&target).unwrap();
         for (filename, contents) in PROJECT_FILES {
             fs::write(target.join(filename), contents).unwrap();
@@ -431,6 +435,76 @@ fn explicit_non_interactive_before_or_after_init_does_not_discover_authors() {
             LayerManifestFormat::Yaml,
             json!({"name": "existing-project"}),
         );
+    }
+}
+
+#[test]
+fn directory_suggestions_use_only_the_basename_without_discovering_authors() {
+    for (directory, name) in [
+        ("HT001", "ht001"),
+        (" My__ Project ", "my-project"),
+        ("123", "123"),
+        ("Café", "cafe"),
+        ("Cafe\u{301}", "cafe"),
+        ("Crème_Brûlée", "creme-brulee"),
+        ("São Paulo", "sao-paulo"),
+        ("my--project", "my--project"),
+        ("my.project", "my.project"),
+    ] {
+        let fixture = Fixture::with_directory_name(directory);
+        let output = fixture.run(&["init", "--format", "json"]);
+        fixture.assert_created(&output, LayerManifestFormat::Json, json!({"name": name}));
+        assert!(fixture.target.is_dir(), "directory spelling changed");
+    }
+}
+
+#[test]
+fn unavailable_suggestions_fail_automation_without_discovery_or_consuming_input() {
+    let directories = ["東京-project", "straße", ".hidden", "___", "\u{301}project"];
+    // Windows rejects control characters in filesystem components. Keep the
+    // portable cases there; control-content policy also has native unit tests.
+    #[cfg(unix)]
+    let directories = directories.into_iter().chain(["project\tname"]);
+    for directory in directories {
+        for (arguments, ci, live_pipe) in [
+            (vec!["init", "--non-interactive"], "false", false),
+            (vec!["init", "--format", "json"], "false", false),
+            (vec!["init"], "true", false),
+            (vec!["init"], "false", false),
+            (vec!["init"], "false", true),
+        ] {
+            let fixture = Fixture::with_directory_name(directory);
+            let before = snapshot(&fixture.target);
+            let mut command = fixture.command();
+            command.env("CI", ci).args(&arguments);
+            if live_pipe {
+                // Keep the pipe open: neither discovery nor a question may wait
+                // for data just because the directory supplies no default.
+                command.stdin(Stdio::piped());
+            }
+            let output = captured_output(&mut command);
+            assert_failure(&output, "--name");
+            fixture.assert_no_source_processes(&output);
+            assert!(!String::from_utf8_lossy(&output.stderr).contains("Warning:"));
+            assert_eq!(snapshot(&fixture.target), before);
+        }
+    }
+}
+
+#[test]
+fn explicit_names_bypass_unavailable_suggestions_without_conversion_or_discovery() {
+    for name in ["my_project", "@scope/.config", "--"] {
+        let fixture = Fixture::with_directory_name("東京-project");
+        let output = fixture.run(&["init", &format!("--name={name}")]);
+        fixture.assert_created(&output, LayerManifestFormat::Yaml, json!({"name": name}));
+    }
+    for name in ["HT001", "Café", "two words"] {
+        let fixture = Fixture::with_directory_name("東京-project");
+        let before = snapshot(&fixture.target);
+        let output = fixture.run(&["init", "--name", name]);
+        assert_failure(&output, "--name");
+        fixture.assert_no_source_processes(&output);
+        assert_eq!(snapshot(&fixture.target), before);
     }
 }
 

@@ -17,7 +17,7 @@ pub(crate) enum CliIoError {
     },
     DirectoryName {
         directory: PathBuf,
-        source: Option<hydragen::InitError>,
+        reason: crate::name_suggestion::Unavailability,
     },
     Input {
         source: io::Error,
@@ -54,7 +54,11 @@ impl fmt::Display for CliIoError {
 impl std::error::Error for CliIoError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::DirectoryName { source, .. } => source.as_ref().map(|source| source as _),
+            Self::DirectoryName {
+                reason: crate::name_suggestion::Unavailability::InvalidCandidate(source),
+                ..
+            } => Some(source),
+            Self::DirectoryName { .. } => None,
             Self::CurrentDirectory { source }
             | Self::Input { source }
             | Self::CancellationFeedback { source }

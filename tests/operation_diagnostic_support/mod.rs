@@ -20,7 +20,8 @@ pub fn labels() -> Vec<String> {
         "name-syntax",
         "name-length",
         "name-control",
-        "default-case",
+        "name-multiple",
+        "default-prefix",
         "default-blank",
         "default-control",
         "repo-nested",
@@ -195,21 +196,55 @@ impl Case {
                         case.absent.push("omit this optional flag".into());
                     }
                 }
-                "name-case" | "name-syntax" | "name-length" | "name-control" => {
+                "name-case" | "name-syntax" | "name-length" | "name-control" | "name-multiple" => {
                     case.arguments[2] = match label {
                         "name-case" => "Invalid-Name".into(),
                         "name-syntax" => "two words".into(),
                         "name-length" => "a".repeat(215),
+                        "name-multiple" => "A".repeat(215),
                         _ => "bad\x1b[2J\n\u{202e}".into(),
                     };
                     case.summary = "Invalid value for '--name'.".into();
                     case.facts.extend(strings(&[
-                        "lowercase",
                         "Correct '--name'",
                         "names are not rewritten automatically",
                     ]));
-                    if label == "name-length" {
-                        case.facts.push("214".into());
+                    match label {
+                        "name-case" => {
+                            case.facts
+                                .push("uppercase letters. Use lowercase letters.".into());
+                            case.absent.extend(strings(&[
+                                "214",
+                                "@scope/name",
+                                "digits",
+                                "spaces",
+                                "dot or underscore",
+                            ]));
+                        }
+                        "name-syntax" => {
+                            case.facts.push("contains spaces. Replace spaces".into());
+                            case.absent.extend(strings(&[
+                                "uppercase",
+                                "214",
+                                "@scope/name",
+                                "digits",
+                            ]));
+                        }
+                        "name-length" => {
+                            case.facts.push("exceeds 214 characters".into());
+                            case.absent.extend(strings(&[
+                                "uppercase",
+                                "lowercase",
+                                "@scope/name",
+                                "digits",
+                                "spaces",
+                            ]));
+                        }
+                        "name-multiple" => case.facts.extend(strings(&[
+                            "uppercase letters. Use lowercase letters.",
+                            "exceeds 214 characters",
+                        ])),
+                        _ => case.facts.push("contains control characters".into()),
                     }
                     case.absent.extend(strings(&[
                         "non-blank",
@@ -217,9 +252,9 @@ impl Case {
                         "omit this optional flag",
                     ]));
                 }
-                "default-case" | "default-blank" | "default-control" | "default-nonutf8" => {
+                "default-prefix" | "default-blank" | "default-control" | "default-nonutf8" => {
                     let name = match label {
-                        "default-case" => std::ffi::OsString::from("Invalid-Directory"),
+                        "default-prefix" => std::ffi::OsString::from(".hidden"),
                         "default-blank" => "   ".into(),
                         "default-control" => "bad\x1b[2J\n".into(),
                         #[cfg(unix)]
@@ -235,21 +270,24 @@ impl Case {
                     case.app = new;
                     case.arguments = strings(&["init", "--format", "yaml"]);
                     case.summary = format!(
-                        "Could not use directory '{}' as the layer name.",
-                        shown(&fs::canonicalize(&case.app).unwrap())
+                        "Could not suggest a layer name from directory name '{}'.",
+                        shown(Path::new(case.app.file_name().unwrap()))
                     );
                     case.facts
                         .push("Supply --name explicitly with a valid layer name".into());
                     case.facts.push(
                         if label == "default-nonutf8" {
-                            "no usable UTF-8 name"
+                            "not valid UTF-8 text"
                         } else if label == "default-blank" {
-                            "non-whitespace"
+                            "contains no ASCII letters or digits"
+                        } else if label == "default-control" {
+                            "contains characters that cannot be converted safely"
                         } else {
-                            "lowercase"
+                            "cannot start with a dot or underscore"
                         }
                         .into(),
                     );
+                    case.absent.push(shown(case.root.path()));
                 }
                 "repo-nested" => {
                     fs::create_dir(case.root.path().join(".git")).unwrap();
