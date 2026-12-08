@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+
+- Guided init now keeps the selected Author option visible in long
+  organisation-membership lists and shows the accepted name in completion
+  feedback, using the published cliclack 0.5.7 fix.
+
 ### Changed
 
 - Layer names now follow the shared lowercase naming rules. Previously accepted

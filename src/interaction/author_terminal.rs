@@ -1133,17 +1133,16 @@ fn membership_only_defaults_to_empty_custom_input() {
 }
 
 #[test]
-#[ignore = "upstream cliclack #115: initial custom selection is hidden https://github.com/fadeevab/cliclack/issues/115"]
 fn long_membership_only_selector_visibly_selects_custom_and_enter_opens_empty_input() {
     let mut driver = TerminalDriver::new("many-memberships");
     driver.enter_name();
     // Regression: cliclack 0.5.6 puts this initial cursor below its viewport.
-    // This must remain a real, failing assertion until the dependency is fixed.
-    driver.wait("Author (optional)");
+    // Keep the visibility assertion as well as the returned-value check.
+    let initial = driver.frame_since(0, "Author");
+    let initially_visible = initial.contains("│  ● Enter another author\n");
     let offset = driver.output.len();
     driver.send(b"\r");
     driver.wait_text_author(offset);
-    let initially_visible = driver.text().contains("● Enter another author");
     driver.send(b"\r");
     let result = driver.complete();
     assert!(result["author"].is_null());
@@ -1155,11 +1154,11 @@ fn long_membership_only_selector_visibly_selects_custom_and_enter_opens_empty_in
 }
 
 #[test]
-#[ignore = "upstream cliclack #115: Up-selected name and summary are hidden https://github.com/fadeevab/cliclack/issues/115"]
 fn moving_up_from_long_membership_custom_visibly_selects_and_summarises_the_name() {
     let mut driver = TerminalDriver::new("many-memberships");
     driver.enter_name();
-    driver.wait("Author (optional)");
+    let initial = driver.frame_since(0, "Author");
+    assert!(initial.contains("│  ● Enter another author\n"), "{initial}");
     let offset = driver.output.len();
     // Queue both native keys: the selector must render the Up-selected name
     // before reading Enter, even when both keys are already available.
@@ -1179,6 +1178,58 @@ fn moving_up_from_long_membership_custom_visibly_selects_and_summarises_the_name
         visible && summary,
         "Up-selected name visible: {visible}; submitted name visible: {summary}; accepted result: {result}; transcript:\n{transcript}"
     );
+}
+
+#[test]
+fn long_membership_lists_without_colour_preserve_all_names_actions_and_cancellation() {
+    for term in ["xterm-256color", "dumb"] {
+        let mut driver = TerminalDriver::with_term("many-memberships", term);
+        driver.enter_name();
+        let initial = driver.frame_since(0, "Author");
+        assert!(initial.contains("│  ● Enter another author\n"), "{initial}");
+        for index in (0..20).rev() {
+            let offset = driver.output.len();
+            driver.send(b"\x1b[A");
+            let frame = driver.frame_since(offset, "Author");
+            assert!(
+                frame.contains(&format!(
+                    "│  ● Membership {index:02} (GitHub organisation)\n"
+                )),
+                "{frame}"
+            );
+        }
+        for index in 1..20 {
+            let offset = driver.output.len();
+            driver.send(b"\x1b[B");
+            let frame = driver.frame_since(offset, "Author");
+            assert!(
+                frame.contains(&format!(
+                    "│  ● Membership {index:02} (GitHub organisation)\n"
+                )),
+                "{frame}"
+            );
+        }
+        for action in ["Enter another author", "Skip"] {
+            let offset = driver.output.len();
+            driver.send(b"\x1b[B");
+            let frame = driver.frame_since(offset, "Author");
+            assert!(frame.contains(&format!("│  ● {action}\n")), "{frame}");
+        }
+        driver.submit_to(b"\r", "Description");
+        assert!(driver.complete()["author"].is_null());
+        assert!(!driver.text().contains("Author email"));
+        assert!(!driver.text().contains("Author URL"));
+        assert!(driver.text().contains("Skipped"));
+        drop(driver);
+
+        for key in [b"\x1b".as_slice(), b"\x03".as_slice()] {
+            let mut driver = TerminalDriver::with_term("many-memberships", term);
+            driver.enter_name();
+            let initial = driver.frame_since(0, "Author");
+            assert!(initial.contains("│  ● Enter another author\n"), "{initial}");
+            driver.cancellation(key);
+        }
+    }
 }
 
 #[test]
