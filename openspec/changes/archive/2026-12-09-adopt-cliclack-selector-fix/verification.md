@@ -4,10 +4,11 @@
 
 Implementation and local verification completed on 2026-12-09. The published
 cliclack 0.5.7 fix resolves both retained display regressions in this checkout.
-The maintainer subsequently authorised committing this verified change. No issue
-closure, publication, push, PR creation/merge, or OpenSpec sync/archive has
-occurred. Hosted Linux testing and coverage remain a delivery-stage check for a
-separately authorised PR.
+The maintainer subsequently authorised committing this verified change as
+`15743e7`. At completion of local verification, no issue closure, publication,
+push, PR creation/merge, or OpenSpec sync/archive had occurred. The later
+authorised sync/archive is recorded below. Hosted Linux testing and coverage
+remain delivery-stage checks, not results established by the local evidence.
 
 ## Baseline and release provenance
 
@@ -261,3 +262,18 @@ This new change supplies the follow-up evidence for archived
 remains unchanged. After separately authorised delivery and successful matching
 hosted checks, link this evidence and the delivered fix when closing #14.
 Issue closure itself has not been performed.
+
+## Authorised specification sync and archive
+
+On 2026-12-09, the maintainer selected this change for archival and explicitly
+approved syncing its delta first. The maintained CLI interaction specification
+now includes the one added requirement and its three scenarios verbatim, without
+modifying or removing existing requirements. Strict change/specification
+validation and whitespace checks passed; all four artifacts and 13 tasks were
+complete before archival.
+
+Archive destination:
+`openspec/changes/archive/2026-12-09-adopt-cliclack-selector-fix/`.
+This records the completed local change, not a GitHub merge or issue closure.
+Push and PR creation were separately authorised after sync/archive; hosted
+workflow results must be assessed at the delivered revision.
