@@ -2161,6 +2161,10 @@ fn terminal_excluded_routes_do_not_inspect_context_after_static_repository_prefl
         "name",
         "author",
         "format",
+        "short-name",
+        "short-author",
+        "short-description",
+        "short-format",
         "non-interactive",
         "ci",
         "stdin",
@@ -2198,6 +2202,10 @@ fn terminal_excluded_routes_do_not_inspect_context_after_static_repository_prefl
             "name" => &["init", "--name", "explicit"],
             "author" => &["init", "--author", "Explicit author"],
             "format" => &["init", "--format", "yaml"],
+            "short-name" => &["init", "-n", "explicit"],
+            "short-author" => &["init", "-a", "Explicit author"],
+            "short-description" => &["init", "-d", "Explicit description"],
+            "short-format" => &["init", "-f", "yaml"],
             "non-interactive" => &["init", "--non-interactive"],
             "help" => &["init", "--help"],
             "version" => &["--version"],
@@ -2257,14 +2265,21 @@ fn terminal_excluded_routes_do_not_inspect_context_after_static_repository_prefl
             let value = layer_manifest(&directory);
             assert_eq!(
                 value["name"],
-                if route == "name" {
+                if matches!(route, "name" | "short-name") {
                     "explicit"
                 } else {
                     "valid-layer"
                 }
             );
-            if route != "author" {
+            if matches!(route, "author" | "short-author") {
+                assert_eq!(value["author"], json!({"name":"Explicit author"}));
+            } else {
                 assert!(value.get("author").is_none(), "{value}");
+            }
+            if route == "short-description" {
+                assert_eq!(value["description"], "Explicit description");
+            } else {
+                assert!(value.get("description").is_none(), "{value}");
             }
         }
         session.evidence(&format!("context-excluded-{route}"));
@@ -2727,6 +2742,11 @@ fn help_adapts_to_terminal_width_without_prompts_styling_or_writes() {
                         },
                     );
                     assert!(session.finish().success());
+                    session.evidence(&format!(
+                        "short-flags-help-{cols}-{}-{}-{colour}",
+                        if init { "init" } else { "root" },
+                        if flag == "-h" { "short" } else { "long" }
+                    ));
                     session.assert_no_header();
                     assert!(session.stderr.is_empty());
                     assert!(!session.stdout.contains(&b'\x1b'));
@@ -2739,7 +2759,14 @@ fn help_adapts_to_terminal_width_without_prompts_styling_or_writes() {
                         );
                     }
                     if init {
-                        assert!(help.contains("--name <NAME>\r\n"));
+                        for pair in [
+                            "-n, --name <NAME>\r\n",
+                            "-a, --author <AUTHOR>\r\n",
+                            "-d, --description <DESCRIPTION>\r\n",
+                            "-f, --format <FORMAT>\r\n",
+                        ] {
+                            assert!(help.contains(pair), "{help}");
+                        }
                         assert!(help.contains("hydragen init --name shared-rules\r\n"));
                         assert!(help.contains("--author \"Example team\" \\\r\n"));
                         let prose = help.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -2775,47 +2802,59 @@ fn help_adapts_to_terminal_width_without_prompts_styling_or_writes() {
 
 #[test]
 fn terminal_version_stays_plain_and_argument_errors_use_shared_style_without_writes() {
-    for (arguments, success) in [
-        (vec!["--version"], true),
-        (vec!["-V"], true),
-        (vec![], false),
-        (vec!["init", "--bogus"], false),
-        (vec!["init", "--name"], false),
-    ] {
-        let directory = tempdir().unwrap();
-        let mut session = Session::with_settings(
-            directory.path(),
-            &arguments,
-            None,
-            None,
-            TerminalSettings {
-                cols: 40,
-                colour: Some(true),
-                ..Default::default()
-            },
-        );
-        let status = session.finish();
-        assert_eq!(status.success(), success);
-        session.assert_no_header();
-        assert!(!session.stdout.contains(&b'\x1b'));
-        if success {
-            assert!(session.stderr.is_empty());
-            assert_eq!(
-                visible_text(&session.stdout),
-                format!("{}\r\n", env!("CARGO_PKG_VERSION"))
+    for cols in [40, 80] {
+        for (case, (arguments, success)) in [
+            (vec!["--version"], true),
+            (vec!["-V"], true),
+            (vec!["-v"], false),
+            (vec![], false),
+            (vec!["init", "--bogus"], false),
+            (vec!["init", "--name"], false),
+            (vec!["init", "-n"], false),
+            (vec!["init", "-a"], false),
+            (vec!["init", "-d"], false),
+            (vec!["init", "-f"], false),
+            (vec!["init", "-f", "invalid"], false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let directory = tempdir().unwrap();
+            let mut session = Session::with_settings(
+                directory.path(),
+                &arguments,
+                None,
+                None,
+                TerminalSettings {
+                    cols,
+                    colour: Some(true),
+                    ..Default::default()
+                },
             );
-        } else {
-            assert_eq!(status.exit_code(), 2);
-            assert!(session.stdout.is_empty());
-            let stderr = String::from_utf8_lossy(&session.stderr);
-            assert!(stderr.contains("\x1b[31m"), "{stderr:?}");
-            assert!(visible_text(&session.stderr).starts_with("✕ Error:"));
-            for line in stderr.lines().skip(1) {
-                assert!(!line.contains('\x1b'), "{line:?}");
+            let status = session.finish();
+            session.evidence(&format!("short-flags-parser-{cols}-{case}"));
+            assert_eq!(status.success(), success);
+            session.assert_no_header();
+            assert!(!session.stdout.contains(&b'\x1b'));
+            if success {
+                assert!(session.stderr.is_empty());
+                assert_eq!(
+                    visible_text(&session.stdout),
+                    format!("{}\r\n", env!("CARGO_PKG_VERSION"))
+                );
+            } else {
+                assert_eq!(status.exit_code(), 2);
+                assert!(session.stdout.is_empty());
+                let stderr = String::from_utf8_lossy(&session.stderr);
+                assert!(stderr.contains("\x1b[31m"), "{stderr:?}");
+                assert!(visible_text(&session.stderr).starts_with("✕ Error:"));
+                for line in stderr.lines().skip(1) {
+                    assert!(!line.contains('\x1b'), "{line:?}");
+                }
+                assert!(visible_text(&session.stderr).contains("help"));
             }
-            assert!(visible_text(&session.stderr).contains("help"));
+            assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
         }
-        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
     }
 }
 

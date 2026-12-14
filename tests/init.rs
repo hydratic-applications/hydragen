@@ -50,6 +50,103 @@ fn assert_failure(output: &Output, message: &str) {
 }
 
 #[test]
+fn short_and_long_flags_create_identical_layer_manifest_bytes_in_every_format() {
+    let text = "  \"quoted\" \\path\n配置 🦀  ";
+    for format in LayerManifestFormat::ALL {
+        for (metadata, expected) in [
+            (vec![], json!({"name":"example"})),
+            (
+                vec![("-a", "--author", text)],
+                json!({"name":"example", "author":{"name":text}}),
+            ),
+            (
+                vec![("-d", "--description", text)],
+                json!({"name":"example", "description":text}),
+            ),
+            (
+                vec![
+                    ("-d", "--description", text),
+                    (
+                        "-a",
+                        "--author",
+                        "Alex <alex@example.com> (https://example.com)",
+                    ),
+                ],
+                json!({"name":"example", "author":{"name":"Alex", "email":"alex@example.com", "url":"https://example.com"}, "description":text}),
+            ),
+        ] {
+            let mut sources = Vec::new();
+            for short in [false, true] {
+                let directory = tempdir().unwrap();
+                let mut arguments = vec![
+                    if short { "-f" } else { "--format" },
+                    format.extension(),
+                    if short { "-n" } else { "--name" },
+                    "example",
+                ];
+                for &(short_flag, long_flag, value) in &metadata {
+                    arguments.extend([if short { short_flag } else { long_flag }, value]);
+                }
+                if metadata.len() == 2 {
+                    arguments.extend([
+                        "--author-email",
+                        "alex@example.com",
+                        "--author-url",
+                        "https://example.com",
+                    ]);
+                }
+                assert_success_in_format(&init(directory.path(), &arguments), format);
+                assert_eq!(
+                    independently_read_format(directory.path(), format),
+                    expected
+                );
+                sources.push(fs::read(directory.path().join(format.filename())).unwrap());
+                assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+            }
+            assert_eq!(sources[0], sources[1], "{format:?}: {metadata:?}");
+        }
+    }
+}
+
+#[test]
+fn invalid_short_metadata_keeps_canonical_flag_diagnostics_and_never_writes() {
+    for (arguments, flag) in [
+        (vec!["-n", "Shared-Config"], "--name"),
+        (vec!["-a", " "], "--author"),
+        (vec!["-d", " "], "--description"),
+        (vec!["-a", "Alex <bad>"], "--author"),
+        (vec!["-a", "Alex (https://bad host)"], "--author"),
+        (
+            vec![
+                "-a",
+                "Alex <a@example.com>",
+                "--author-email",
+                "b@example.com",
+            ],
+            "--author-email",
+        ),
+        (
+            vec![
+                "-a",
+                "Alex (https://a.example)",
+                "--author-url",
+                "https://b.example",
+            ],
+            "--author-url",
+        ),
+    ] {
+        let directory = tempdir().unwrap();
+        let output = init(directory.path(), &arguments);
+        assert_eq!(output.status.code(), Some(1));
+        assert_failure(&output, flag);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(error.matches("No files were changed.").count(), 1);
+        diagnostic_body_support::assert_compact(&error);
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+}
+
+#[test]
 fn author_contacts_and_shorthand_generate_ordered_objects_in_every_format() {
     for format in LayerManifestFormat::ALL {
         for (text, email, url, expected) in [
@@ -1311,10 +1408,7 @@ fn every_format_rejects_schema_invalid_defaults_but_preserves_explicit_overrides
             let output = init(&directory, &["--format", format.extension()]);
             assert_failure(&output, "Supply --name explicitly");
             assert_eq!(fs::read_dir(&directory).unwrap().count(), 0);
-            let output = init(
-                &directory,
-                &["--format", format.extension(), "--name", "explicit"],
-            );
+            let output = init(&directory, &["-f", format.extension(), "-n", "explicit"]);
             assert!(output.status.success(), "{output:?}");
             assert!(output.stderr.is_empty());
             assert_eq!(
