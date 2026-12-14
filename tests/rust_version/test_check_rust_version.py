@@ -262,7 +262,7 @@ class RustVersionTests(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         expected = [
             ["Status: prototype", "Language: Rust", ALT, "Dependency status", "Code coverage on main"],
-            ["License: GPL-3.0-or-later", "GitHub: hydratic-applications/hydragen", "GitHub stars", "GitHub sponsors"],
+            ["License: GPL-3.0-or-later", "GitHub: hydratic-applications/hydragen", "GitHub stars"],
         ]
         for row, labels in zip(rows, expected):
             parser = checker.LinkedImages()
