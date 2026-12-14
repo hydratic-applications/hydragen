@@ -118,13 +118,6 @@ no inferred contacts. You can also type npm shorthand, such as
 contact values supplied there skip their later prompts. Skipping Author skips
 both contact steps. Empty optional text omits the field.
 
-**Current limitation:** If the only suggestions are seven or more GitHub
-organisation membership names, the initially selected **Enter another author**
-can be off-screen. Moving Up can also leave a selected name off-screen and omit
-it from the completed prompt's feedback. The selected value and stored author
-remain correct. This display defect is tracked in
-[cliclack issue #115](https://github.com/fadeevab/cliclack/issues/115).
-
 Suggestions are prepared while you answer Name. If they are not ready at Author,
 a short wait shows progress before continuing with the available names; choices
 do not change once displayed. Optional GitHub profile and organisation lookups may
