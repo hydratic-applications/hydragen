@@ -146,6 +146,8 @@ It declares the [layer's](#layer) required name, optional author and description
 and an optional ordered list of [dependency](#dependency) reference strings.
 References identify [local dependencies](#local-dependency) by explicit path or
 [published dependencies](#published-dependency) by name and exact version.
+It can also declare the [layer's](#layer) own [questions](#layer-question) and
+record [answers](#layer-answer) for its [dependencies](#dependency).
 
 Names use lowercase ASCII letters, digits, `.`, `_`, and `-`, optionally as
 `@scope/name`, with at most 214 characters overall. An unscoped name and a scope
@@ -163,6 +165,22 @@ If multiple supported names are occupied, selection follows the fixed order
 `layer.yaml` > `layer.yml` > `layer.toml` > `layer.json` > `layer.jsonc`. Only the
 selected file supplies data; layer manifests are not merged, and a selected-file
 error does not cause fallback to another format.
+
+## Layer question
+
+A [layer](#layer)-defined input for a supported variation in the content it
+supplies when applied. A consumer supplies a [layer answer](#layer-answer) for
+that input. The source [layer's](#layer) [layer manifest](#layer-manifest) declares
+its identifier and a JSON Schema describing which answers are valid.
+
+## Layer answer
+
+A consumer-supplied value for a [layer question](#layer-question), persisted in the
+consuming [layer's](#layer) [layer manifest](#layer-manifest) under the source
+[layer's](#layer) name and question identifier. It is an input to applying the
+source [layer](#layer). Answers configure what a [dependency](#dependency) supplies;
+they are distinct from the consumer's [contributions](#contribution) beyond that
+configured content.
 
 ## Contribution
 

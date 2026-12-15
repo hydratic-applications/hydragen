@@ -25,7 +25,12 @@ const AUTHOR_FIELDS: [(&str, &str); 3] = [
 ];
 const NONBLANK_PATTERN_PATH: &str = "/$defs/nonBlankString/pattern";
 const NONBLANK_APPROVAL_PATH: &str = "/$defs/nonBlankString/x-hydragen-nonblank-pattern-sha256";
-const DEFINITIONS: [&str; 12] = [
+const DEFINITIONS: [&str; 17] = [
+    "questionId",
+    "questionSchema",
+    "questions",
+    "answerGroup",
+    "answers",
     "author",
     "authorObject",
     "authorName",
@@ -66,10 +71,18 @@ pub struct Violation {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ViolationKind {
     NonBlank,
-    Name { guidance: String },
+    Name {
+        guidance: String,
+    },
     Type,
-    Format { format: String },
-    Required { property: String },
+    Format {
+        format: String,
+    },
+    Required {
+        property: String,
+    },
+    /// Source-authored schema facts, not a failure of bundled schema setup.
+    QuestionDefinition(Box<crate::questions::schema::DefinitionError>),
     Other,
 }
 
@@ -90,6 +103,10 @@ impl Error {
 }
 
 impl Violation {
+    /// Standard-validator facts without metadata-specific diagnostic assumptions.
+    pub(crate) fn standard(error: ValidationError<'_>) -> Self {
+        Self::from_error(error, None, None, None)
+    }
     fn from_error(
         error: ValidationError<'_>,
         field: Option<&str>,
@@ -132,10 +149,16 @@ impl Violation {
             _ => ViolationKind::Other,
         };
         // Field wrappers validate isolated values, so restore their known content path.
-        let instance_path = match field {
+        let mut instance_path = match field {
             Some(field) => format!("/{}{}", field.replace('.', "/"), error.instance_path()),
             None => error.instance_path().to_string(),
         };
+        if let ValidationErrorKind::PropertyNames { error: nested } = error.kind()
+            && let Some(key) = nested.instance().as_str()
+        {
+            instance_path.push('/');
+            instance_path.push_str(&key.replace('~', "~0").replace('/', "~1"));
+        }
         Self {
             instance_path,
             schema_path,
@@ -408,7 +431,22 @@ pub fn ensure_ready() -> Result<(), Error> {
 
 /// Validate complete parsed content without file access, normalization, or field extraction.
 pub fn validate(document: &Value) -> Result<(), Error> {
-    cached(&VALIDATORS, SCHEMA)?.validate(document)
+    validate_and_compile(document).map(|_| ())
+}
+
+pub(crate) fn validate_and_compile(
+    document: &Value,
+) -> Result<crate::questions::schema::CompiledQuestions, Error> {
+    cached(&VALIDATORS, SCHEMA)?.validate(document)?;
+    crate::questions::schema::compile_map(document)
+}
+
+/// Validate container/identifier/alias structures through maintained definitions.
+pub fn validate_definition(name: &str, value: &Value) -> Result<(), Error> {
+    cached(&VALIDATORS, SCHEMA)?
+        .definition(name)?
+        .validate(value)
+        .map_err(|e| Error::Content(Box::new(Violation::standard(e))))
 }
 
 /// Validate a string root property or `author.name`, `author.email`, `author.url`
@@ -422,6 +460,13 @@ pub fn validate_field(field: &'static str, value: &str) -> Result<(), Error> {
 /// Selectors are `author`, `author.name`, `author.email`, `author.url`, `name`,
 /// `description`, and `$schema`. Unknown selectors are internal setup errors.
 pub fn validate_value(field: &'static str, value: &Value) -> Result<(), Error> {
+    if field == "questions" {
+        validate_definition("questions", value)?;
+        return crate::questions::schema::compile_map(&json!({"questions": value})).map(|_| ());
+    }
+    if field == "answers" {
+        return validate_definition("answers", value);
+    }
     cached(&VALIDATORS, SCHEMA)?.validate_value(field, value)
 }
 

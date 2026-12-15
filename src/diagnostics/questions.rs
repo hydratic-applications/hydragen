@@ -1,0 +1,371 @@
+//! Question/answer facts adapted to shared compact composition, never validation.
+
+use hydragen::diagnostic_text::display;
+use hydragen::questions::schema::{DefinitionError, DefinitionErrorKind};
+use hydragen::questions::{
+    AnswerFileError, AnswerLocation, AnswerValidationError, InlineAnswerError, QuestionError,
+    QuestionFailure, QuestionIssue, SuppliedAnswerOrigin,
+};
+
+use crate::diagnostic_body::{Diagnostic, SourceGroup};
+
+pub(super) fn definition_details(error: &DefinitionError, model: &mut Diagnostic) {
+    model
+        .details
+        .push(format!("Field: {}", display(&error.path)));
+    model.details.push(format!(
+        "Constraint ({}): {}",
+        display(&error.keyword),
+        display(&error.message)
+    ));
+    model.correction = Some(match &error.kind {
+        DefinitionErrorKind::AliasConflict { canonical_path } => {
+            model.details.push(format!("Conflicting field: {}", display(canonical_path)));
+            "Use equal alias and canonical values, or keep only one spelling.".into()
+        }
+        DefinitionErrorKind::InvalidSchema =>
+            "Correct the source question's JSON Schema at the reported location.".into(),
+        DefinitionErrorKind::UnsupportedProfile =>
+            "Adjust the source question to the supported profile described by the reported constraint; no schema resources are retrieved.".into(),
+        DefinitionErrorKind::Resource { limit, observed } => {
+            model.details.push(format!("Limit: {limit}; observed: {observed}."));
+            "Reduce the source question schema to fit the reported resource limit.".into()
+        }
+        DefinitionErrorKind::Setup =>
+            "Report this internal question-validator error; changing valid answers will not resolve it.".into(),
+    });
+}
+
+pub(super) fn file(error: &AnswerFileError) -> Diagnostic {
+    let mut model = match error {
+        AnswerFileError::Read { path, source } => {
+            let mut model = super::operations::io_failure("read answer file", path, source);
+            if source.kind() == std::io::ErrorKind::InvalidData {
+                model.correction = Some("Save the answer file as UTF-8 strict JSON.".into());
+            }
+            model
+        }
+        AnswerFileError::Decode { path, message } => {
+            let mut model = Diagnostic::new(format!(
+                "Could not decode strict-JSON answer file '{}'.",
+                display(path.display())
+            ));
+            model.details.push(format!("Details: {}", display(message)));
+            model.correction = Some(
+                "Correct the reported JSON decoding error; the answer file must use strict JSON."
+                    .into(),
+            );
+            model
+        }
+        AnswerFileError::Shape { path, source } => {
+            let mut model = Diagnostic::new(format!(
+                "Invalid answer map in '{}'.",
+                display(path.display())
+            ));
+            super::content::schema_details(source, &mut model);
+            if !matches!(
+                source,
+                hydragen::layer_manifest::schema::Error::Setup { .. }
+            ) {
+                model.correction = Some("Use a JSON object mapping requested layer names to question/value objects, without an 'answers' wrapper; correct the reported field.".into());
+            } else {
+                model.summary = "Internal layer manifest schema error.".into();
+                model
+                    .details
+                    .insert(0, format!("Answer file: '{}'", display(path.display())));
+            }
+            model
+        }
+    };
+    model.state = Some("No files were changed.".into());
+    model
+}
+
+pub(super) fn inline(error: &InlineAnswerError) -> Diagnostic {
+    let mut model = match error {
+        InlineAnswerError::Decode { message } => {
+            let mut model = Diagnostic::new("Could not decode inline strict JSON in '--answers'.");
+            model.details.push(format!("Details: {}", display(message)));
+            model.correction = Some("Correct the reported JSON decoding error in --answers VALUE; inline input must use strict JSON and never falls back to a file.".into());
+            model
+        }
+        InlineAnswerError::Shape { source } => {
+            let mut model = Diagnostic::new("Invalid inline answer map in '--answers'.");
+            super::content::schema_details(source, &mut model);
+            if matches!(
+                source.as_ref(),
+                hydragen::layer_manifest::schema::Error::Setup { .. }
+            ) {
+                model.summary = "Internal layer manifest schema error.".into();
+                model
+                    .details
+                    .insert(0, "Input: inline '--answers' object.".into());
+            } else {
+                model.correction = Some("Use an object mapping requested layer names to question/value objects, without an 'answers' wrapper; correct the reported field in --answers VALUE.".into());
+            }
+            model
+        }
+    };
+    model.state = Some("No files were changed.".into());
+    model
+}
+
+fn location(location: &AnswerLocation) -> String {
+    match location {
+        AnswerLocation::Saved { path, pointer } => format!(
+            "Saved answer: '{}' at {}",
+            display(path.display()),
+            display(pointer)
+        ),
+        AnswerLocation::File { path, pointer } => format!(
+            "Answer file: '{}' at {}",
+            display(path.display()),
+            display(pointer)
+        ),
+        AnswerLocation::Definition { path, pointer } => format!(
+            "Question definition: '{}' at {}",
+            display(path.display()),
+            display(pointer)
+        ),
+        AnswerLocation::Collected { pointer } => format!("Collected answer: {}", display(pointer)),
+        AnswerLocation::Inline { pointer } => format!("Inline --answers: {}", display(pointer)),
+    }
+}
+
+fn identity(issue: &QuestionIssue) -> String {
+    match &issue.question_id {
+        Some(id) => format!(
+            "layer '{}', question '{}'",
+            display(&issue.layer_name),
+            display(id)
+        ),
+        None => format!("layer '{}'", display(&issue.layer_name)),
+    }
+}
+
+fn issue(issue: &QuestionIssue, origin: &SuppliedAnswerOrigin) -> Diagnostic {
+    let identity = identity(issue);
+    let supplied = match origin {
+        SuppliedAnswerOrigin::Inline => "Inline --answers",
+        SuppliedAnswerOrigin::File(_) => "Answer file",
+        SuppliedAnswerOrigin::Collected => "Supplied answers",
+    };
+    let mut model = Diagnostic::new(match &issue.error {
+        QuestionError::InvalidAnswer {
+            source: AnswerValidationError::Rejected(_),
+            ..
+        } => format!("Invalid answer for {identity}."),
+        QuestionError::InvalidAnswer {
+            source: AnswerValidationError::Resource { .. },
+            ..
+        } => format!("Answer resource limit exceeded for {identity}."),
+        QuestionError::InvalidAnswer {
+            source: AnswerValidationError::Evaluation(_),
+            ..
+        } => format!("Could not evaluate the answer for {identity}."),
+        QuestionError::Conflict { .. } => format!("Conflicting answers for {identity}."),
+        QuestionError::UnknownLayer { .. } => {
+            format!("{supplied} names an unrequested {identity}.")
+        }
+        QuestionError::UnknownQuestion { .. } => {
+            format!("{supplied} names an undefined question for {identity}.")
+        }
+        QuestionError::Missing => format!("Missing answer for {identity}."),
+        QuestionError::Unanswerable { .. } => format!("No admissible answer for {identity}."),
+    });
+    if let Some(path) = &issue.source_path {
+        model.details.push(format!(
+            "Source layer manifest: '{}'",
+            display(path.display())
+        ));
+    }
+    match &issue.error {
+        QuestionError::InvalidAnswer {
+            location: at,
+            source,
+        } => {
+            model.details.push(location(at));
+            match source {
+                AnswerValidationError::Rejected(violation)
+                | AnswerValidationError::Evaluation(violation) => {
+                    model.details.push(violation.to_string());
+                    model.details.push(format!(
+                        "Source schema rule: '{}'",
+                        display(&violation.schema_path)
+                    ));
+                }
+                AnswerValidationError::Resource {
+                    path,
+                    metric,
+                    limit,
+                    observed,
+                } => {
+                    model
+                        .details
+                        .push(format!("Answer location: '{}'", display(path)));
+                    model.details.push(format!(
+                        "Resource: {}; limit: {limit}; observed: {observed}.",
+                        display(metric)
+                    ));
+                }
+            }
+            model.correction = Some(match (at, source) {
+                (_, AnswerValidationError::Evaluation(_)) =>
+                    "Inspect the source constraint and reported evaluation failure; this is not an ordinary invalid-answer retry.".into(),
+                (AnswerLocation::Saved { .. }, _) =>
+                    "Correct the recorded answer or source constraint. Add does not replace saved answers, even with --answers.".into(),
+                (_, AnswerValidationError::Resource { .. }) =>
+                    "Reduce the answer to fit the reported resource limit without changing its intended meaning.".into(),
+                _ => "Correct the answer using the reported source constraint.".into(),
+            });
+        }
+        QuestionError::Conflict { saved, supplied } => {
+            model.details.push(location(saved));
+            model.details.push(location(supplied));
+            model.correction = Some("Supply the recorded value or omit that supplied entry; add does not replace saved answers.".into());
+        }
+        QuestionError::UnknownLayer { location: at } => {
+            model.details.push(location(at));
+            model.correction = Some("Remove this supplied group or explicitly request its local source; only requested layers accept supplied answers.".into());
+        }
+        QuestionError::UnknownQuestion { location: at } => {
+            model.details.push(location(at));
+            model.correction = Some("Remove or correct this supplied key using the requested source's declared question identifiers.".into());
+        }
+        QuestionError::Missing => {
+            if let SuppliedAnswerOrigin::Inline = origin {
+                let escape = |text: &str| text.replace('~', "~0").replace('/', "~1");
+                let pointer = match &issue.question_id {
+                    Some(id) => format!("/{}/{}", escape(&issue.layer_name), escape(id)),
+                    None => format!("/{}", escape(&issue.layer_name)),
+                };
+                model
+                    .details
+                    .push(location(&AnswerLocation::Inline { pointer }));
+            }
+            model.correction = Some(match origin {
+                SuppliedAnswerOrigin::File(_) => "Complete the strict-JSON map supplied with --answers VALUE. File input never falls back to questions; saved valid answers are reused.",
+                SuppliedAnswerOrigin::Inline => "Complete the inline object supplied with --answers VALUE. Inline input never falls back to files or questions; saved valid answers are reused.",
+                SuppliedAnswerOrigin::Collected => "Run without --non-interactive or CI in a terminal with all three standard streams attached, or supply a complete strict-JSON map with --answers VALUE.",
+            }.into());
+        }
+        QuestionError::Unanswerable { reason } => {
+            model.details.push(format!("Reason: {}.", display(reason)));
+            model.correction =
+                Some("Correct the source question so its schema admits an answer.".into());
+        }
+    }
+    model
+}
+
+pub(super) fn failure(failure: &QuestionFailure) -> Diagnostic {
+    input_failure(failure, &SuppliedAnswerOrigin::Collected)
+}
+
+pub(super) fn input_failure(
+    failure: &QuestionFailure,
+    origin: &SuppliedAnswerOrigin,
+) -> Diagnostic {
+    let mut model = if let [problem] = failure.issues.as_slice() {
+        issue(problem, origin)
+    } else {
+        let mut model = Diagnostic::new(format!(
+            "Dependency checks failed ({} errors).",
+            failure.issues.len()
+        ));
+        for problem in &failure.issues {
+            let content = issue(problem, origin);
+            model.groups.push(SourceGroup {
+                label: format!("Source {}", identity(problem)),
+                summary: content.summary,
+                details: content.details,
+                correction: content.correction,
+            });
+        }
+        model
+    };
+    model.state = Some("No files were changed.".into());
+    model
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn structured_question_locations_limits_and_definition_conflicts_escape_external_data() {
+        let raw = "value\x1b[2J\n\u{202e}";
+        let at = AnswerLocation::File {
+            path: raw.into(),
+            pointer: raw.into(),
+        };
+        let model = failure(&QuestionFailure {
+            issues: vec![QuestionIssue {
+                layer_name: "rules".into(),
+                question_id: Some(raw.into()),
+                source_path: Some(raw.into()),
+                origin: None,
+                error: QuestionError::InvalidAnswer {
+                    location: at,
+                    source: AnswerValidationError::Resource {
+                        path: raw.into(),
+                        metric: "bytes",
+                        limit: 64,
+                        observed: 65,
+                    },
+                },
+            }],
+        });
+        let body = model.body();
+        assert!(!body.contains(['\x1b', '\u{202e}']));
+        assert!(body.contains(&display(raw).to_string()));
+        assert!(body.contains("limit: 64; observed: 65"));
+        assert_eq!(body.matches("No files were changed.").count(), 1);
+        let mut model = Diagnostic::new("Invalid question definition.");
+        definition_details(
+            &DefinitionError {
+                path: raw.into(),
+                keyword: "prompt".into(),
+                message: raw.into(),
+                kind: DefinitionErrorKind::AliasConflict {
+                    canonical_path: raw.into(),
+                },
+            },
+            &mut model,
+        );
+        assert!(model.body().contains("Conflicting field:"));
+        assert!(!model.body().contains(['\x1b', '\u{202e}']));
+    }
+
+    #[test]
+    fn inline_diagnostics_keep_argument_identity_pointers_and_inert_details() {
+        let raw = "bad\x1b[2J\n\u{202e}";
+        let model = inline(&InlineAnswerError::Decode {
+            message: raw.into(),
+        });
+        assert!(model.summary.contains("'--answers'"));
+        assert!(model.body().contains(&display(raw).to_string()));
+        assert!(!model.body().contains(['\x1b', '\u{202e}']));
+        let model = input_failure(
+            &QuestionFailure {
+                issues: vec![QuestionIssue {
+                    layer_name: "rules".into(),
+                    question_id: Some(raw.into()),
+                    source_path: None,
+                    origin: None,
+                    error: QuestionError::UnknownQuestion {
+                        location: AnswerLocation::Inline {
+                            pointer: raw.into(),
+                        },
+                    },
+                }],
+            },
+            &SuppliedAnswerOrigin::Inline,
+        );
+        let body = model.body();
+        assert!(body.contains("Inline --answers:"));
+        assert!(!body.contains("Answer file"));
+        assert!(!body.contains("Collected answer"));
+        assert!(!body.contains(['\x1b', '\u{202e}']));
+    }
+}

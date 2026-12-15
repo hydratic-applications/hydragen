@@ -51,9 +51,54 @@ struct InitTheme {
     presentation: Presentation,
     cancelled: Arc<AtomicBool>,
     author: AuthorThemeState,
+    answers: bool,
 }
 
 impl cliclack::Theme for InitTheme {
+    fn error_symbol(&self) -> String {
+        self.presentation.style().red().apply_to("✕").to_string()
+    }
+
+    fn format_log(&self, text: &str, symbol: &str) -> String {
+        if self.answers && symbol == self.error_symbol() {
+            let state = cliclack::ThemeState::Error(text.to_owned());
+            return self.format_header(&state, "Answer rejected")
+                + &self.format_footer_with_message(&state, "");
+        }
+        self.format_log_with_spacing(text, symbol, true)
+    }
+
+    fn format_input(
+        &self,
+        state: &cliclack::ThemeState,
+        cursor: &cliclack::StringCursor,
+    ) -> String {
+        if self.answers {
+            return self.answer_input(state, cursor);
+        }
+        // Retain cliclack's input layout for init, including multiline values.
+        let style = self.input_style(state);
+        let mut input = match state {
+            cliclack::ThemeState::Active | cliclack::ThemeState::Error(_) => {
+                self.cursor_with_style(cursor, &style)
+            }
+            _ => cursor.to_string(),
+        };
+        if input.ends_with('\n') {
+            input.push('\n');
+        }
+        input
+            .lines()
+            .map(|line| {
+                format!(
+                    "{}  {}\n",
+                    self.bar_color(state).apply_to("│"),
+                    style.apply_to(line)
+                )
+            })
+            .collect()
+    }
+
     fn bar_color(&self, state: &cliclack::ThemeState) -> console::Style {
         let style = self.presentation.style();
         match state {
@@ -259,6 +304,9 @@ impl cliclack::Theme for InitTheme {
         state: &cliclack::ThemeState,
         cursor: &cliclack::StringCursor,
     ) -> String {
+        if self.answers {
+            return self.answer_input(state, cursor);
+        }
         if matches!(state, cliclack::ThemeState::Submit) && cursor.is_empty() {
             let skipped = self
                 .presentation
@@ -292,6 +340,38 @@ impl cliclack::Theme for InitTheme {
 }
 
 impl InitTheme {
+    fn answer_input(
+        &self,
+        state: &cliclack::ThemeState,
+        cursor: &cliclack::StringCursor,
+    ) -> String {
+        let style = self.presentation.style();
+        let value = match state {
+            cliclack::ThemeState::Active | cliclack::ThemeState::Error(_) => {
+                let (left, current, right) = cursor.split();
+                format!(
+                    "{}{}{}",
+                    style.apply_to(display(left)),
+                    style.clone().reverse().apply_to(display(current)),
+                    style.apply_to(display(right))
+                )
+            }
+            cliclack::ThemeState::Submit if cursor.is_empty() => {
+                style.dim().apply_to("\"\"").to_string()
+            }
+            cliclack::ThemeState::Submit => style.dim().apply_to(display(cursor)).to_string(),
+            cliclack::ThemeState::Cancel => style
+                .dim()
+                .strikethrough()
+                .apply_to(display(cursor))
+                .to_string(),
+        };
+        format!(
+            "{}  {value}\n",
+            cliclack::Theme::bar_color(self, state).apply_to("│")
+        )
+    }
+
     fn hide_author_transition(&self, state: &cliclack::ThemeState) -> bool {
         matches!(state, cliclack::ThemeState::Submit)
             && self
@@ -311,18 +391,49 @@ pub struct GuidedSession {
 
 impl GuidedSession {
     pub fn install(presentation: Presentation) -> Self {
+        Self::install_for(presentation, false)
+    }
+
+    pub fn install_answers(presentation: Presentation) -> Self {
+        Self::install_for(presentation, true)
+    }
+
+    fn install_for(presentation: Presentation, answers: bool) -> Self {
         let cancelled = Arc::new(AtomicBool::new(false));
         let author = Arc::new(Mutex::new(None));
         cliclack::set_theme(InitTheme {
             presentation,
             cancelled: cancelled.clone(),
             author: author.clone(),
+            answers,
         });
         Self {
             presentation,
             cancelled,
             author,
         }
+    }
+
+    pub fn open_add(&self) -> io::Result<()> {
+        let width = console::Term::stderr()
+            .size_checked()
+            .map(|(_, width)| usize::from(width));
+        cliclack::intro(
+            self.presentation
+                .add_header(width, env!("CARGO_PKG_VERSION")),
+        )?;
+        cliclack::log::info(
+            "Answer each required question. Enter accepts the current selection; empty text is a string answer, not a skip.",
+        )
+    }
+
+    pub fn finish_add_input<T>(&self, result: io::Result<T>) -> io::Result<T> {
+        finish_operation_input(
+            result,
+            self.cancelled.load(Ordering::Relaxed),
+            InputOperation::Add,
+            || cliclack::outro_cancel(InputOperation::Add.cancellation()),
+        )
     }
 }
 
@@ -696,17 +807,22 @@ fn collect_contact(
 }
 
 #[derive(Debug)]
-struct ReportedCancellation;
+struct ReportedCancellation(&'static str);
 
 impl std::fmt::Display for ReportedCancellation {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("Layer initialisation cancelled. No files were changed.")
+        formatter.write_str(self.0)
     }
 }
 
 impl std::error::Error for ReportedCancellation {}
 
 pub fn is_reported_cancellation(error: &(dyn std::error::Error + 'static)) -> bool {
+    if let Some(crate::diagnostics::AddCommandError::Input(source)) =
+        error.downcast_ref::<crate::diagnostics::AddCommandError>()
+    {
+        return is_reported_cancellation(source);
+    }
     error
         .downcast_ref::<io::Error>()
         .and_then(io::Error::get_ref)
@@ -716,6 +832,30 @@ pub fn is_reported_cancellation(error: &(dyn std::error::Error + 'static)) -> bo
 fn finish_input<T>(
     result: io::Result<T>,
     cancelled: bool,
+    report: impl FnOnce() -> io::Result<()>,
+) -> io::Result<T> {
+    finish_operation_input(result, cancelled, InputOperation::Init, report)
+}
+
+#[derive(Clone, Copy)]
+enum InputOperation {
+    Init,
+    Add,
+}
+
+impl InputOperation {
+    fn cancellation(self) -> &'static str {
+        match self {
+            Self::Init => "Layer initialisation cancelled. No files were changed.",
+            Self::Add => "Layer addition cancelled. No files were changed.",
+        }
+    }
+}
+
+fn finish_operation_input<T>(
+    result: io::Result<T>,
+    cancelled: bool,
+    operation: InputOperation,
     report: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<T> {
     result.map_err(|error| {
@@ -728,11 +868,22 @@ fn finish_input<T>(
             && error.get_ref().is_none()
         {
             return match report() {
-                Ok(()) => io::Error::new(io::ErrorKind::Interrupted, ReportedCancellation),
-                Err(source) => CliIoError::CancellationFeedback { source }.into_io(),
+                Ok(()) => io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    ReportedCancellation(operation.cancellation()),
+                ),
+                Err(source) => match operation {
+                    InputOperation::Init => CliIoError::CancellationFeedback { source },
+                    InputOperation::Add => CliIoError::AddCancellationFeedback { source },
+                }
+                .into_io(),
             };
         }
-        CliIoError::Input { source: error }.into_io()
+        match operation {
+            InputOperation::Init => CliIoError::Input { source: error },
+            InputOperation::Add => CliIoError::AddInput { source: error },
+        }
+        .into_io()
     })
 }
 
@@ -795,6 +946,7 @@ mod tests {
             },
             cancelled: Arc::new(AtomicBool::new(false)),
             author: Arc::new(Mutex::new(None)),
+            answers: false,
         }
     }
 
@@ -945,6 +1097,107 @@ mod tests {
         let rendered = theme().format_placeholder(&ThemeState::Submit, &cursor);
         assert!(console::strip_ansi_codes(&rendered).contains("Skipped"));
         assert!(cursor.is_empty());
+    }
+
+    #[test]
+    fn answer_theme_preserves_empty_values_and_escapes_cursor_display_without_editing_it() {
+        let mut answer_theme = theme();
+        answer_theme.answers = true;
+        let cursor = StringCursor::default();
+        let submitted = answer_theme.format_placeholder(&ThemeState::Submit, &cursor);
+        assert!(submitted.contains("\"\""));
+        assert!(!submitted.contains("Skipped"));
+        for raw in ["a\x1b[2J\n\u{202e}", "\\literal", "配置 🦀"] {
+            let mut cursor = StringCursor::default();
+            cursor.extend(raw);
+            for state in [
+                ThemeState::Active,
+                ThemeState::Submit,
+                ThemeState::Cancel,
+                ThemeState::Error("Correct value".into()),
+            ] {
+                let rendered = answer_theme.format_input(&state, &cursor);
+                assert!(!rendered.contains(['\x1b', '\u{202e}']));
+                assert!(rendered.contains(&display(raw).to_string()), "{rendered:?}");
+                assert_eq!(cursor.to_string(), raw);
+            }
+        }
+        let mut init = theme();
+        init.answers = false;
+        assert!(
+            init.format_placeholder(&ThemeState::Submit, &StringCursor::default())
+                .contains("Skipped")
+        );
+    }
+
+    #[test]
+    fn boolean_retry_feedback_uses_the_shared_red_error_frame_not_warning_or_command_error() {
+        let mut theme = theme();
+        theme.answers = true;
+        theme.presentation.decorated = true;
+        let message = "rules / enabled: the value must be true";
+        let rendered = theme.format_log(message, &theme.error_symbol());
+        assert!(rendered.contains("\x1b[31m✕"));
+        assert!(rendered.contains("\x1b[31m└"));
+        assert!(rendered.contains("Answer rejected"));
+        assert!(rendered.contains(message));
+        assert!(!rendered.contains("Error:"));
+        assert!(!rendered.contains('▲'));
+    }
+
+    #[test]
+    fn add_cancellation_is_reported_only_after_observed_bare_interruption_and_delivered_outro() {
+        let error = finish_operation_input::<()>(
+            Err(io::ErrorKind::Interrupted.into()),
+            true,
+            InputOperation::Add,
+            || Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Layer addition cancelled. No files were changed."
+        );
+        let wrapped = crate::diagnostics::AddCommandError::Input(error);
+        assert!(is_reported_cancellation(&wrapped));
+        for cancelled in [false, true] {
+            for error in [
+                io::Error::new(io::ErrorKind::Interrupted, "custom interruption"),
+                io::Error::from_raw_os_error(4),
+                io::ErrorKind::UnexpectedEof.into(),
+                io::ErrorKind::BrokenPipe.into(),
+            ] {
+                let error = finish_operation_input::<()>(
+                    Err(error),
+                    cancelled,
+                    InputOperation::Add,
+                    || panic!("not deliberate cancellation"),
+                )
+                .unwrap_err();
+                assert!(!is_reported_cancellation(&error));
+                let text = crate::diagnostics::error_message(&error);
+                assert!(text.contains("Could not collect layer answers"), "{text}");
+                assert!(!text.contains("initialisation"));
+                assert_eq!(text.matches("No files were changed.").count(), 1);
+            }
+        }
+        let error = finish_operation_input::<()>(
+            Err(io::ErrorKind::Interrupted.into()),
+            true,
+            InputOperation::Add,
+            || {
+                Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "cancel outro failed",
+                ))
+            },
+        )
+        .unwrap_err();
+        assert!(!is_reported_cancellation(&error));
+        let text = crate::diagnostics::error_message(&error);
+        assert!(text.contains("Layer addition was cancelled, but cancellation feedback failed."));
+        assert!(text.contains("cancel outro failed"));
+        assert_eq!(text.matches("No files were changed.").count(), 1);
     }
 
     #[test]

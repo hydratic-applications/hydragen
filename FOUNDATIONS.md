@@ -137,6 +137,15 @@ useful choice over existing approaches.
    directly, without developers inventing their own layering rules or templates
    that generate templates.
 
+   Keep each layer's shared responsibility clear. Support expected variation
+   through deliberate choices and extension interfaces—defined ways for a consumer
+   to supply its own behaviour—rather than require repeated changes to shared
+   internals. Layers can provide these interfaces just as packages can; neither
+   approach has a blanket preference. Extensive local modification is a reason to
+   reconsider the layer's design or suitability, not a ban on intentional changes.
+   Seeing and editing the complete configuration in place can itself be a useful
+   reason to use a layer, even where native overrides are available.
+
 4. **Reuse beyond setup — Keep benefiting from improvements.** Reuse must remain
    useful as projects evolve. Keep the
    **[reuse relationship](GLOSSARY.md#reuse-relationship)**: the ongoing
@@ -257,6 +266,28 @@ relationship. Dependencies and local contributions must remain available to
 inspect during work, without requiring constant attention to how contributions
 are stored.
 
+### Questions and answers
+
+A layer can define **[questions](GLOSSARY.md#layer-question)** for supported
+variation. A consumer supplies and persists **[answers](GLOSSARY.md#layer-answer)**
+as inputs to applying that layer. Answers configure what the dependency supplies;
+they are distinct from contributions that add, modify, or delete content beyond
+that configured result. For example, an answer could select a button variant
+without requiring a local modification to the shared button definition.
+
+The prototype supports declaring questions and recording answers in layer
+manifests. When adding explicitly requested direct local dependencies, the CLI
+reuses valid saved answers and collects missing values through terminal prompts
+or the separate prompt-free `--answers` route, using inline JSON or an answer
+file. References and new answers are saved together; cancelling collection saves
+neither.
+
+Applying those answers to dependency content remains a future capability.
+Collection across transitive dependencies and handling later question or answer
+changes remain [open design questions](openspec/design-questions.md).
+See the [question reference](docs/layer-questions.md) for the supported formats
+and collection behaviour.
+
 ## Existing approaches
 
 Each entry states a useful case, its main tradeoff, and Hydragen's intended
@@ -289,7 +320,10 @@ abandonment; mature tools can remain useful with few changes.
     [3.9.10, 2026-10-10][prettier-reviewed-release].
 - **Hydragen's goal:** Render layer results as files and structures in the form
   their tools need, while keeping inherited content tied to its source layers.
-  Keep ordinary packages and configuration inheritance where they already work well.
+  Packages, native configuration inheritance, and layers are alternatives that can
+  also work together. Choose based on clear responsibilities, supported variation,
+  and the experience of understanding, editing, and maintaining the content—not
+  an automatic preference for one mechanism.
 
 ### Monorepos and workspaces: pnpm, Turborepo, and Nx
 
@@ -617,6 +651,20 @@ or only in the current layer's contributions. Improvements made in the dependenc
 can benefit the others. Project-specific needs must remain clear and supported;
 consistency should make work easier rather than impose unnecessary uniformity.
 
+### Supported variation without rewriting a layer
+
+An authentication layer could supply shared login behaviour while exposing an
+interface for a consumer's session store or post-login action. A supported setup
+choice could instead be a question whose answer configures the applied content.
+Both preserve a coherent shared implementation without requiring consumers to
+rewrite it for expected differences. A package can provide useful interfaces
+too; separation of concerns is not exclusive to either distribution mechanism.
+
+For a smaller example, a button layer could ask which variant to use. Consumers
+would persist different answers and receive different configured content from
+the same source. If consumers repeatedly replace most of the result, reconsider
+the supported choices, extension interfaces, or whether they share the same need.
+
 ### Intentional local changes and partially shared files
 
 A project uses a shared ESLint configuration but needs one rule to differ. That
@@ -630,6 +678,11 @@ file produces an addition, while removing an inherited file produces a deletion
 represented by an empty deletion marker. The CLI renders the layer result into
 the workspace; the repository records the layer's contributions instead of
 committing that result again. An agent uses the same editing model.
+
+ESLint's [native composition and overrides][eslint-overrides] are another valid
+approach. The layer scenario values seeing existing settings and editing the
+complete configuration in place while keeping local differences distinguishable;
+the existence of a native override mechanism does not rule it out.
 
 A related case is adopting a layer that adds an npm package dependency and script
 to an existing `package.json`, or settings to `.gitignore` or `tsconfig.json`.
@@ -663,6 +716,7 @@ in the layer result.
 [projen-reviewed-commit]: https://github.com/projen/projen/commit/c638770dcffca28039ae7d52cba16e2f438e80d2
 [projen-reviewed-release]: https://github.com/projen/projen/releases/tag/v0.104.5
 [eslint-config]: https://eslint.org/docs/latest/extend/shareable-configs
+[eslint-overrides]: https://eslint.org/docs/latest/use/configure/configuration-files#extending-configurations
 [typescript-extends]: https://www.typescriptlang.org/tsconfig/extends.html
 [prettier-config]: https://prettier.io/docs/sharing-configurations
 [pnpm-workspaces]: https://pnpm.io/workspaces

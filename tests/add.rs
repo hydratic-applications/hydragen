@@ -57,6 +57,18 @@ impl Drop for Running {
 }
 
 fn run(directory: &Path, arguments: &[&str], environment: &[(&str, &str)]) -> Output {
+    let arguments = arguments
+        .iter()
+        .map(std::ffi::OsStr::new)
+        .collect::<Vec<_>>();
+    run_os(directory, &arguments, environment)
+}
+
+fn run_os(
+    directory: &Path,
+    arguments: &[&std::ffi::OsStr],
+    environment: &[(&str, &str)],
+) -> Output {
     let stdout = tempfile::NamedTempFile::new().unwrap();
     let stderr = tempfile::NamedTempFile::new().unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_hydragen"));
@@ -900,4 +912,659 @@ fn closed_stdout_runtime_acceptance_preserves_update_and_noop_state() {
         assert!(capture.output.stdout.is_empty());
         assert!(capture.output.stderr.is_empty());
     }
+}
+
+fn question_source(fixture: &Fixture, name: &str, questions: serde_json::Value) -> PathBuf {
+    let directory = fixture.layer(name, name);
+    fs::write(
+        directory.join("layer.yaml"),
+        serde_json::json!({"name":name,"questions":questions}).to_string(),
+    )
+    .unwrap();
+    directory.join("layer.yaml")
+}
+
+fn assert_answer_refusal(output: &Output, path: &Path, original: &[u8]) -> String {
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_plain(output);
+    let error = text(&output.stderr);
+    diagnostic_body_support::assert_compact(&error);
+    assert_eq!(
+        error.matches("No files were changed.").count(),
+        1,
+        "{error}"
+    );
+    assert_eq!(fs::read(path).unwrap(), original);
+    // Fixtures keep only the current layer manifest in this directory.
+    assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    error
+}
+
+#[test]
+fn answer_file_combines_typed_values_with_saved_answers_and_uses_invocation_base() {
+    let fixture = Fixture::new();
+    let questions = json!({
+        "array":{"type":"array"}, "object":{"type":"object","required":["host"]},
+        "empty":{"type":"string"}, "false":{"type":"boolean"},
+        "zero":{"type":"integer"}, "null":true,
+        "choice":{"prompt":"Variant", "choices":["primary","secondary"]},
+        "saved":{"type":"number"}, "raw":{"type":"string"}
+    });
+    let source = question_source(&fixture, "rules", questions);
+    let source_before = fs::read(&source).unwrap();
+    let saved = json!({"rules":{"saved":1.5,"stale":{"preserve":true}},"unrequested":{"keep":42}});
+    let path = fixture.current(
+        LayerManifestFormat::Json,
+        &json!({"name":"app","answers":saved}).to_string(),
+    );
+    // This misleading file must not be read; input is relative to nested cwd.
+    fs::write(fixture.app.join("answers.json"), "bad parent file").unwrap();
+    let nested = fixture.app.join("src");
+    fs::create_dir(&nested).unwrap();
+    let values = json!({"rules":{
+        "array":[null,false,0,"",{"x":1}], "object":{"host":"localhost"},
+        "empty":"", "false":false, "zero":0, "null":null,
+        "choice":"secondary", "saved":1.5, "raw":" false "
+    }});
+    let input = nested.join("answers.json");
+    let input_before = values.to_string();
+    fs::write(&input, &input_before).unwrap();
+    let output = run(
+        &nested,
+        &["add", "../rules", "--answers", "answers.json"],
+        &[],
+    );
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert!(output.stderr.is_empty());
+    assert_plain(&output);
+    assert_eq!(
+        text(&output.stdout),
+        "Added rules to app.\n\nAnswers saved (1)\n  rules\n"
+    );
+    let document = hydragen::discover(&fixture.app)
+        .unwrap()
+        .load()
+        .unwrap()
+        .document;
+    for (id, value) in values["rules"].as_object().unwrap() {
+        assert_eq!(&document["answers"]["rules"][id], value);
+    }
+    assert_eq!(
+        document["answers"]["rules"]["stale"],
+        saved["rules"]["stale"]
+    );
+    assert_eq!(document["answers"]["unrequested"], saved["unrequested"]);
+    assert_eq!(document["dependencies"], json!(["../rules"]));
+    assert_eq!(fs::read_to_string(input).unwrap(), input_before);
+    assert_eq!(fs::read(source).unwrap(), source_before);
+    assert!(path.exists());
+    assert_eq!(fs::read_dir(&fixture.app).unwrap().count(), 3);
+}
+
+#[test]
+fn answer_only_update_is_success_then_saved_falsy_answers_are_a_true_noop() {
+    let fixture = Fixture::new();
+    question_source(&fixture, "rules", json!({"q":true}));
+    let path = fixture.current(
+        LayerManifestFormat::Yaml,
+        "name: app\ndependencies: [../rules]\n",
+    );
+    let input = fixture._root.path().join("answers.json");
+    fs::write(&input, r#"{"rules":{"q":null}}"#).unwrap();
+    let output = fixture.run(&["add", "../rules", "--answers", input.to_str().unwrap()]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "Saved answers for rules in app.\n");
+    assert!(output.stderr.is_empty());
+    let original = fs::read(&path).unwrap();
+    let before = fs::metadata(&path).unwrap();
+    for args in [
+        vec!["add", "../rules", "--non-interactive"],
+        vec![
+            "--non-interactive",
+            "add",
+            "../rules",
+            "--answers",
+            input.to_str().unwrap(),
+        ],
+    ] {
+        let output = fixture.run(&args);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert_eq!(
+            text(&output.stdout),
+            "No changes needed: rules is already a dependency of app.\n"
+        );
+        assert!(output.stderr.is_empty());
+        assert_plain(&output);
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(
+            fs::metadata(&path).unwrap().modified().unwrap(),
+            before.modified().unwrap()
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(fs::metadata(&path).unwrap().ino(), before.ino());
+        }
+        assert_eq!(fs::read_dir(&fixture.app).unwrap().count(), 1);
+    }
+}
+
+#[test]
+fn strict_invalid_incomplete_unknown_and_conflicting_files_never_update() {
+    let fixture = Fixture::new();
+    question_source(
+        &fixture,
+        "rules",
+        json!({
+            "q":{"choices":["old","new"]}, "saved":{"type":"boolean"}
+        }),
+    );
+    let original = r#"{"name":"app","answers":{"rules":{"saved":false,"stale":9}}}"#;
+    let path = fixture.current(LayerManifestFormat::Json, original);
+    let input = fixture._root.path().join("answers.json");
+    for (contents, expected) in [
+        ("", "Could not decode strict-JSON"),
+        ("{\"rules\":", "Could not decode strict-JSON"),
+        (
+            "{\"rules\":{\"q\":\"old\",},}",
+            "Could not decode strict-JSON",
+        ),
+        (r#"{"rules":{"q":"old","q":"new"}}"#, "duplicate"),
+        (
+            r#"{"rules":{"q":"old","nested":{"a":1,"\u0061":2}}}"#,
+            "duplicate",
+        ),
+        ("null", "Invalid answer map"),
+        (r#"{"rules":null}"#, "Invalid answer map"),
+        (
+            r#"{"rules":{"q":"old"},"unknown":{}}"#,
+            "unrequested layer 'unknown'",
+        ),
+        (r#"{"rules":{"q":"old","stale":9}}"#, "undefined question"),
+        (r#"{"rules":{"q":"bad"}}"#, "Invalid answer"),
+        (
+            r#"{"rules":{"q":"old","saved":true}}"#,
+            "Conflicting answers",
+        ),
+        ("{}", "Missing answer"),
+    ] {
+        fs::write(&input, contents).unwrap();
+        let output = fixture.run(&["add", "../rules", "--answers", input.to_str().unwrap()]);
+        let error = assert_answer_refusal(&output, &path, original.as_bytes());
+        assert!(error.contains(expected), "{contents}: {error}");
+        if expected == "Conflicting answers" {
+            for fact in [
+                "Saved answer:",
+                "Answer file:",
+                "/answers/rules/saved",
+                "/rules/saved",
+            ] {
+                assert!(error.contains(fact), "{error}");
+            }
+        }
+        assert_eq!(fs::read_to_string(&input).unwrap(), contents);
+    }
+    fs::write(&input, [0xff]).unwrap();
+    let output = fixture.run(&["add", "../rules", "--answers", input.to_str().unwrap()]);
+    let error = assert_answer_refusal(&output, &path, original.as_bytes());
+    assert!(error.contains("UTF-8"), "{error}");
+}
+
+#[test]
+fn missing_answers_without_file_fail_and_full_batch_and_saved_checks_precede_file_reads() {
+    let fixture = Fixture::new();
+    question_source(&fixture, "rules", json!({"q":{"type":"boolean"}}));
+    let original = b"name: app\n";
+    let path = fixture.current(
+        LayerManifestFormat::Yaml,
+        std::str::from_utf8(original).unwrap(),
+    );
+    let output = fixture.run(&["add", "../rules"]);
+    let error = assert_answer_refusal(&output, &path, original);
+    assert!(error.contains("Missing answer for layer 'rules', question 'q'"));
+    assert!(error.contains("--answers VALUE"));
+    assert!(error.contains("terminal with all three standard streams attached"));
+    let output = fixture.run(&[
+        "add",
+        "../rules",
+        "../missing",
+        "--answers",
+        "missing-file.json",
+    ]);
+    let error = assert_answer_refusal(&output, &path, original);
+    assert!(error.contains("Could not resolve local directory '../missing'"));
+    assert!(!error.contains("answer file"));
+    // Invalid recorded values cannot be replaced by a file, even a valid one.
+    let original = b"name: app\nanswers: {rules: {q: invalid}}\n";
+    fs::write(&path, original).unwrap();
+    let output = fixture.run(&["add", "../rules", "--answers", "missing-file.json"]);
+    let error = assert_answer_refusal(&output, &path, original);
+    assert!(error.contains("Saved answer:"), "{error}");
+    assert!(error.contains("/answers/rules/q"), "{error}");
+    assert!(!error.contains("Could not read answer file"));
+}
+
+#[test]
+fn incomplete_file_guidance_never_suggests_falling_back_to_guided_input() {
+    let fixture = Fixture::new();
+    question_source(&fixture, "rules", json!({"q":{"type":"string"}}));
+    let path = fixture.current(LayerManifestFormat::Yaml, "name: app\n");
+    let input = fixture._root.path().join("answers.json");
+    fs::write(&input, "{}").unwrap();
+    let output = fixture.run(&["add", "../rules", "--answers", input.to_str().unwrap()]);
+    let error = assert_answer_refusal(&output, &path, b"name: app\n");
+    assert!(
+        error.contains("File input never falls back to questions"),
+        "{error}"
+    );
+    assert!(
+        !error.contains("terminal with all three standard streams attached"),
+        "{error}"
+    );
+}
+
+#[test]
+fn questionless_file_and_parser_boundaries_remain_compact_and_source_required() {
+    let fixture = Fixture::new();
+    fixture.layer("rules", "rules");
+    fixture.current(LayerManifestFormat::Yaml, "[");
+    fixture.current(LayerManifestFormat::Json, "{}");
+    for (args, code) in [
+        (
+            vec!["add", "../rules", "--answers", "unreadable.json", "--help"],
+            0,
+        ),
+        (vec!["add", "--answers", "unreadable.json"], 2),
+        (vec!["add", "../rules", "--answers"], 2),
+        (vec!["init", "--answers", "unreadable.json"], 2),
+    ] {
+        let output = fixture.run(&args);
+        assert_eq!(output.status.code(), Some(code), "{}", text(&output.stderr));
+        let error = text(&output.stderr);
+        assert!(!error.contains("Warning:"));
+        assert!(!error.contains("Could not read answer file"));
+        assert!(!error.contains("Invalid layer manifest"));
+        assert_plain(&output);
+    }
+    fs::remove_file(fixture.app.join("layer.json")).unwrap();
+    fs::write(fixture.app.join("layer.yaml"), "name: app\n").unwrap();
+    let input = fixture._root.path().join("answers.json");
+    fs::write(&input, "{}").unwrap();
+    let output = fixture.run(&["add", "../rules", "--answers", input.to_str().unwrap()]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "Added rules to app.\n");
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn answer_groups_follow_explicit_requests_and_do_not_collect_unrequested_or_transitive_questions() {
+    let fixture = Fixture::new();
+    question_source(&fixture, "b", json!({"z":true,"a":true}));
+    question_source(&fixture, "a", json!({"q":true}));
+    question_source(&fixture, "unrequested", json!({"q":false}));
+    // The unavailable transitive source is not traversed.
+    fs::write(
+        fixture._root.path().join("a/layer.yaml"),
+        r#"{"name":"a","questions":{"q":true},"dependencies":["../absent-transitive"]}"#,
+    )
+    .unwrap();
+    fixture.current(
+        LayerManifestFormat::Yaml,
+        "name: app\ndependencies: [../unrequested]\nquestions: {own: false}\n",
+    );
+    let input = fixture._root.path().join("answers.json");
+    fs::write(&input, r#"{"a":{"q":false},"b":{"z":0,"a":""}}"#).unwrap();
+    let args = [
+        "add",
+        "../b",
+        "../a",
+        "../b/./",
+        "--answers",
+        input.to_str().unwrap(),
+    ];
+    let output = fixture.run(&args);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stdout),
+        "Dependencies updated for app.\n\nAdded (2)\n  b\n  a\n\nAnswers saved (2)\n  b\n  a\n"
+    );
+    let document = hydragen::discover(&fixture.app)
+        .unwrap()
+        .load()
+        .unwrap()
+        .document;
+    assert_eq!(
+        document["dependencies"],
+        json!(["../unrequested", "../b", "../a"])
+    );
+    assert!(document["answers"].get("unrequested").is_none());
+    // Reuse references but remove answers to cover a multi-source answer-only update.
+    let mut document = document;
+    document.as_object_mut().unwrap().remove("answers");
+    fs::write(fixture.app.join("layer.yaml"), document.to_string()).unwrap();
+    let output = fixture.run(&args);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stdout),
+        "Dependencies updated for app.\n\nAlready present (2)\n  b\n  a\n\nAnswers saved (2)\n  b\n  a\n"
+    );
+}
+
+#[test]
+fn source_definition_profile_alias_and_resource_failures_have_attributed_diagnostics() {
+    let fixture = Fixture::new();
+    let source = question_source(&fixture, "rules", json!({}));
+    let original = b"name: app\n";
+    let path = fixture.current(LayerManifestFormat::Yaml, "name: app\n");
+    for (schema, summary, fact) in [
+        (
+            json!({"prompt":"one","title":"two"}),
+            "Invalid question definition",
+            "Conflicting field:",
+        ),
+        (
+            json!({"type":42}),
+            "Invalid question definition",
+            "/questions/q/type",
+        ),
+        (
+            json!({"$ref":"other.json"}),
+            "Unsupported question schema",
+            "$ref",
+        ),
+        (
+            json!({"enum":["x".repeat(262_145)]}),
+            "resource limit exceeded",
+            "Limit:",
+        ),
+    ] {
+        fs::write(
+            &source,
+            json!({"name":"rules","questions":{"q":schema}}).to_string(),
+        )
+        .unwrap();
+        let output = fixture.run(&["add", "../rules", "--answers", "missing-input.json"]);
+        let error = assert_answer_refusal(&output, &path, original);
+        assert!(error.contains(summary), "{error}");
+        assert!(error.contains(fact), "{error}");
+        assert!(error.contains("../rules/layer.yaml"), "{error}");
+        assert!(
+            !error.contains("Internal layer manifest schema error"),
+            "{error}"
+        );
+        assert!(!error.contains("Could not read answer file"), "{error}");
+    }
+}
+
+#[test]
+fn file_answer_resource_and_toml_representation_refusals_do_not_write() {
+    let fixture = Fixture::new();
+    question_source(&fixture, "rules", json!({"q":true}));
+    let original = b"name = 'app'\n";
+    let path = fixture.current(LayerManifestFormat::Toml, "name = 'app'\n");
+    let input = fixture._root.path().join("answers.json");
+    for (value, fact) in [
+        (
+            json!({"nested":null}),
+            "Cannot represent answer rules/q in toml",
+        ),
+        (json!("x".repeat(65_537)), "Answer resource limit exceeded"),
+    ] {
+        fs::write(&input, json!({"rules":{"q":value}}).to_string()).unwrap();
+        let output = fixture.run(&["add", "../rules", "--answers", input.to_str().unwrap()]);
+        let error = assert_answer_refusal(&output, &path, original);
+        assert!(error.contains(fact), "{error}");
+    }
+}
+
+#[test]
+fn inline_answers_save_typed_values_then_reuse_saved_answers_without_rewriting() {
+    let fixture = Fixture::new();
+    question_source(
+        &fixture,
+        "rules",
+        json!({"q":true,"saved":{"type":"boolean"}}),
+    );
+    let path = fixture.current(
+        LayerManifestFormat::Json,
+        r#"{"name":"app","answers":{"rules":{"saved":false,"extra":9}}}"#,
+    );
+    let input = " \t\r\n {\"rules\":{\"q\":[null,false,0,\"\",{\"nested\":[\" exact \",{}]}]}}\r\n";
+    let output = fixture.run(&["add", "../rules", "--answers", input]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stdout),
+        "Added rules to app.\n\nAnswers saved (1)\n  rules\n"
+    );
+    assert!(output.stderr.is_empty());
+    let document = hydragen::discover(&fixture.app)
+        .unwrap()
+        .load()
+        .unwrap()
+        .document;
+    assert_eq!(
+        document["answers"]["rules"],
+        json!({
+            "saved":false,"extra":9,"q":[null,false,0,"",{"nested":[" exact ",{}]}]
+        })
+    );
+    let original = fs::read(&path).unwrap();
+    let before = fs::metadata(&path).unwrap();
+    for supplied in ["{}", input] {
+        let output = fixture.run(&["add", "../rules", "--answers", supplied]);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert_eq!(
+            text(&output.stdout),
+            "No changes needed: rules is already a dependency of app.\n"
+        );
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(
+            fs::metadata(&path).unwrap().modified().unwrap(),
+            before.modified().unwrap()
+        );
+    }
+    assert_eq!(fs::read_dir(&fixture.app).unwrap().count(), 1);
+}
+
+#[test]
+fn inline_failures_have_argument_attribution_and_never_read_a_same_spelled_file() {
+    let fixture = Fixture::new();
+    question_source(
+        &fixture,
+        "rules",
+        json!({"q":{"choices":["old","new"]},"saved":{"type":"boolean"}}),
+    );
+    let original = br#"{"name":"app","answers":{"rules":{"saved":false}}}"#;
+    let path = fixture.current(
+        LayerManifestFormat::Json,
+        std::str::from_utf8(original).unwrap(),
+    );
+    // A same-spelled valid file cannot rescue malformed inline input.
+    fs::write(fixture.app.join("{bad"), r#"{"rules":{"q":"old"}}"#).unwrap();
+    let brace_before = fs::read(fixture.app.join("{bad")).unwrap();
+    for (input, cause) in [
+        ("{bad", "Could not decode inline"),
+        ("{\"rules\":{},}", "Could not decode inline"),
+        ("{/*comment*/}", "Could not decode inline"),
+        (r#"{"rules":{},"\u0072ules":{}}"#, "duplicate"),
+        (r#"{"rules":{"q":{"x":1,"\u0078":2}}}"#, "duplicate"),
+        (r#"{"rules":null}"#, "Invalid inline answer map"),
+        (r#"{"other":{}}"#, "unrequested"),
+        (r#"{"rules":{"q":"old","unknown":1}}"#, "undefined question"),
+        (r#"{"rules":{"q":"bad"}}"#, "Invalid answer"),
+        (r#"{"rules":{"q":"old","saved":0}}"#, "Invalid answer"),
+        (
+            r#"{"rules":{"q":"old","saved":true}}"#,
+            "Conflicting answers",
+        ),
+        ("{}", "Missing answer"),
+    ] {
+        let output = fixture.run(&["add", "../rules", "--answers", input]);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let error = text(&output.stderr);
+        diagnostic_body_support::assert_compact(&error);
+        assert!(error.contains(cause), "{input}: {error}");
+        assert!(error.contains("--answers"), "{error}");
+        assert!(!error.contains("Answer file:"), "{error}");
+        assert!(!error.contains("Collected answer:"), "{error}");
+        assert!(!error.contains("<collected answers>"), "{error}");
+        assert_eq!(error.matches("No files were changed.").count(), 1);
+        if cause == "Conflicting answers" {
+            assert!(error.contains("Inline --answers: /rules/saved"), "{error}");
+            assert!(error.contains("/answers/rules/saved"), "{error}");
+        }
+        if input == "{}" {
+            assert!(error.contains("Inline --answers: /rules/q"), "{error}");
+        }
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(fs::read(fixture.app.join("{bad")).unwrap(), brace_before);
+        assert_eq!(fs::read_dir(&fixture.app).unwrap().count(), 2);
+    }
+}
+
+#[test]
+fn native_answer_paths_keep_braces_whitespace_non_object_tokens_and_invocation_base() {
+    let fixture = Fixture::new();
+    question_source(&fixture, "rules", json!({"q":{"type":"boolean"}}));
+    let path = fixture.current(LayerManifestFormat::Json, r#"{"name":"app"}"#);
+    let nested = fixture.app.join("src");
+    fs::create_dir(&nested).unwrap();
+    for spelling in [
+        "./{literal}",
+        " answers.json ",
+        "[]",
+        "null",
+        "false",
+        "\u{a0}{literal}",
+    ] {
+        fs::write(&path, r#"{"name":"app"}"#).unwrap();
+        let answer_path = nested.join(spelling);
+        fs::write(&answer_path, r#"{"rules":{"q":false}}"#).unwrap();
+        // A different parent file would fail if the wrong resolution base were used.
+        fs::write(fixture.app.join(spelling), "not JSON").unwrap();
+        let output = run(&nested, &["add", "../rules", "--answers", spelling], &[]);
+        assert!(
+            output.status.success(),
+            "{spelling:?}: {}",
+            text(&output.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(&answer_path).unwrap(),
+            r#"{"rules":{"q":false}}"#
+        );
+        assert_eq!(
+            hydragen::discover(&fixture.app)
+                .unwrap()
+                .load()
+                .unwrap()
+                .document["answers"]["rules"]["q"],
+            false
+        );
+    }
+    let absolute = nested.join("{literal}");
+    fs::write(&path, r#"{"name":"app"}"#).unwrap();
+    let output = run(
+        &nested,
+        &["add", "../rules", "--answers", absolute.to_str().unwrap()],
+        &[],
+    );
+    assert!(output.status.success(), "{}", text(&output.stderr));
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_accepts_non_utf8_answer_path_even_when_its_first_native_byte_is_a_brace() {
+    use hydragen::questions::{AnswerArgumentError, AnswerFileError, decode_answer_argument};
+    use std::ffi::{OsStr, OsString};
+    use std::os::unix::ffi::OsStringExt;
+    let fixture = Fixture::new();
+    question_source(&fixture, "rules", json!({"q":{"type":"boolean"}}));
+    let original = r#"{"name":"app"}"#;
+    let current = fixture.current(LayerManifestFormat::Json, original);
+    let spelling = OsString::from_vec(vec![b'{', 0xff, b'}']);
+    let answer_path = fixture.app.join(&spelling);
+    let created = match fs::write(&answer_path, r#"{"rules":{"q":false}}"#) {
+        Ok(()) => true,
+        // macOS filesystems may reject this filename. Still exercise the real
+        // native CLI argument and prove it reaches file I/O, not inline decoding.
+        Err(error) if cfg!(target_os = "macos") && error.raw_os_error() == Some(libc::EILSEQ) => {
+            let Err(AnswerArgumentError::File(error)) =
+                decode_answer_argument(&fixture.app, Path::new(&spelling))
+            else {
+                panic!("non-UTF-8 argument must remain a file path");
+            };
+            let AnswerFileError::Read { path, source } = *error else {
+                panic!("expected native filesystem refusal");
+            };
+            assert_eq!(path.as_os_str(), answer_path.as_os_str());
+            // The failed creation can make a subsequent read report NotFound
+            // rather than the filename-encoding error from creation.
+            assert!(
+                source.kind() == std::io::ErrorKind::NotFound
+                    || source.raw_os_error() == Some(libc::EILSEQ),
+                "{source}"
+            );
+            false
+        }
+        Err(error) => panic!("could not create native answer-path fixture: {error}"),
+    };
+    let output = run_os(
+        &fixture.app,
+        &[
+            OsStr::new("add"),
+            OsStr::new("../rules"),
+            OsStr::new("--answers"),
+            &spelling,
+        ],
+        &[],
+    );
+    if !created {
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let error = text(&output.stderr);
+        assert!(error.contains("read answer file"), "{error}");
+        assert!(!error.contains("inline"), "{error}");
+        assert!(error.contains("No files were changed."), "{error}");
+        assert_eq!(fs::read_to_string(current).unwrap(), original);
+        assert_eq!(fs::read_dir(&fixture.app).unwrap().count(), 1);
+        return;
+    }
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stdout),
+        "Added rules to app.\n\nAnswers saved (1)\n  rules\n"
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.app.join(&spelling)).unwrap(),
+        r#"{"rules":{"q":false}}"#
+    );
+}
+
+#[test]
+fn parsing_and_verification_still_precede_inline_interpretation() {
+    let fixture = Fixture::new();
+    let current = fixture.current(LayerManifestFormat::Yaml, "[");
+    fixture.current(LayerManifestFormat::Json, "{}");
+    for (args, code) in [
+        (vec!["add", "--answers", "{bad", "--help"], 0),
+        (vec!["add", "--answers", "{bad"], 2),
+        (vec!["add", "../rules", "--answers-json", "{}"], 2),
+    ] {
+        let output = fixture.run(&args);
+        assert_eq!(output.status.code(), Some(code));
+        assert!(!text(&output.stderr).contains("Could not decode inline"));
+        assert!(!text(&output.stderr).contains("Warning:"));
+    }
+    fs::remove_file(fixture.app.join("layer.json")).unwrap();
+    fs::write(&current, "name: app\n").unwrap();
+    question_source(&fixture, "rules", json!({"q":{"type":"boolean"}}));
+    let output = fixture.run(&["add", "../rules", "../missing", "--answers", "{bad"]);
+    assert!(text(&output.stderr).contains("Could not resolve local directory '../missing'"));
+    assert!(!text(&output.stderr).contains("Could not decode inline"));
+    fs::write(&current, "name: app\nanswers: {rules: {q: invalid}}\n").unwrap();
+    let output = fixture.run(&["add", "../rules", "--answers", "{bad"]);
+    assert!(text(&output.stderr).contains("Saved answer:"));
+    assert!(!text(&output.stderr).contains("Could not decode inline"));
 }

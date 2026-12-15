@@ -14,6 +14,12 @@ mod decode;
 pub mod edit;
 pub mod schema;
 
+/// Decode one strict JSON value, retaining the recursive duplicate-key guard.
+/// This is syntax only; callers validate answer shape and constraints separately.
+pub fn decode_json_value(text: &str) -> Result<Value, String> {
+    decode::strict_json(text)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LayerManifestFormat {
     #[default]
@@ -114,6 +120,8 @@ pub struct LoadedLayerManifest {
     pub document: Value,
     /// Original UTF-8 text, including comments, formatting, and line endings.
     pub source: String,
+    /// Independent normalized validators; authored data and bytes remain untouched.
+    pub questions: crate::questions::schema::CompiledQuestions,
 }
 
 /// Read only the candidate selected by the original observation. Never retry a lower priority.
@@ -151,7 +159,12 @@ pub fn parse_source(
             format,
             message,
         })?;
-    let metadata = validate_document(&document).map_err(|source| LayerManifestError::Metadata {
+    let questions =
+        schema::validate_and_compile(&document).map_err(|source| LayerManifestError::Metadata {
+            path: path.to_owned(),
+            source: MetadataError::from(source),
+        })?;
+    let metadata = extract_metadata(&document).map_err(|source| LayerManifestError::Metadata {
         path: path.to_owned(),
         source,
     })?;
@@ -161,6 +174,7 @@ pub fn parse_source(
         metadata,
         document,
         source,
+        questions,
     })
 }
 
@@ -271,6 +285,10 @@ pub fn validate_field(field: &'static str, value: &str) -> Result<(), MetadataEr
 /// Validate complete parsed data, without normalising strings or interpreting extra fields.
 pub fn validate_document(document: &Value) -> Result<Metadata, MetadataError> {
     schema::validate(document).map_err(MetadataError::from)?;
+    extract_metadata(document)
+}
+
+fn extract_metadata(document: &Value) -> Result<Metadata, MetadataError> {
     // Validation is authoritative. These conversions only defend extraction if
     // the schema's supported shapes ever diverge from the typed metadata view.
     let object = document.as_object().ok_or(MetadataError::NotObject)?;

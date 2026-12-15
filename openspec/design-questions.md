@@ -152,7 +152,14 @@ design everything upfront.
 7. **Product boundaries and non-goals.** Which responsibilities should Hydragen
    explicitly leave to existing tools—for example package management, monorepo
    coordination, builds, or Git operations? These exclusions, called non-goals,
-   have not been agreed. Ordinary packages remain appropriate where they already fit.
+   have not been agreed.
+   - **Customisation principle:** Layers can expose extension interfaces and
+     supported choices just as packages can; neither has a blanket preference.
+     Extensive local modification is a reason to review layer design or fit.
+     Seeing and editing a complete configuration can justify a layer even when
+     native overrides exist. See the
+     [decision and rationale](changes/clarify-reuse-boundaries/design.md#preserve-shared-responsibilities-without-ranking-distribution-mechanisms).
+     Operational boundaries remain open.
 8. **Rust and the CLI.** What benefits motivate the intended Rust implementation,
     and should this detail remain in the product foundations or move to an
     implementation document?
@@ -431,3 +438,34 @@ design everything upfront.
       [licensing decisions](changes/archive/2026-10-18-add-project-license/design.md#decisions).
       Broader license policy or enforcement for layer dependencies is not settled
       by this project-license choice.
+14. **Layer questions and answers.** What structure defines a layer's questions,
+    and where and how does a consumer record its answers? When dependencies are
+    applied, how are questions aggregated across direct and transitive dependencies,
+    identified without collisions, and presented? How do validation, defaults,
+    changed answers, and questions added or removed by updates interact with
+    contributions?
+    - **Agreed direction:** A layer defines questions for supported variation;
+      answers are application inputs persisted by the consumer, distinct from
+      contributions beyond the configured result. See the
+      [bounded decision](changes/clarify-reuse-boundaries/design.md#record-the-relationship-not-the-format).
+      That decision established the relationship without selecting an answer
+      format, template engine, CLI command, or traversal policy. The bounded
+      collection decision below now resolves the initial storage and input subset,
+      not dependency application.
+    - **Implemented bounded collection decision:** Source layer manifests declare
+      per-answer Draft 2020-12 JSON Schemas in `questions`, with only the aliases
+      `prompt` → `title` and `choices` → `enum`. Consumer layer manifests persist
+      `answers` grouped by verified dependency name and exact question identifier.
+      `add` still requires explicit local sources; it collects only their missing
+      direct answers through eligible native terminal prompts or a distinct,
+      strictly validated, prompt-free `--answers <VALUE>` route accepting inline
+      JSON objects or native file paths. It reuses valid
+      saved values and saves new answers and references together without applying
+      content. This makes supported variation recordable now while preserving the
+      distinction from contributions and deferring application semantics. See the
+      [schema and alias decision](changes/collect-direct-layer-answers/design.md#use-standard-per-answer-schemas-with-two-optional-aliases),
+      [direct-source boundary](changes/collect-direct-layer-answers/design.md#verify-and-freeze-the-full-batch-before-collecting),
+      and [combined persistence decision](changes/collect-direct-layer-answers/design.md#insert-references-and-arbitrary-answer-values-in-one-atomic-update).
+      Transitive aggregation, application/rendering, optional questions, automatic
+      defaults, changed answers/reset, question changes on updates and migrations,
+      and secret handling remain future design work.

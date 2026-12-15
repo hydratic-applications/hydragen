@@ -53,7 +53,10 @@ pub(super) fn diagnostic(error: &(dyn Error + 'static)) -> Diagnostic {
     }
     if let Some(error) = error.downcast_ref::<io::Error>()
         && let Some(source) = error.get_ref()
-        && (source.is::<CliIoError>() || source.is::<InitError>() || source.is::<schema::Error>())
+        && (source.is::<CliIoError>()
+            || source.is::<InitError>()
+            || source.is::<schema::Error>()
+            || source.is::<AddCommandError>())
     {
         return diagnostic(source);
     }
@@ -200,6 +203,25 @@ pub(super) fn io_context(error: &CliIoError) -> Diagnostic {
         CliIoError::CancellationFeedback { source } => {
             let mut model =
                 Diagnostic::new("Initialisation was cancelled, but cancellation feedback failed.");
+            model.details.push(format!("Cause: {}", display(source)));
+            model.correction =
+                Some("Check the terminal output destination before retrying.".into());
+            unchanged(model)
+        }
+        CliIoError::AddInput { source } => {
+            if let Some(inner) = source.get_ref()
+                && inner.is::<AddCommandError>()
+            {
+                return diagnostic(inner);
+            }
+            let mut model = Diagnostic::new("Could not collect layer answers.");
+            model.details.push(format!("Cause: {}", display(source)));
+            model.correction = Some("Check the terminal and input stream, or supply a complete strict-JSON map with --answers VALUE.".into());
+            unchanged(model)
+        }
+        CliIoError::AddCancellationFeedback { source } => {
+            let mut model =
+                Diagnostic::new("Layer addition was cancelled, but cancellation feedback failed.");
             model.details.push(format!("Cause: {}", display(source)));
             model.correction =
                 Some("Check the terminal output destination before retrying.".into());
@@ -431,6 +453,13 @@ pub(super) fn add(error: &AddCommandError) -> Diagnostic {
             invocation,
         } => super::add_verification::diagnostic(failure, invocation),
         AddCommandError::Edit(source) => edit(source),
+        AddCommandError::Questions(source) => super::questions::failure(source),
+        AddCommandError::AnswerInput { failure, origin } => {
+            super::questions::input_failure(failure, origin)
+        }
+        AddCommandError::Input(source) => diagnostic(source),
+        AddCommandError::AnswerFile(source) => super::questions::file(source),
+        AddCommandError::AnswerInline(source) => super::questions::inline(source),
         AddCommandError::Replacement(source) => replacement_parts(
             source.operation(),
             source.layer_manifest_path(),

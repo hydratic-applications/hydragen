@@ -7,6 +7,32 @@
   "x-hydragen-name-policy-sha256": "225f6b51735509610a0236ccd835ca20f7a00934da13e48254d59ddfb4a7f6a8",
   "$comment": "The name-policy fingerprint approves friendly diagnostics only, using SHA-256 of the compact JSON array [layerName, layerNameSyntax] with sorted object keys. Review the guidance before renewing approval; stale approval leaves validity unchanged and retains generic structured failures.",
   "$defs": {
+    "questionId": {
+      "$ref": "#/$defs/nonBlankString"
+    },
+    "questionSchema": {
+      "type": ["object", "boolean"],
+      "properties": {
+        "prompt": { "type": "string" },
+        "choices": { "type": "array" }
+      },
+      "$comment": "Only container and alias shapes live here. Shared validation normalizes aliases at schema positions and meta-validates/compiles each independent Draft 2020-12 schema."
+    },
+    "questions": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/questionId" },
+      "additionalProperties": { "$ref": "#/$defs/questionSchema" }
+    },
+    "answerGroup": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/questionId" },
+      "additionalProperties": true
+    },
+    "answers": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/layerName" },
+      "additionalProperties": { "$ref": "#/$defs/answerGroup" }
+    },
     "layerNameSyntax": {
       "type": "string",
       "pattern": "^(?:[a-z0-9-][a-z0-9._-]*|@[a-z0-9-][a-z0-9._-]*/[a-z0-9._-]+)(?=@|(?![\\s\\S]))",
@@ -95,6 +121,8 @@
     }
   },
   "properties": {
+    "questions": { "$ref": "#/$defs/questions" },
+    "answers": { "$ref": "#/$defs/answers" },
     "$schema": {
       "$ref": "#/$defs/nonBlankString",
       "description": "Optional schema URL or relative path used by an editor or validator."

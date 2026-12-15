@@ -78,6 +78,66 @@ pub(super) fn append(source: &str, references: &[&str]) -> Result<String, String
     Ok(candidate)
 }
 
+pub(super) fn insert_member(
+    source: &str,
+    path: &[&str],
+    key: &str,
+    literal: &str,
+) -> Result<String, String> {
+    let document = Document::parse(source, &Budget::default())?;
+    let mut index = document.root;
+    for part in path {
+        let node = &document.nodes[index];
+        if !matches!(node.kind, Kind::Mapping(_)) {
+            return Err("The YAML answer path must use explicit mappings, not aliases.".into());
+        }
+        document.unshared_mapping(node)?;
+        index = node
+            .children
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .find_map(|pair| (document.scalar_key(pair[0]) == Some(*part)).then_some(pair[1]))
+            .ok_or("Cannot locate the YAML answer mapping.")?;
+    }
+    let node = &document.nodes[index];
+    document.unshared_mapping(node)?;
+    let Kind::Mapping(style) = node.kind else {
+        return Err("The YAML answer container must be an explicit mapping, not an alias.".into());
+    };
+    if node
+        .children
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .any(|pair| document.scalar_key(pair[0]) == Some(key))
+    {
+        return Err("The YAML answer key already exists.".into());
+    }
+    let declaration = format!("{}: {literal}", quoted(key)?);
+    let mut insertions = match style {
+        StructureStyle::Flow => document.flow_insertions(source, node, &[declaration])?,
+        StructureStyle::Block => {
+            vec![document.absent_block_insertion(source, node, &declaration)?]
+        }
+    };
+    insertions.sort_by_key(|(position, _)| *position);
+    let mut output = String::new();
+    let mut previous = 0;
+    for (position, text) in insertions {
+        document.verify_block_string_insertion(source, position, &text)?;
+        output.push_str(
+            source
+                .get(previous..position)
+                .ok_or("Invalid YAML insertion boundary.")?,
+        );
+        output.push_str(&text);
+        previous = position;
+    }
+    output.push_str(&source[previous..]);
+    Ok(output)
+}
+
 enum Kind<'source> {
     Scalar(Cow<'source, str>, ScalarStyle),
     Alias(usize),
@@ -149,6 +209,17 @@ struct Document<'source> {
 }
 
 impl<'source> Document<'source> {
+    fn unshared_mapping(&self, node: &Node<'_>) -> Result<(), String> {
+        if node.anchor != 0
+            && self
+                .nodes
+                .iter()
+                .any(|other| matches!(other.kind, Kind::Alias(anchor) if anchor == node.anchor))
+        {
+            return Err("The YAML answer mapping has an anchor used by an alias; inserting an answer would also change another value.".into());
+        }
+        Ok(())
+    }
     fn scalar_key(&self, index: usize) -> Option<&str> {
         match &self.nodes[index].kind {
             Kind::Scalar(value, _) => Some(value),
@@ -364,6 +435,8 @@ impl<'source> Document<'source> {
         } else {
             next_line(source, end)
         };
+        // Collection-start indentation includes explicit key/property syntax;
+        // scalar-key columns can instead point after an anchor or `?`.
         let indent = root.start.start.col();
         let position = self.trailing_item_comment_end(source, position, indent);
         let eol = newline(source);

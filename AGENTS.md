@@ -176,6 +176,16 @@ native path interpretation, filesystem resolution, cross-layer relationship
 checks, repository-location checks, and safe file creation/replacement separate
 from content validity.
 
+For source-defined layer questions, the maintained schema owns the question and
+answer containers, identifiers, and alias structure. Each question's declared
+JSON Schema owns the constraints on its answer; enforce those through the shared
+standard-validator API, not duplicated Rust acceptance rules. Normalise only
+`prompt` to `title` and `choices` to `enum`, in memory at schema locations, never
+in stored source or literal data. Treat invalid source-authored schemas as
+attributed content failures, distinct from failures preparing Hydragen's bundled
+schema machinery. Keep supported-dialect/reference and resource-limit refusals
+explicit rather than silently weakening validation.
+
 Apply the shared lowercase name policy to every loader, init flag, guided answer,
 and completed directory-derived candidate. Never trim, lowercase, or sanitise
 explicit names or names loaded from layer manifests. Directory names and path
@@ -558,11 +568,31 @@ waits and child-process cleanup.
 
 ### Local dependency addition
 
-Keep `hydragen add <source> [<source> ...]` argument-only in every environment,
-without prompts, piped answers, branded openings, or session frames. Accept global
-`--non-interactive` before or after the subcommand without changing required
-arguments or eligible compact styling. Add declares relationships only: no fetch,
-copy, rendering, contribution capture, network access, Git mutation, or lockfile.
+Require explicit source arguments for `hydragen add <source> [<source> ...]`.
+After complete verification, collect missing answers for explicitly requested
+direct layers through native cliclack prompts when interaction is available.
+Questionless or fully answered additions retain compact feedback without a
+guided session. Accept global `--non-interactive` before or after the subcommand
+without changing required sources or eligible compact styling.
+
+Keep `--answers <VALUE>` a distinct, prompt-free alternative in every environment:
+validate the complete strict-JSON answer map, and fail without writes for missing,
+invalid, unknown, or conflicting supplied answers rather than ask follow-ups.
+For a losslessly UTF-8 argument, a leading `{` after JSON whitespace selects inline
+JSON; parse the original string unchanged. Everything else is an unchanged native
+file path, including non-UTF-8 paths. Do not probe existence to select a route or
+fall back to a file after an inline JSON error. Literal brace-prefixed paths use
+`./` or an absolute prefix. Arrays may be individual answers, not the top-level
+inline map. Keep inline source attribution distinct from file and prompt input.
+Do not add per-question flags, positional answers, or piped-answer handling.
+Without `--answers`, disabled interaction also fails for missing required answers.
+Reuse valid recorded values; do not silently replace them or insert defaults.
+Gather questions only from requested direct sources, not transitive dependencies.
+Hold answers in memory until complete, and save answers and dependency references
+together; deliberate cancellation reports once and saves neither.
+
+Add declares relationships and records answers only: no fetch, copy, rendering,
+contribution capture, network access, Git mutation, or lockfile.
 
 Use add-specific ancestor search around shared single-directory discovery: inspect
 the invocation directory and parents through the filesystem root, crossing Git
@@ -598,9 +628,10 @@ their attachment to existing fields, unrelated source bytes, and decoded data;
 do not use broad reserialisation as a fallback. Support ordinary arrays and
 comments rather than blanket-refusing them. Reparse the prepared candidate with
 the established decoder, validate it with the maintained schema, and prove that
-only the intended dependency append changed decoded data. Refuse genuinely unsafe
-constructs with a specific explanation before staging. All-repeat plans bypass
-editing and staging entirely.
+only the intended dependency append and missing-answer insertions changed decoded
+data. Refuse genuinely unsafe constructs with a specific explanation before
+staging. Fully answered all-repeat plans bypass editing and staging entirely;
+recording missing answers is a real update even for an existing dependency.
 
 For actual updates, write a hidden sibling staging file, preserve original file
 permissions, synchronise and close it, then atomically replace the selected file.
@@ -612,19 +643,22 @@ no files changed. Do not add locks, stale-content checks, or automatic merges;
 document possible abrupt-termination leftovers and concurrent lost updates without
 promising unconditional power-loss durability or preservation of all metadata.
 
-Report one compact stdout result naming the destination layer, not its layer
-manifest path by default. One effective requested dependency uses `Added <dependency>
-to <destination>.` or `No changes needed: <dependency> is already a dependency of
-<destination>.`, ending with one newline and no list or count. Choose from verified
-outcomes after deduplication, not argument count or unrequested declarations.
-All-repeat results use shared blue informational styling, including grouped
-no-ops; actual additions and mixed results retain green-check success styling.
+For unguided execution, report one compact stdout result naming the destination
+layer, not its layer manifest path by default. One effective requested dependency
+uses `Added <dependency> to <destination>.` or `No changes needed: <dependency> is
+already a dependency of <destination>.`, ending with one newline and no list or
+count. Choose from verified outcomes after deduplication, not argument count or
+unrequested declarations. Fully answered all-repeat results use shared blue
+informational styling, including grouped no-ops; actual additions and mixed
+results retain green-check success styling.
 Single-result validated names use consistent bold emphasis in the status colour;
 plain output has no decoration or extra `Info:` label. Multiple or mixed results
 retain the destination headline and separate counted `Added` and `Already present` name
 lists, omitting empty groups and unrequested dependencies. `Already present` means
 present before invocation; repeated new sources belong only under `Added`.
-All-repeat success reports no changes needed. Keep per-group first-appearance
+Fully answered all-repeat success reports no changes needed. Answer-only updates
+must report recorded answers, not a no-op. Guided completion uses the cliclack
+session on stderr without a duplicate stdout result. Keep per-group first-appearance
 order, shared plain/styled status rules, and stderr warnings/errors. Present
 failures through the diagnostic reference's direct-single or ordered-source-group
 structure, preserving actionable path context and deduplicated warnings before

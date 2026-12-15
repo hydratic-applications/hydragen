@@ -77,6 +77,60 @@ fn preparation_error(reason: impl std::fmt::Display) -> String {
     format!("Cannot safely prepare the JSON/JSONC dependency edit: {reason}.")
 }
 
+/// Extend an existing object at a decoded-key path without rendering old nodes.
+pub(super) fn insert_member(
+    source: &str,
+    path: &[&str],
+    key: &str,
+    literal: &str,
+    format: LayerManifestFormat,
+) -> Result<String, String> {
+    super::super::decode::document(source, format).map_err(preparation_error)?;
+    let collect = jsonc_parser::CollectOptions {
+        comments: jsonc_parser::CommentCollectionStrategy::AsTokens,
+        tokens: true,
+    };
+    let parsed = jsonc_parser::parse_to_ast(
+        source,
+        &collect,
+        &parse_options(format == LayerManifestFormat::Jsonc),
+    )
+    .map_err(preparation_error)?;
+    let mut node = parsed
+        .value
+        .as_ref()
+        .ok_or_else(|| preparation_error("missing root"))?;
+    for part in path {
+        node = &node
+            .as_object()
+            .and_then(|o| o.get(part))
+            .ok_or_else(|| preparation_error("answer path is not an explicit object"))?
+            .value;
+    }
+    let object = node
+        .as_object()
+        .ok_or_else(|| preparation_error("answer container is not an object"))?;
+    if object.get(key).is_some() {
+        return Err(preparation_error("answer key already exists"));
+    }
+    let key = serde_json::to_string(key).map_err(preparation_error)?;
+    insert_items(
+        source,
+        parsed
+            .tokens
+            .as_deref()
+            .ok_or_else(|| preparation_error("missing tokens"))?,
+        object.range,
+        &object
+            .properties
+            .iter()
+            .map(Ranged::range)
+            .collect::<Vec<_>>(),
+        &[format!("{key}: {literal}")],
+        true,
+    )
+}
+
 fn parse_options(jsonc: bool) -> jsonc_parser::ParseOptions {
     jsonc_parser::ParseOptions {
         allow_comments: jsonc,

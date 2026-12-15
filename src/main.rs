@@ -4,6 +4,7 @@ mod diagnostics;
 mod interaction;
 mod name_suggestion;
 mod presentation;
+mod question_prompts;
 mod usage_errors;
 
 use std::error::Error;
@@ -49,6 +50,8 @@ const ADD_HELP: &str = r#"Examples:
   hydragen add ../shared-config
   hydragen add ./rules ../shared-tooling
   hydragen --non-interactive add ../ui
+  hydragen add ../ui --answers answers.json
+  hydragen add ../ui --answers '{"ui":{"variant":"primary"}}'
 
 Sources:
   Supply explicit local paths: ./, ../ or absolute paths. Local references have no version and are stored unchanged.
@@ -58,7 +61,14 @@ Sources:
 
 Behaviour:
   Verifies the complete batch and existing direct dependencies before one update. Repeated sources are harmless.
-  Only declares dependencies; does not fetch content, render files or change Git. Never prompts, in any environment."#;
+  Records dependencies and required answers together; does not fetch content, render files or change Git.
+  Reuses valid saved answers. Without --answers, missing answers use native guided prompts only when stdin, stdout and stderr are terminals, CI is disabled and --non-interactive is absent.
+
+Answers:
+  --answers VALUE accepts an inline strict-JSON object or a file containing the same map from requested layer names to question/value maps, without an answers wrapper.
+  A leading { after JSON whitespace selects inline JSON; otherwise VALUE is an unchanged native file path. Use ./ before a literal brace-prefixed filename. Invalid inline JSON never falls back to a file.
+  Explicit answers are entirely prompt-free: incomplete or invalid input fails without follow-up questions.
+  Relative answer-file paths use the invocation directory, unlike source paths. Files are read-only. Quote inline JSON for your shell; arguments may appear in shell history and process lists and are size-limited. Prefer files for larger input; neither route is for secrets."#;
 
 #[derive(Parser)]
 #[command(
@@ -93,6 +103,10 @@ struct AddArgs {
     /// Explicit local source paths, relative to the declaring layer manifest directory
     #[arg(value_name = "SOURCE", required = true, num_args = 1..)]
     sources: Vec<String>,
+
+    /// Inline strict-JSON answer object or native file path; entirely prompt-free
+    #[arg(long, value_name = "VALUE")]
+    answers: Option<std::path::PathBuf>,
 }
 
 #[derive(Args)]
@@ -299,6 +313,8 @@ fn run_in(
             return run_add(
                 directory,
                 &arguments.sources,
+                arguments.answers.as_deref(),
+                cli.non_interactive,
                 presentation,
                 &mut io::stdout().lock(),
             )
@@ -326,6 +342,8 @@ fn prepare_author(
 fn run_add(
     directory: &std::path::Path,
     sources: &[String],
+    answer_file: Option<&std::path::Path>,
+    non_interactive: bool,
     presentation: presentation::Presentation,
     output: &mut impl Write,
 ) -> Result<(), diagnostics::AddCommandError> {
@@ -342,12 +360,35 @@ fn run_add(
     for discovery in plan.discoveries() {
         diagnostics::warn_duplicates(discovery, presentation);
     }
-    let state = if plan.is_noop() {
+    // Freeze and check saved answers before interpreting optional explicit input. Neither
+    // route stages anything until all requested questions have valid answers.
+    let questions =
+        hydragen::questions::prepare_questions(&plan).map_err(AddCommandError::Questions)?;
+    let (session, supplied) = add_input(
+        directory,
+        &questions,
+        answer_file,
+        || Mode::detect(false, non_interactive),
+        |questions| {
+            let session = interaction::GuidedSession::install_answers(presentation);
+            let values = question_prompts::collect(questions, &session)?;
+            Ok((session, values))
+        },
+    )?;
+    let answers =
+        questions
+            .complete(&supplied)
+            .map_err(|failure| AddCommandError::AnswerInput {
+                failure,
+                origin: supplied.origin().clone(),
+            })?;
+    let state = if answers.is_noop(&plan) {
         AddCompletionState::Unchanged
     } else {
-        let candidate = hydragen::layer_manifest::edit::append_dependencies(
+        let candidate = hydragen::layer_manifest::edit::append_dependencies_and_answers(
             plan.current(),
             &plan.new_references().collect::<Vec<_>>(),
+            &answers,
         )
         .map_err(AddCommandError::Edit)?;
         hydragen::replacement::replace_layer_manifest(&plan.current().path, candidate.as_bytes())
@@ -356,16 +397,71 @@ fn run_add(
     };
     // Replacement has already committed before any completion bytes are sent.
     // Flush too: buffered writers can fail after accepting the whole message.
-    let message = presentation.add_success(&plan);
-    output
-        .write_all(message.as_bytes())
-        .and_then(|()| output.flush())
-        .map_err(|source| AddCommandError::Completion {
-            state,
-            layer: plan.current().metadata.name.clone(),
-            path: plan.current().path.clone(),
-            source,
-        })
+    let message = presentation.add_completion(&plan, &answers);
+    deliver_add_completion(&message, session.is_some(), output, |message| {
+        cliclack::outro(message)
+    })
+    .map_err(|source| AddCommandError::Completion {
+        state,
+        layer: plan.current().metadata.name.clone(),
+        path: plan.current().path.clone(),
+        source,
+    })
+}
+
+/// Explicit input and complete saved input bypass even guided-session installation.
+/// The narrow callback seam exercises route selection without opening a terminal.
+fn add_input(
+    directory: &std::path::Path,
+    questions: &hydragen::questions::QuestionPlan,
+    file: Option<&std::path::Path>,
+    mode: impl FnOnce() -> Mode,
+    collect: impl FnOnce(
+        &hydragen::questions::QuestionPlan,
+    ) -> io::Result<(
+        interaction::GuidedSession,
+        hydragen::questions::SuppliedAnswers,
+    )>,
+) -> Result<
+    (
+        Option<interaction::GuidedSession>,
+        hydragen::questions::SuppliedAnswers,
+    ),
+    diagnostics::AddCommandError,
+> {
+    if let Some(path) = file {
+        return hydragen::questions::decode_answer_argument(directory, path)
+            .map(|answers| (None, answers))
+            .map_err(|error| match error {
+                hydragen::questions::AnswerArgumentError::File(error) => {
+                    diagnostics::AddCommandError::AnswerFile(*error)
+                }
+                hydragen::questions::AnswerArgumentError::Inline(error) => {
+                    diagnostics::AddCommandError::AnswerInline(error)
+                }
+            });
+    }
+    if !questions.missing().is_empty() && mode() == Mode::Guided {
+        return collect(questions)
+            .map(|(session, answers)| (Some(session), answers))
+            .map_err(diagnostics::AddCommandError::Input);
+    }
+    Ok((None, hydragen::questions::SuppliedAnswers::empty()))
+}
+
+fn deliver_add_completion(
+    message: &str,
+    guided: bool,
+    output: &mut impl Write,
+    outro: impl FnOnce(&str) -> io::Result<()>,
+) -> io::Result<()> {
+    if guided {
+        outro(message.trim_end_matches('\n'))
+    } else {
+        output
+            .write_all(message.as_bytes())
+            .and_then(|()| output.flush())
+    }
 }
 
 fn flag_metadata(
@@ -538,7 +634,71 @@ mod tests {
             },
         )
         .unwrap_or_else(|error| panic!("{}", error.text));
-        assert!(matches!(cli.command, Command::Add(AddArgs { sources }) if sources == [raw]));
+        assert!(matches!(cli.command, Command::Add(AddArgs { sources, .. }) if sources == [raw]));
+    }
+
+    #[test]
+    fn answer_file_option_is_long_only_add_scoped_and_parser_first() {
+        let cli = Cli::try_parse_from([
+            "hydragen",
+            "add",
+            "../rules",
+            "--answers",
+            "raw file.json",
+            "--non-interactive",
+        ])
+        .unwrap();
+        assert!(cli.non_interactive);
+        let Command::Add(args) = cli.command else {
+            panic!("expected add")
+        };
+        assert_eq!(args.sources, ["../rules"]);
+        assert_eq!(args.answers.as_deref(), Some(Path::new("raw file.json")));
+        let mut root = Cli::command();
+        root.build();
+        let add = root.find_subcommand("add").unwrap();
+        let option = add
+            .get_arguments()
+            .find(|arg| arg.get_id() == "answers")
+            .unwrap();
+        assert_eq!(option.get_short(), None);
+        assert!(!option.is_global_set());
+        for arguments in [
+            vec!["hydragen", "add", "../rules", "--answers"],
+            vec!["hydragen", "add", "--answers", "missing.json"],
+            vec!["hydragen", "init", "--answers", "missing.json"],
+            vec!["hydragen", "--answers", "missing.json", "add", "../rules"],
+            vec!["hydragen", "add", "../rules", "--answers-json", "{}"],
+            vec!["hydragen", "add", "--answers", "{malformed"],
+            vec![
+                "hydragen",
+                "add",
+                "../rules",
+                "--answers",
+                "one",
+                "--answers",
+                "two",
+            ],
+        ] {
+            let output = parse_output(&arguments, false);
+            assert_eq!(output.exit_code, 2, "{arguments:?}: {}", output.text);
+            assert!(output.stderr);
+            assert!(!output.text.contains("Could not read"));
+            assert!(!output.text.contains("No files were changed"));
+        }
+        let output = parse_output(
+            &["hydragen", "add", "--answers", "missing.json", "--help"],
+            false,
+        );
+        assert_eq!(output.exit_code, 0);
+        assert!(!output.stderr);
+        assert!(output.text.contains("--answers <VALUE>"));
+        let raw = " \t\r\n {\"rules\":{\"q\":\" value \"}}\n";
+        let cli = Cli::try_parse_from(["hydragen", "add", "../rules", "--answers", raw]).unwrap();
+        let Command::Add(args) = cli.command else {
+            panic!("expected add");
+        };
+        assert_eq!(args.answers.unwrap().as_os_str(), std::ffi::OsStr::new(raw));
     }
 
     #[test]
@@ -776,6 +936,8 @@ mod tests {
                 let failure = run_add(
                     &app,
                     &["../rules".into()],
+                    None,
+                    false,
                     presentation::Presentation {
                         decorated: false,
                         basic: false,
@@ -811,6 +973,229 @@ mod tests {
     }
 
     #[test]
+    fn answer_completion_write_and_flush_failures_preserve_combined_answer_only_and_noop_state() {
+        for kind in ["combined", "answer-only", "noop"] {
+            for (remaining, fail_flush) in [(0, false), (12, false), (usize::MAX, true)] {
+                let root = tempfile::tempdir().unwrap();
+                let app = root.path().join("app");
+                let rules = root.path().join("rules");
+                std::fs::create_dir(&app).unwrap();
+                std::fs::create_dir(&rules).unwrap();
+                std::fs::write(
+                    rules.join("layer.json"),
+                    r#"{"name":"rules","questions":{"q":{"type":"boolean"}}}"#,
+                )
+                .unwrap();
+                let mut document = serde_json::json!({"name":"app"});
+                if kind != "combined" {
+                    document["dependencies"] = serde_json::json!(["../rules"]);
+                }
+                if kind == "noop" {
+                    document["answers"] = serde_json::json!({"rules":{"q":false}});
+                }
+                let path = app.join("layer.json");
+                let original = document.to_string();
+                std::fs::write(&path, &original).unwrap();
+                let input = root.path().join("answers.json");
+                std::fs::write(&input, r#"{"rules":{"q":false}}"#).unwrap();
+                let error = run_add(
+                    &app,
+                    &["../rules".into()],
+                    Some(&input),
+                    false,
+                    presentation::Presentation {
+                        decorated: false,
+                        basic: false,
+                    },
+                    &mut FailingOutput {
+                        remaining,
+                        fail_flush,
+                    },
+                )
+                .unwrap_err();
+                let diagnostics::AddCommandError::Completion { state, source, .. } = &error else {
+                    panic!("unexpected error: {error}");
+                };
+                assert_eq!(source.kind(), io::ErrorKind::BrokenPipe);
+                assert_eq!(
+                    *state,
+                    if kind == "noop" {
+                        diagnostics::AddCompletionState::Unchanged
+                    } else {
+                        diagnostics::AddCompletionState::Updated
+                    }
+                );
+                let message = error.to_string();
+                assert_eq!(
+                    message.contains("was already updated"),
+                    kind != "noop",
+                    "{message}"
+                );
+                assert!(!message.contains("No files were changed"));
+                if kind == "noop" {
+                    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+                }
+                let saved = hydragen::discover(&app).unwrap().load().unwrap().document;
+                assert_eq!(saved["answers"]["rules"]["q"], false);
+                assert_eq!(saved["dependencies"], serde_json::json!(["../rules"]));
+                assert_eq!(std::fs::read_dir(&app).unwrap().count(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn add_input_only_collects_missing_no_file_answers_under_shared_eligibility() {
+        use std::cell::Cell;
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        let rules = root.path().join("rules");
+        std::fs::create_dir(&app).unwrap();
+        std::fs::create_dir(&rules).unwrap();
+        std::fs::write(app.join("layer.json"), r#"{"name":"app"}"#).unwrap();
+        std::fs::write(
+            rules.join("layer.json"),
+            r#"{"name":"rules","questions":{"q":{"type":"boolean"}}}"#,
+        )
+        .unwrap();
+        let plan = hydragen::dependencies::prepare_add(&app, &["../rules".into()]).unwrap();
+        let questions = hydragen::questions::prepare_questions(&plan).unwrap();
+        for non_interactive in [false, true] {
+            for mask in 0..8 {
+                for ci in [
+                    None,
+                    Some(std::ffi::OsStr::new("true")),
+                    Some(std::ffi::OsStr::new("false")),
+                ] {
+                    let collects = Cell::new(0);
+                    let mode = Mode::select(
+                        false,
+                        non_interactive,
+                        [mask & 1 != 0, mask & 2 != 0, mask & 4 != 0],
+                        ci,
+                    );
+                    let result = add_input(
+                        &app,
+                        &questions,
+                        None,
+                        || mode,
+                        |frozen| {
+                            assert_eq!(frozen.missing().len(), 1);
+                            collects.set(collects.get() + 1);
+                            // Observe the route before installing a theme or reading input.
+                            Err(io::Error::other("observed collector"))
+                        },
+                    );
+                    assert_eq!(collects.get(), usize::from(mode == Mode::Guided));
+                    assert_eq!(result.is_err(), mode == Mode::Guided);
+                    assert_eq!(
+                        std::fs::read_to_string(app.join("layer.json")).unwrap(),
+                        r#"{"name":"app"}"#
+                    );
+                    assert_eq!(std::fs::read_dir(&app).unwrap().count(), 1);
+                }
+            }
+        }
+        let input = root.path().join("answers.json");
+        for content in ["{}", r#"{"rules":{"q":false}}"#, "bad JSON"] {
+            std::fs::write(&input, content).unwrap();
+            let result = add_input(
+                &app,
+                &questions,
+                Some(&input),
+                || panic!("file input must not even select guided eligibility"),
+                |_| panic!("file input must never install a session"),
+            );
+            if content != "bad JSON" {
+                let (session, supplied) = result.unwrap();
+                assert!(session.is_none());
+                assert_eq!(questions.complete(&supplied).is_ok(), content != "{}");
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(diagnostics::AddCommandError::AnswerFile(_))
+                ));
+            }
+        }
+        for content in ["{}", r#"{"rules":{"q":false}}"#, "{bad JSON"] {
+            let result = add_input(
+                &app,
+                &questions,
+                Some(Path::new(content)),
+                || panic!("inline input must not select guided eligibility"),
+                |_| panic!("inline input must never install a session"),
+            );
+            if content != "{bad JSON" {
+                let (session, supplied) = result.unwrap();
+                assert!(session.is_none());
+                assert_eq!(
+                    supplied.origin(),
+                    &hydragen::questions::SuppliedAnswerOrigin::Inline
+                );
+                assert_eq!(questions.complete(&supplied).is_ok(), content != "{}");
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(diagnostics::AddCommandError::AnswerInline(_))
+                ));
+            }
+        }
+        std::fs::write(
+            app.join("layer.json"),
+            r#"{"name":"app","answers":{"rules":{"q":false}}}"#,
+        )
+        .unwrap();
+        let plan = hydragen::dependencies::prepare_add(&app, &["../rules".into()]).unwrap();
+        let questions = hydragen::questions::prepare_questions(&plan).unwrap();
+        let (session, answers) = add_input(
+            &app,
+            &questions,
+            None,
+            || panic!("complete saved answers need no input-mode selection"),
+            |_| panic!("complete saved answers must never install a session"),
+        )
+        .unwrap();
+        assert!(session.is_none());
+        assert!(questions.complete(&answers).is_ok());
+    }
+
+    #[test]
+    fn guided_add_completion_uses_only_the_outro_and_preserves_returned_io_failures() {
+        let message = "Saved answers for rules in app.\n";
+        let mut stdout = Vec::new();
+        let mut deliveries = 0;
+        deliver_add_completion(message, true, &mut stdout, |actual| {
+            deliveries += 1;
+            assert_eq!(actual, "Saved answers for rules in app.");
+            Ok(())
+        })
+        .unwrap();
+        assert!(stdout.is_empty());
+        assert_eq!(deliveries, 1);
+        let source = deliver_add_completion(message, true, &mut stdout, |_| {
+            Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "outro write failed",
+            ))
+        })
+        .unwrap_err();
+        let error = diagnostics::AddCommandError::Completion {
+            state: diagnostics::AddCompletionState::Updated,
+            layer: "app".into(),
+            path: "/app/layer.yaml".into(),
+            source,
+        };
+        assert!(!interaction::is_reported_cancellation(&error));
+        assert!(error.to_string().contains("was already updated"));
+        assert!(!error.to_string().contains("No files were changed"));
+        assert!(stdout.is_empty());
+        deliver_add_completion(message, false, &mut stdout, |_| {
+            panic!("compact execution has no outro")
+        })
+        .unwrap();
+        assert_eq!(stdout, message.as_bytes());
+    }
+
+    #[test]
     fn add_verification_carries_invocation_context_without_changing_the_library_failure() {
         let root = tempfile::tempdir().unwrap();
         let app = root.path().join("app");
@@ -823,6 +1208,8 @@ mod tests {
         let error = run_add(
             &nested,
             &["../layer-b".into()],
+            None,
+            false,
             presentation::Presentation {
                 decorated: false,
                 basic: false,
@@ -889,7 +1276,9 @@ mod tests {
                 "without stopping at Git boundaries",
                 "no version",
                 "stored unchanged",
-                "Never prompts",
+                "native guided prompts",
+                "entirely prompt-free",
+                "invocation directory",
                 "not supported yet",
             ] {
                 assert!(prose.contains(phrase), "{phrase}: {help}");
@@ -905,7 +1294,7 @@ mod tests {
             let cli = Cli::try_parse_from(arguments).unwrap();
             assert!(cli.non_interactive);
             assert!(
-                matches!(cli.command, Command::Add(AddArgs { sources }) if sources == ["../rules"])
+                matches!(cli.command, Command::Add(AddArgs { sources, .. }) if sources == ["../rules"])
             );
         }
     }

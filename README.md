@@ -19,10 +19,10 @@ reusable set of files that other layers can depend on. The goal is to keep share
 content connected to its sources while making project-specific changes clear.
 
 **This is an initial prototype.** Use `hydragen init` to create a layer manifest
-identifying a layer, and `hydragen add` to record verified local-path dependencies.
-Add declares relationships only: it does not fetch or copy files, render a
-workspace, or capture contributions. Publishing and registry access are not
-implemented.
+identifying a layer, and `hydragen add` to record verified local-path dependencies
+and answers to their questions. Add does not fetch or copy files, apply content,
+render a workspace, or capture contributions. Publishing and registry access are
+not implemented.
 
 See [FOUNDATIONS.md](FOUNDATIONS.md) for the product goals and
 [GLOSSARY.md](GLOSSARY.md) for the layer model's terminology.
@@ -215,7 +215,7 @@ names can contain spaces or uppercase even though declared layer names cannot.
 You can run add from a nested directory. It searches upward to the filesystem
 root for the nearest directory with a supported layer manifest filename, crossing
 Git boundaries if necessary. An invalid selection fails there rather than falling
-back to a parent layer. **Relative paths resolve from the selected layer
+back to a parent layer. **Relative source paths resolve from the selected layer
 manifest's directory, not your current directory.** Running the example from
 `my-project/src` therefore still selects the two siblings of `my-project`.
 
@@ -231,19 +231,100 @@ spelling: the existing reference stays unchanged. A name claimed by a different
 directory or an existing published dependency is a conflict, not an implicit
 replacement. Repeated new sources are added only once.
 
-Success names the destination layer and requested dependencies. One dependency
-gets a single sentence: `Added shared-config to my-project.` or
-`No changes needed: shared-config is already a dependency of my-project.` Multiple
-dependencies use separate counted `Added` and `Already present` groups, omitting
-empty groups and the layer manifest path. `Already present` means declared before
-this invocation; an all-repeat batch reports no changes and does not rewrite the
-file. Add always requires arguments and never prompts, uses the network, or
-changes Git.
+Success names the destination layer and requested dependencies, distinguishing
+`Added`, `Already present`, and saved answers. `Already present` means declared
+before this invocation. Repeated sources with complete valid saved answers
+produce a no-change result without rewriting the file; saving missing answers
+for an existing dependency is a real update. Add always requires explicit source
+arguments and never uses the network or changes Git.
+
+### Answer a dependency's questions
+
+A source layer can declare supported choices in its layer manifest. For example,
+`shared-buttons/layer.yaml`:
+
+```yaml
+name: shared-buttons
+questions:
+  button_variant:
+    prompt: Which button variant should this project use?
+    choices: [primary, secondary]
+```
+
+Run `hydragen add ../shared-buttons` from `my-project`. After verifying the whole
+batch, add asks missing questions through native terminal controls when all
+standard streams are terminals, CI is disabled, and `--non-interactive` is absent.
+It reuses valid saved answers and asks only about explicitly requested direct
+layers, not their dependencies. Questions with finite choices use a selector;
+simple types use text or confirmation, and complex values use strict JSON input.
+
+For a consumer initially containing only `name: my-project`, choosing `secondary`
+records both the reference and answer:
+
+```yaml
+name: my-project
+dependencies: ["../shared-buttons"]
+answers:
+  shared-buttons:
+    button_variant: secondary
+```
+
+Each question uses JSON Schema to describe valid values for one answer. `prompt`
+and `choices` are the only aliases, for `title` and `enum`; canonical schemas work
+too. Every declared question needs a present, schema-valid answer, including when
+its value is `false`, `0`, `""`, or `null`. `default` is descriptive only: it never
+supplies or prefills an answer. Invalid saved answers fail; add does not replace
+them.
+
+New answers stay in memory until collection is complete, then references and
+answers are saved together through one atomic update. Escape or Ctrl-C cancels
+the whole collection without saving either. A valid value must also fit the
+destination format: TOML cannot store `null`, even nested, so add refuses rather
+than converting or dropping it. Answers are recorded for future application;
+they do not yet change dependency content.
+
+### Supply answers without prompts
+
+`--answers <VALUE>` is a **distinct, always prompt-free route**, accepting an
+inline JSON object or a file containing that object:
+
+```sh
+hydragen add ../shared-buttons --answers answers.json
+hydragen add ../shared-buttons --answers '{"shared-buttons":{"button_variant":"secondary"}}'
+```
+
+Both forms use the same strict JSON map, without an `answers` wrapper:
+
+```json
+{"shared-buttons": {"button_variant": "secondary"}}
+```
+
+Add validates supplied keys and values and combines them with valid saved answers.
+The combined set must answer every question on the requested layers. Unknown
+keys, invalid values, incomplete input, or conflicts with saved values fail
+without questions or writes; equal saved/supplied values are harmless. **Relative
+answer-file paths use your invocation directory**, unlike relative source paths.
+For a UTF-8 argument, a leading `{` after JSON whitespace (space, tab, carriage
+return, or line feed) selects inline input; everything else is an unchanged
+native file path. Use `./{filename}` or an
+absolute path for a literal brace-prefixed filename. Invalid inline JSON never
+falls back to reading a file or asking questions.
+Without `--answers`, disabled interaction also fails if saved answers are
+incomplete; add does not read piped answers.
+
+**Do not supply secrets.** Answers are stored unencrypted in the layer manifest
+and may be shared or committed. There is no secret-input facility, and invalid
+input diagnostics may include answer content. Quote inline JSON for your shell;
+command arguments may appear in shell history and process lists. Files are
+preferable for larger inputs because command arguments have size limits. See the
+[layer-question reference](docs/layer-questions.md) for schema support, input
+behaviour, and limits.
 
 ## Output and automation
 
-Add results use standard output. No-change results are informational and still
-exit successfully. Warnings and errors from either command use
+Unguided add results use standard output; guided completion uses standard error
+once, without a duplicate stdout result. No-change results are informational and
+still exit successfully. Warnings and errors from either command use
 standard error, and errors return a nonzero exit status. Global
 `--non-interactive` is accepted before or after either subcommand.
 
@@ -255,8 +336,10 @@ colour. `--non-interactive` disables questions, not otherwise eligible styling.
 ## The layer manifest
 
 The layer manifest lives at the layer's repository root. It requires a `name` and
-can include optional `author`, `description`, and an ordered `dependencies` list.
-An omitted or empty dependency list means the layer has no dependencies.
+can include optional `author`, `description`, an ordered `dependencies` list,
+`questions` defining its own inputs, and `answers` grouped by dependency name.
+An omitted or empty dependency list means the layer has no dependencies; omitted
+or empty question/answer maps define no questions or recorded answers.
 
 For easy scanning, the preferred field order is `$schema` (an optional editor or
 validator schema reference), `name`, `author`, `description`, then `dependencies`,
@@ -268,10 +351,10 @@ a missing `dependencies` field and never reorders existing fields.
 and `-`, optionally as `@scope/name`, with at most 214 characters in the complete
 name. Unscoped names and scopes cannot start with `.` or `_`; the name after a
 scope can. Whitespace, uppercase, and other characters are rejected, never silently
-rewritten. These rules apply to init flags, answers, completed directory-derived
-suggestions, and every layer manifest loader; existing layer manifests with invalid
-names need deliberate correction. A layer's declared name is separate from its
-directory name and the fixed layer manifest filename.
+rewritten. These rules apply to init name flags, guided Name input, completed
+directory-derived suggestions, and every layer manifest loader; existing layer
+manifests with invalid names need deliberate correction. A layer's declared name
+is separate from its directory name and the fixed layer manifest filename.
 
 Author accepts an object with a required non-blank `name` and optional `email` and
 `url`, or a non-blank string, including npm shorthand. When author is supplied,
@@ -279,9 +362,10 @@ init always writes an object, even for a name-only author. Existing non-blank
 author strings are accepted unchanged without parsing their contents. Object
 contacts and contacts supplied to init use offline syntax checks, not ownership
 or reachability checks. A URL must include a scheme, such as `https:` or `mailto:`.
-Description remains a non-blank string. Omit unsupplied optional fields instead
-of empty strings or `null`. Older Hydragen binaries that support only string
-authors cannot read the new object form.
+Description remains a non-blank string. Omit unsupplied author and description
+instead of empty strings or `null`; answer values follow their question schemas.
+Older Hydragen binaries that support only string authors cannot read the new
+object form.
 
 Supported formats are **YAML** (`layer.yaml` or `layer.yml`), **TOML**
 (`layer.toml`), **JSON** (`layer.json`), and **JSON with comments** (`layer.jsonc`).

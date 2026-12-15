@@ -11,6 +11,7 @@ mod add_verification;
 mod content;
 mod io_context;
 mod operations;
+mod questions;
 
 pub(crate) use io_context::{CliIoError, CompletionChannel};
 
@@ -57,6 +58,14 @@ pub enum AddCommandError {
         invocation: PathBuf,
     },
     Edit(hydragen::layer_manifest::edit::EditError),
+    Questions(hydragen::questions::QuestionFailure),
+    AnswerInput {
+        failure: hydragen::questions::QuestionFailure,
+        origin: hydragen::questions::SuppliedAnswerOrigin,
+    },
+    Input(io::Error),
+    AnswerFile(hydragen::questions::AnswerFileError),
+    AnswerInline(Box<hydragen::questions::InlineAnswerError>),
     Replacement(hydragen::replacement::ReplaceLayerManifestError),
     Completion {
         state: AddCompletionState,
@@ -78,6 +87,11 @@ impl std::error::Error for AddCommandError {
             Self::CurrentDirectory(source) | Self::Completion { source, .. } => source,
             Self::Verification { failure, .. } => failure,
             Self::Edit(source) => source,
+            Self::Questions(source) => source,
+            Self::AnswerInput { failure, .. } => failure,
+            Self::Input(source) => source,
+            Self::AnswerFile(source) => source,
+            Self::AnswerInline(source) => source.as_ref(),
             Self::Replacement(source) => source,
         })
     }

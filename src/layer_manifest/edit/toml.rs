@@ -197,6 +197,263 @@ fn missing_span() -> String {
     "Cannot safely locate the dependency insertion in the TOML layer manifest.".to_owned()
 }
 
+/// Insert into an inline, explicit, implicit, or dotted table using immutable
+/// parser spans. Only newly introduced assignments are serialized.
+pub(super) fn insert_member(
+    source: &str,
+    path: &[&str],
+    key: &str,
+    literal: &str,
+) -> Result<String, String> {
+    let document = Document::parse(source).map_err(|e| e.to_string())?;
+    let mut item: Option<&toml_edit::Item> = None;
+    let mut table = document.as_table();
+    for (i, part) in path.iter().enumerate() {
+        let next = if let Some(parent) = item {
+            if let Some(inline) = parent.as_inline_table() {
+                // Nested inline tables have Value rather than Item children.
+                let mut value = inline.get(part).ok_or("Missing TOML answer container.")?;
+                if value.as_inline_table().is_some_and(|t| t.is_dotted()) {
+                    let keys = path[i..].iter().copied().chain([key]).collect::<Vec<_>>();
+                    return insert_inline_path(source, inline, &keys, literal);
+                }
+                for rest in &path[i + 1..] {
+                    value = value
+                        .as_inline_table()
+                        .and_then(|t| t.get(rest))
+                        .ok_or("TOML answer container is not an inline table.")?;
+                }
+                let inline = value
+                    .as_inline_table()
+                    .ok_or("TOML answer container is not a table.")?;
+                return insert_inline(source, inline, key, literal);
+            }
+            parent.as_table().and_then(|t| t.get(part))
+        } else {
+            table.get(part)
+        };
+        item = Some(next.ok_or("Missing TOML answer container.")?);
+        if let Some(t) = item.and_then(toml_edit::Item::as_table) {
+            table = t;
+        }
+    }
+    if let Some(inline) = item.and_then(toml_edit::Item::as_inline_table) {
+        return insert_inline(source, inline, key, literal);
+    }
+    if item.is_some() && item.and_then(toml_edit::Item::as_table).is_none() {
+        return Err("TOML answer container is not a table.".into());
+    }
+    if table.contains_key(key) {
+        return Err("TOML answer key already exists.".into());
+    }
+    // Explicit tables can be extended inside their section. Implicit/dotted
+    // tables instead receive a fully qualified dotted root assignment.
+    let explicit = !path.is_empty() && !table.is_implicit() && !table.is_dotted();
+    let scope = if explicit { table } else { document.as_table() };
+    let position = assignment_end(source, scope)?;
+    let label = if explicit {
+        quote(key)
+    } else {
+        path.iter()
+            .copied()
+            .chain([key])
+            .map(quote)
+            .collect::<Vec<_>>()
+            .join(".")
+    };
+    let eol = newline(source);
+    let prefix = if position > 0 && !source[..position].ends_with('\n') {
+        eol
+    } else {
+        ""
+    };
+    let suffix = if position < source.len() || source.ends_with('\n') {
+        eol
+    } else {
+        ""
+    };
+    let mut output = source.to_owned();
+    output.insert_str(position, &format!("{prefix}{label} = {literal}{suffix}"));
+    Ok(output)
+}
+
+fn assignment_end(source: &str, table: &Table) -> Result<usize, String> {
+    let end =
+        table
+            .get_values()
+            .into_iter()
+            .try_fold(None, |latest: Option<usize>, (_, value)| {
+                let end = value.span().ok_or_else(missing_span)?.end;
+                Ok::<_, String>(Some(latest.map_or(end, |v| v.max(end))))
+            })?;
+    if let Some(end) = end {
+        return Ok(source[end..]
+            .find('\n')
+            .map_or(source.len(), |offset| end + offset + 1));
+    }
+    // An empty explicit table's span identifies its header; insert after the
+    // header line, not before it or into a following section.
+    if !table.is_implicit()
+        && let Some(span) = table.span()
+    {
+        let start = span.start;
+        return Ok(source[start..]
+            .find('\n')
+            .map_or(source.len(), |offset| start + offset + 1));
+    }
+    Ok(source
+        .split_inclusive('\n')
+        .take_while(|line| {
+            let text = line.trim_start_matches([' ', '\t', '\r', '\n']);
+            text.is_empty() || text.starts_with('#')
+        })
+        .map(str::len)
+        .sum())
+}
+
+fn insert_inline(
+    source: &str,
+    table: &toml_edit::InlineTable,
+    key: &str,
+    literal: &str,
+) -> Result<String, String> {
+    insert_inline_path(source, table, &[key], literal)
+}
+
+fn insert_inline_path(
+    source: &str,
+    table: &toml_edit::InlineTable,
+    keys: &[&str],
+    literal: &str,
+) -> Result<String, String> {
+    if keys.len() == 1 && table.contains_key(keys[0]) {
+        return Err("TOML answer key already exists.".into());
+    }
+    let span = table.span().ok_or_else(missing_span)?;
+    let closing = span.end.checked_sub(1).ok_or_else(missing_span)?;
+    if source.as_bytes().get(closing) != Some(&b'}') {
+        return Err(missing_span());
+    }
+    // get_values also handles dotted members without depending on logical map
+    // order. Find the last source value, not the lexically last decoded key.
+    let values = table.get_values();
+    let last = values
+        .iter()
+        .map(|(_, value)| value.span().ok_or_else(missing_span))
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .max_by_key(|span| span.end);
+    let end = last.as_ref().map_or(span.start + 1, |s| s.end);
+    source.get(end..closing).ok_or_else(missing_span)?;
+    // This suffix is parser-bounded trivia: only whitespace, commas and
+    // comments can occur after the final complete value.
+    let mut cursor = end;
+    let mut comma = None;
+    let mut comments = Vec::new();
+    while cursor < closing {
+        match source.as_bytes()[cursor] {
+            b' ' | b'\t' | b'\r' | b'\n' => cursor += 1,
+            b',' => {
+                comma = Some(cursor);
+                cursor += 1;
+            }
+            b'#' => {
+                let start = cursor;
+                cursor = source[cursor..closing]
+                    .find('\n')
+                    .map_or(closing, |n| cursor + n);
+                comments.push(start..cursor);
+            }
+            _ => return Err("Cannot locate TOML inline-table closing trivia safely.".into()),
+        }
+    }
+    let mut attached_end = comma.map_or(end, |c| c + 1);
+    if last.is_some() {
+        for comment in &comments {
+            if comment.start < attached_end {
+                continue;
+            }
+            if source[attached_end..comment.start].contains('\n') {
+                break;
+            }
+            attached_end = comment.end;
+        }
+    }
+    let next = comments
+        .iter()
+        .find(|c| c.start >= attached_end)
+        .map_or(closing, |c| c.start);
+    let next_line = line_start(source, next);
+    let own_line = next_line >= attached_end && horizontal_space(&source[next_line..next]);
+    let multiline = source[span.start..closing].contains('\n');
+    let eol = newline(source);
+    let base_indent = &source[line_start(source, span.start)..span.start];
+    let base_indent = &base_indent[..base_indent
+        .bytes()
+        .take_while(|b| matches!(b, b' ' | b'\t'))
+        .count()];
+    let indent = values
+        .iter()
+        .find_map(|(keys, _)| {
+            keys.first()
+                .and_then(|k| k.span())
+                .and_then(|s| indentation(source, s.start))
+        })
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("{base_indent}  "));
+    let member = format!(
+        "{} = {literal}",
+        keys.iter()
+            .map(|key| quote(key))
+            .collect::<Vec<_>>()
+            .join(".")
+    );
+    let (position, text) = if multiline && own_line {
+        (
+            next_line,
+            format!(
+                "{indent}{member}{}{eol}",
+                if comma.is_some() { "," } else { "" }
+            ),
+        )
+    } else if multiline {
+        (
+            attached_end,
+            format!(
+                "{eol}{indent}{member}{}{eol}{base_indent}",
+                if comma.is_some() { "," } else { "" }
+            ),
+        )
+    } else {
+        (
+            attached_end,
+            format!(
+                "{}{member}{}",
+                if last.is_some() { " " } else { "" },
+                if comma.is_some() { "," } else { "" }
+            ),
+        )
+    };
+    let mut edits = vec![(position, text)];
+    if last.is_some() && comma.is_none() {
+        edits.push((end, ",".into()));
+    }
+    edits.sort_by_key(|(position, _)| *position);
+    // At a shared boundary the separator must precede the new member.
+    if edits.len() == 2 && edits[0].0 == edits[1].0 {
+        edits.swap(0, 1);
+    }
+    let mut output = String::new();
+    let mut previous = 0;
+    for (position, text) in edits {
+        output.push_str(source.get(previous..position).ok_or_else(missing_span)?);
+        output.push_str(&text);
+        previous = position;
+    }
+    output.push_str(&source[previous..]);
+    Ok(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::append;

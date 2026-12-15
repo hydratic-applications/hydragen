@@ -74,13 +74,26 @@ impl Presentation {
     }
 
     pub fn init_header(self, width: Option<usize>, version: &str) -> String {
+        self.header(width, version, "INIT", "Initialise a layer")
+    }
+
+    pub fn add_header(self, width: Option<usize>, version: &str) -> String {
+        self.header(width, version, "ADD", "Answer layer questions")
+    }
+
+    fn header(
+        self,
+        width: Option<usize>,
+        version: &str,
+        operation: &str,
+        description: &str,
+    ) -> String {
         let identity = format!(
             "{}  {}",
             self.style().bold().apply_to("Hydragen"),
             self.style().dim().apply_to(format!("v{version}"))
         );
-        let operation = self.style().cyan().bold().apply_to("INIT").to_string();
-        let description = "Initialise a layer";
+        let operation = self.style().cyan().bold().apply_to(operation).to_string();
         let text = [identity, operation, description.to_owned()];
         let needed = 17
             + text
@@ -149,6 +162,76 @@ impl Presentation {
     }
 
     /// A successfully completed add can have a neutral, informational no-op result.
+    pub fn add_completion(
+        self,
+        plan: &hydragen::dependencies::AddPlan,
+        answers: &hydragen::questions::AnswerAdditions,
+    ) -> String {
+        use hydragen::questions::ChangeKind;
+        let changes = answers.changes(plan);
+        if changes.new_answers == 0 {
+            return self.add_success(plan);
+        }
+        let destination = &plan.current().metadata.name;
+        let saved = answers.saved_layers();
+        let green = self.style().green();
+        if changes.kind == ChangeKind::AnswersOnly && plan.requested_sources().len() == 1 {
+            return format!(
+                "{}{}{}{}{}\n",
+                green.apply_to(if self.decorated {
+                    "✓ Saved answers for "
+                } else {
+                    "Saved answers for "
+                }),
+                green.clone().bold().apply_to(saved[0]),
+                green.apply_to(" in "),
+                green.clone().bold().apply_to(destination),
+                green.apply_to(".")
+            );
+        }
+        let mut output = if changes.kind == ChangeKind::AnswersOnly {
+            let prefix = if self.decorated {
+                "✓ Dependencies updated for "
+            } else {
+                "Dependencies updated for "
+            };
+            let mut output = format!(
+                "{}{}{}",
+                green.apply_to(prefix),
+                green.clone().bold().apply_to(destination),
+                green.apply_to(".")
+            );
+            let names: Vec<_> = plan
+                .already_present()
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect();
+            self.add_group(&mut output, "Already present", &names);
+            output
+        } else {
+            // Actual dependency additions already use the green legacy layout.
+            self.add_success(plan).trim_end_matches('\n').to_owned()
+        };
+        self.add_group(&mut output, "Answers saved", &saved);
+        output.push('\n');
+        output
+    }
+
+    fn add_group(self, output: &mut String, label: &str, names: &[&str]) {
+        if names.is_empty() {
+            return;
+        }
+        output.push_str(&format!(
+            "\n\n{} {}",
+            self.style().bold().apply_to(label),
+            self.style().dim().apply_to(format!("({})", names.len()))
+        ));
+        for name in names {
+            output.push_str("\n  ");
+            output.push_str(name);
+        }
+    }
+
     pub fn add_success(self, plan: &hydragen::dependencies::AddPlan) -> String {
         let name = &plan.current().metadata.name;
         let (symbol, headline_style) = if plan.is_noop() {
@@ -404,6 +487,74 @@ mod tests {
     }
 
     #[test]
+    fn answer_only_and_combined_completions_are_green_without_exposing_payloads() {
+        for repeat in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let app = root.path().join("app");
+            let rules = root.path().join("rules");
+            std::fs::create_dir(&app).unwrap();
+            std::fs::create_dir(&rules).unwrap();
+            std::fs::write(
+                rules.join("layer.json"),
+                r#"{"name":"rules","questions":{"q":true}}"#,
+            )
+            .unwrap();
+            std::fs::write(
+                app.join("layer.json"),
+                if repeat {
+                    r#"{"name":"app","dependencies":["../rules"]}"#
+                } else {
+                    r#"{"name":"app"}"#
+                },
+            )
+            .unwrap();
+            let plan = hydragen::dependencies::prepare_add(&app, &["../rules".into()]).unwrap();
+            let questions = hydragen::questions::prepare_questions(&plan).unwrap();
+            let supplied = hydragen::questions::SuppliedAnswers::from_value(
+                serde_json::json!({"rules":{"q":"payload-not-in-completion"}}),
+                None,
+            )
+            .unwrap();
+            let answers = questions.complete(&supplied).unwrap();
+            let expected = if repeat {
+                "Saved answers for rules in app.\n"
+            } else {
+                "Added rules to app.\n\nAnswers saved (1)\n  rules\n"
+            };
+            assert_eq!(
+                presentation(false).add_completion(&plan, &answers),
+                expected
+            );
+            let styled = presentation(true).add_completion(&plan, &answers);
+            assert_eq!(console::strip_ansi_codes(&styled), format!("✓ {expected}"));
+            assert!(!styled.contains("\x1b[34m"));
+            assert!(!styled.contains("payload"));
+            assert!(
+                styled.contains(
+                    &presentation(true)
+                        .style()
+                        .green()
+                        .bold()
+                        .apply_to("app")
+                        .to_string()
+                )
+            );
+            if repeat {
+                assert!(
+                    styled.contains(
+                        &presentation(true)
+                            .style()
+                            .green()
+                            .bold()
+                            .apply_to("rules")
+                            .to_string()
+                    )
+                );
+            }
+        }
+    }
+
+    #[test]
     fn decoration_requires_every_terminal_and_respects_explicit_disables() {
         for mask in 0..8 {
             for (ci, ci_on) in [
@@ -451,6 +602,18 @@ mod tests {
         assert_eq!(rows[2], format!("{} Hydragen  v12.34.56", MOTIF[2]));
         assert_eq!(rows[4], format!("{} INIT", MOTIF[4]));
         assert_eq!(rows[5], format!("{} Initialise a layer", MOTIF[5]));
+    }
+
+    #[test]
+    fn guided_add_header_reuses_identity_without_init_wording_at_normal_and_narrow_widths() {
+        for width in [Some(40), Some(80), None] {
+            let header = presentation(false).add_header(width, "1.2.3");
+            assert_eq!(header.matches("Hydragen").count(), 1);
+            assert!(header.contains("ADD"));
+            assert!(header.contains("Answer layer questions"));
+            assert!(!header.contains("INIT"));
+            assert!(!header.contains("Initialise"));
+        }
     }
 
     #[test]
