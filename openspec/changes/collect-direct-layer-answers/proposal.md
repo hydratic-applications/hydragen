@@ -1,8 +1,16 @@
 ## Why
 
-The `layer-a` illustration establishes supported choices, but the CLI cannot yet
-collect them when a consumer adds that layer. The next focused increment makes
-that interaction real without introducing rendering or transitive questions.
+The original increment turned the `layer-a` illustration's supported choices
+into real answer collection when adding a layer, without introducing rendering
+or transitive questions.
+
+The original collection and inline-input work is complete. The approved bounded
+follow-up makes questions required by default, rejects required empty-string
+answers consistently, and lets authors explicitly mark questions optional so
+developers can genuinely omit them. The follow-up and its question-first
+presentation are implemented, independently reviewed and validated, including
+full stable/MSRV suites and package verification. Earlier completed tasks remain
+historical evidence of the prior contract.
 
 ## What Changes
 
@@ -10,6 +18,19 @@ that interaction real without introducing rendering or transitive questions.
   Draft 2020-12 answer schemas, with exactly two optional authoring aliases:
   `prompt` for `title` and `choices` for `enum`. Plain standard schemas work too.
   Normalize aliases only in memory at schema positions, never in answer data.
+- Keep that per-answer schema map and add question-root boolean `optional`
+  metadata, defaulting to false. Required questions reject empty-string answers
+  through a maintained schema definition and shared standard validation across
+  saved, file, inline, prompted, and final-plan values. Source schemas continue
+  to own all other value constraints, without changing local reference bases.
+- Let optional text controls skip on empty Enter and optional enum/boolean
+  controls use a distinct typed Skip action. Persist no value or skip record for
+  omission. Explicit provided optional values still validate; false, zero, null,
+  empty containers, and whitespace are not implicitly converted to omission.
+- Match init's existing cliclack theme, optional labels, native Skip/`Skipped`
+  presentation, required-field correction, and cancellation/completion conventions,
+  reusing small presentation helpers without importing init metadata constraints
+  or redesigning init.
 - Persist consumer answers as JSON values keyed by verified dependency name and
   question identifier in the consumer layer manifest. Validate known map shapes
   through the maintained schema and answer values through the same compiled
@@ -30,8 +51,9 @@ that interaction real without introducing rendering or transitive questions.
   supplied inline or through a file, not flags for individual dynamic questions.
   A leading `{` after JSON whitespace selects inline JSON; everything else is a
   native file path. Malformed inline JSON never falls back to reading a file.
-  Supplying the option selects a prompt-free route; missing or invalid values
-  fail without writes. Piped answers and positional answers remain unsupported.
+  Supplying the option selects a prompt-free route; missing required answers or
+  invalid supplied values fail without writes. Missing optionals are allowed.
+  Piped answers and positional answers remain unsupported.
 - Keep edits insertion-only and reject values that the selected format cannot
   represent, such as TOML null, with a specific error before staging rather than
   silently converting data.
@@ -61,8 +83,12 @@ Maintained schema, layer manifest models/editing, dependency planning, CLI
 interaction/diagnostics, tests, and user/contributor documentation. No dependency
 content is fetched, copied, rendered, or templated; no contribution capture,
 registry access, upgrade workflow, or cross-layer question aggregation is added.
-Every declared question requires an answer; optional questions, automatic default
-insertion, coercion, executable validators, and a general-purpose form engine are
-outside this increment. Newly known question/answer fields no longer accept
+Every required question needs a valid non-empty-string answer; missing optional
+answers do not block unattended or explicit-answer execution. Invalid saved
+optional answers still fail. A skipped optional may be offered again on explicit
+re-add because skips are not remembered. Automatic default insertion, remembered
+skips, answer replacement/reset, coercion, executable validators, and a
+general-purpose form engine remain outside this increment.
+Newly known question/answer fields no longer accept
 arbitrary invalid shapes.
-Existing uncommitted philosophy work remains a separate change.
+The previously committed philosophy work remains a separate OpenSpec change.

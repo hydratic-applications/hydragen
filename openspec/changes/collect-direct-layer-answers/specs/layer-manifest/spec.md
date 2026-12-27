@@ -11,6 +11,14 @@ existing library, and reject malformed definitions without external retrieval.
 This MUST apply consistently to reusable library validation, every supported
 format loader, field structures, and complete candidates, not only CLI prompting.
 
+For each object question, the maintained schema MUST define a root `optional`
+property accepting only booleans. Omission or false MUST mean required; true
+MUST permit omission of that question's answer. Boolean question schemas MUST
+remain required by default. This is Hydragen presence metadata, not a third
+alias, a question-wrapper format, or JSON Schema's object-property `required`
+keyword. Nested schemas and literal values named `optional` MUST NOT acquire
+presence semantics or be rewritten.
+
 Question identifiers MUST use the maintained non-blank definition without
 trimming or rewriting. Standard schema keyword constraints MUST come from the
 standard meta-validator and compiler, not a custom choice schema. Title and type
@@ -36,6 +44,24 @@ without normalization during loading or editing.
 - **WHEN** a layer manifest omits questions or supplies an empty object
 - **THEN** it defines no questions and remains valid
 - **AND** init does not generate questions or answers placeholders
+
+#### Scenario: Required by default with explicit root optional metadata
+
+- **WHEN** question entries omit `optional`, use root `optional: false`, use root `optional: true`, or are boolean schemas
+- **THEN** only the object entry with root true permits an absent answer
+- **AND** all other entries retain required presence without generating stored defaults
+
+#### Scenario: Optional marker has one maintained boolean shape
+
+- **WHEN** an object question supplies root `optional` as a string, number, null, array, or object
+- **THEN** maintained schema validation rejects that authored location in every supported format
+- **AND** bundled-validator setup errors remain distinct from this content failure
+
+#### Scenario: Nested optional data has no presence meaning
+
+- **WHEN** a question defines an object property named `optional`, includes `optional` in a nested schema, or contains it inside enum/const/default/example/extension data
+- **THEN** none makes the containing question optional or changes the payload
+- **AND** existing alias normalization and source-preserving edits retain that data unchanged
 
 #### Scenario: Invalid known shapes or schema definitions fail
 
@@ -66,8 +92,8 @@ The standalone answer map, whether inline or file-supplied, MUST use the same ro
 checks MUST NOT require an answer group to match a declared dependency, validate
 answer values against guessed questions, or establish completeness. Explicit
 requested-source relationship checks MUST use the retained compiled question
-schemas. Extra schema-valid saved keys MUST remain preservable; extra supplied
-keys MUST still fail relationship checks.
+schemas and shared required-answer policy below. Extra schema-valid saved keys
+MUST remain preservable; extra supplied keys MUST still fail relationship checks.
 
 All formats MUST preserve exact decoded values without coercion, stringification,
 trimming, or annotation/default insertion. Values unrepresentable in a selected
@@ -80,7 +106,7 @@ that content was rendered.
 
 - **WHEN** answers include strings, empty strings, booleans, numbers, objects, arrays, or null in formats that can represent them
 - **THEN** shared map validation preserves their exact types and decoded values
-- **AND** source question schemas separately determine acceptance when requested
+- **AND** source question schemas and required-answer policy separately determine acceptance when requested
 
 #### Scenario: Group shape and value shape remain distinct
 
@@ -104,6 +130,42 @@ that content was rendered.
 
 - **WHEN** a valid answer containing null would be inserted into TOML
 - **THEN** persistence refuses specifically before staging without turning it into a string, dropping it, or converting the layer manifest format
+
+### Requirement: Maintain required-answer empty-string policy separately from source schemas
+
+The maintained layer manifest schema MUST own a standard schema definition for
+rejecting the empty string as a required answer. The shared standard-validator
+API MUST enforce this policy alongside the independently compiled source schema
+for saved, file, inline, prompted, enum-candidate, and final-plan values. It MUST
+NOT duplicate acceptance in an ad hoc Rust predicate or wrap/rebase a source
+schema in a way that changes local fragment or anchor resolution. Exact API and
+definition names are implementation choices, not a new validation language.
+
+The rule MUST reject only a required answer that is itself `""`; it MUST NOT
+trim or normalise strings, forbid nested empty strings, or treat false, zero,
+null, or empty containers as omission. Those values MUST remain subject to their
+source schema and existing representability/resource limits. Optional provided
+empty strings MUST remain eligible for source validation, not be coerced to
+absence. Map-shape validation without a known source MUST NOT guess requiredness.
+Missing/invalid bundled policy definitions or validator setup MUST remain fatal
+typed setup errors, distinct from editable required-answer rejection.
+
+#### Scenario: Required empty strings fail through shared validation
+
+- **WHEN** a required question's source schema accepts an empty string and saved, file, inline, prompted, or final-plan input supplies `""`
+- **THEN** the maintained required-answer rule rejects the answer consistently
+- **AND** a prompt can request correction but explicit input fails without fallback or writes
+
+#### Scenario: Other values and nested empty strings are not presence sentinels
+
+- **WHEN** provided values are whitespace-only strings, false, zero, null, empty containers, or objects/arrays containing empty strings
+- **THEN** source validation decides their acceptance without trimming, coercion, or extra presence exclusions
+
+#### Scenario: Source reference meaning survives presence validation
+
+- **WHEN** a required or optional question uses a supported root identity, local fragment, or anchor
+- **THEN** presence validation does not change where the source schema's references resolve
+- **AND** malformed source definitions and internal policy setup failures retain their distinct typed attribution
 
 ## MODIFIED Requirements
 

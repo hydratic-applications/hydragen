@@ -205,7 +205,9 @@ For a layer manifest initially containing only `name: my-project`, the resulting
 
 ```yaml
 name: my-project
-dependencies: ["../shared-agent-rules", "../shared-config"]
+dependencies:
+  - ../shared-agent-rules
+  - ../shared-config
 ```
 
 Use explicit paths: `./shared-config`, `../shared-config`, or a native absolute
@@ -263,7 +265,8 @@ records both the reference and answer:
 
 ```yaml
 name: my-project
-dependencies: ["../shared-buttons"]
+dependencies:
+  - ../shared-buttons
 answers:
   shared-buttons:
     button_variant: secondary
@@ -271,10 +274,17 @@ answers:
 
 Each question uses JSON Schema to describe valid values for one answer. `prompt`
 and `choices` are the only aliases, for `title` and `enum`; canonical schemas work
-too. Every declared question needs a present, schema-valid answer, including when
-its value is `false`, `0`, `""`, or `null`. `default` is descriptive only: it never
-supplies or prefills an answer. Invalid saved answers fail; add does not replace
-them.
+too. Questions are required by default; put `optional: true` at an object
+question's root to allow omission. Required answers cannot be empty strings.
+At an optional text prompt, empty Enter skips; optional choice/boolean prompts
+offer Skip, initially selected. Skips save no answer and may be offered again
+when that source is explicitly re-added.
+
+Provided values still need to satisfy the question schema: `false`, `0`, and
+`null` are values, not skips. An optional JSON input or enum can intentionally
+supply `""` if allowed. Text is not trimmed. `default` is descriptive only: it
+never supplies or prefills an answer. Invalid saved answers, including optional
+ones, fail; add does not replace them.
 
 New answers stay in memory until collection is complete, then references and
 answers are saved together through one atomic update. Escape or Ctrl-C cancels
@@ -300,17 +310,18 @@ Both forms use the same strict JSON map, without an `answers` wrapper:
 ```
 
 Add validates supplied keys and values and combines them with valid saved answers.
-The combined set must answer every question on the requested layers. Unknown
-keys, invalid values, incomplete input, or conflicts with saved values fail
-without questions or writes; equal saved/supplied values are harmless. **Relative
+The combined set must answer every required question on the requested layers;
+missing optional answers are allowed. Unknown keys, invalid provided values,
+missing required answers, or conflicts with saved values fail without questions
+or writes; equal saved/supplied values are harmless. **Relative
 answer-file paths use your invocation directory**, unlike relative source paths.
 For a UTF-8 argument, a leading `{` after JSON whitespace (space, tab, carriage
 return, or line feed) selects inline input; everything else is an unchanged
-native file path. Use `./{filename}` or an
-absolute path for a literal brace-prefixed filename. Invalid inline JSON never
+native file path. Use `./{filename}` or an absolute path for a literal
+brace-prefixed filename. Invalid inline JSON never
 falls back to reading a file or asking questions.
-Without `--answers`, disabled interaction also fails if saved answers are
-incomplete; add does not read piped answers.
+Without `--answers`, disabled interaction also fails if required saved answers
+are missing; add does not read piped answers.
 
 **Do not supply secrets.** Answers are stored unencrypted in the layer manifest
 and may be shared or committed. There is no secret-input facility, and invalid
@@ -323,8 +334,10 @@ behaviour, and limits.
 ## Output and automation
 
 Unguided add results use standard output; guided completion uses standard error
-once, without a duplicate stdout result. No-change results are informational and
-still exit successfully. Warnings and errors from either command use
+once, without a duplicate stdout result. A formatting-only update reports that the
+layer manifest was formatted; a repeat already in the standard layout reports
+no changes. No-change results are informational and still exit successfully.
+Warnings and errors from either command use
 standard error, and errors return a nonzero exit status. Global
 `--non-interactive` is accepted before or after either subcommand.
 
@@ -404,9 +417,17 @@ is no force option.
 If a write fails, a partial new layer manifest may remain. Inspect the path
 reported in the error before retrying.
 
-Add edits only the selected current layer manifest, which must be a regular file,
-not a symlink. It preserves the format, comments, and unrelated source text and
-data, or refuses an edit it cannot perform safely. Dependency files are read only.
+Hydragen owns the layer manifest's presentation. Successful init/add operations
+use consistent, pretty formatting for the whole file in its chosen format,
+preserving configuration values, existing answers and extra fields—not
+hand-edited layout or comments. JSONC output uses pretty JSON, so its comments
+are removed. A successful add also fixes formatting when the dependency is already
+present; only an unchanged result already in the standard layout avoids rewriting
+the file.
+
+Add updates only the selected current layer manifest, which must be a regular
+file, not a symlink. Dependency and answer-input files are read only. Failed
+validation, cancellation, help and version leave files untouched.
 Updates use a hidden staging file beside the layer manifest and atomic replacement,
 preserving file permissions. Handled failures before replacement leave the original
 intact; cleanup failures identify any staging file left behind. Replacement changes
@@ -426,8 +447,10 @@ Abrupt termination can leave a hidden staging file. Atomic replacement does not
 guarantee survival of every power failure or preserve all filesystem metadata.
 There is no lock or concurrent-edit check: simultaneous writers can overwrite
 each other's updates. Avoid editing the layer manifest concurrently with add.
-See the [addition and safety specification](openspec/specs/layer-dependency-addition/spec.md)
-for the detailed contract.
+See the [canonical formatting design](openspec/changes/pretty-layer-manifest-updates/design.md)
+and [addition and safety specification](openspec/specs/layer-dependency-addition/spec.md)
+for the detailed contract; the formatting design supersedes the older source-layout
+preservation rules.
 
 ## Help
 

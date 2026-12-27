@@ -12,18 +12,18 @@ use hydragen::questions::{
 use serde_json::Value;
 
 use crate::diagnostics::AddCommandError;
-use crate::interaction::GuidedSession;
+use crate::interaction::{AnswerAction, GuidedSession};
 
 fn label(question: &PendingQuestion) -> String {
-    let mut text = format!(
-        "{} / {}",
-        display(&question.layer_name),
-        display(&question.id)
-    );
-    if question.title() != question.id {
-        text.push_str(&format!(" — {}", display(question.title())));
+    display(question.title()).to_string()
+}
+
+fn prompt_label(question: &PendingQuestion) -> String {
+    match question.prompt() {
+        PromptKind::Integer | PromptKind::Number => format!("{} (JSON number)", label(question)),
+        PromptKind::Json => format!("{} (JSON value)", label(question)),
+        _ => label(question),
     }
-    text
 }
 
 fn value_label(value: &Value) -> String {
@@ -56,7 +56,28 @@ fn attributed(question: &PendingQuestion, source: AnswerValidationError) -> io::
 }
 
 fn retry(question: &PendingQuestion, error: &impl std::fmt::Display) -> String {
-    format!("{}: {}", label(question), display(error))
+    let message = format!("{}: {}", label(question), display(error));
+    if question.optional()
+        && !matches!(
+            question.prompt(),
+            PromptKind::Enum { .. } | PromptKind::Boolean
+        )
+    {
+        format!("{message}, or clear the field and press Enter to skip.")
+    } else {
+        message
+    }
+}
+
+fn rejection(question: &PendingQuestion, error: &AnswerValidationError) -> String {
+    if matches!(error, AnswerValidationError::RequiredEmpty(_)) {
+        format!(
+            "{}: Enter a non-empty answer; this question is required.",
+            label(question)
+        )
+    } else {
+        retry(question, error)
+    }
 }
 
 /// Cliclack text callbacks can only retry. Keep fatal validator failures out of
@@ -72,7 +93,7 @@ impl Validation {
     ) -> Result<(), String> {
         match result {
             Ok(()) => Ok(()),
-            Err(error) if error.is_retryable() => Err(retry(question, &error)),
+            Err(error) if error.is_retryable() => Err(rejection(question, &error)),
             Err(error) => {
                 *self.0.borrow_mut() = Some(attributed(question, error));
                 Ok(())
@@ -97,29 +118,46 @@ fn parse_text(question: &PendingQuestion, text: &str) -> Result<Value, String> {
     }
 }
 
-fn text(question: &PendingQuestion) -> io::Result<Value> {
-    let validation = Validation::default();
-    let callback = validation.clone();
-    let frozen = question.clone();
-    let prompt = match question.prompt() {
-        PromptKind::String => label(question),
-        PromptKind::Integer | PromptKind::Number => format!("{} (JSON number)", label(question)),
-        _ => format!("{} (JSON value)", label(question)),
-    };
-    let input: io::Result<String> = cliclack::input(prompt)
-        // Required presence is schema-backed: "" is not omission.
-        .required(false)
-        .validate(move |text: &String| {
-            let value = parse_text(&frozen, text)?;
-            callback.check(&frozen, frozen.validate(&value))
-        })
-        .interact();
-    let accepted = validation.finish(input)?;
-    let value = parse_text(question, &accepted).map_err(io::Error::other)?;
+fn check_text(
+    question: &PendingQuestion,
+    text: &str,
+    validation: &Validation,
+) -> Result<(), String> {
+    if text.is_empty() {
+        if question.optional() {
+            return Ok(());
+        }
+        // Input interpretation only: the backend owns required-value acceptance
+        // and its retryable/fatal classification, including before JSON parsing.
+        return validation.check(question, question.validate(&Value::String(String::new())));
+    }
+    let value = parse_text(question, text)?;
+    validation.check(question, question.validate(&value))
+}
+
+fn accepted_text(question: &PendingQuestion, accepted: &str) -> io::Result<Option<Value>> {
+    if question.optional() && accepted.is_empty() {
+        return Ok(None);
+    }
+    let value = parse_text(question, accepted).map_err(io::Error::other)?;
     question
         .validate(&value)
         .map_err(|error| attributed(question, error))?;
-    Ok(value)
+    Ok(Some(value))
+}
+
+fn text(question: &PendingQuestion) -> io::Result<Option<Value>> {
+    let validation = Validation::default();
+    let callback = validation.clone();
+    let frozen = question.clone();
+    let mut input = cliclack::input(prompt_label(question))
+        .required(false)
+        .validate(move |text: &String| check_text(&frozen, text, &callback));
+    if question.optional() {
+        input = input.placeholder("Clear the field and press Enter to skip.");
+    }
+    let accepted: String = validation.finish(input.interact())?;
+    accepted_text(question, &accepted)
 }
 
 /// Confirm has no native validation callback. Reopen that same native control
@@ -135,7 +173,7 @@ fn boolean(
         match question.validate(&Value::Bool(value)) {
             Ok(()) => return Ok(Value::Bool(value)),
             Err(error) if error.is_retryable() => {
-                reject(&retry(question, &error))?;
+                reject(&rejection(question, &error))?;
                 highlighted = value;
             }
             Err(error) => return Err(attributed(question, error)),
@@ -143,7 +181,62 @@ fn boolean(
     }
 }
 
-fn collect_question(question: &PendingQuestion) -> io::Result<Value> {
+fn selected_value(
+    question: &PendingQuestion,
+    values: &[Value],
+    action: AnswerAction,
+) -> Result<Option<Value>, AnswerValidationError> {
+    match action {
+        AnswerAction::Skip => Ok(None),
+        AnswerAction::Value(index) => {
+            let value = values[index].clone();
+            question.validate(&value)?;
+            Ok(Some(value))
+        }
+    }
+}
+
+fn optional_select(
+    question: &PendingQuestion,
+    values: &[Value],
+    session: &GuidedSession,
+) -> io::Result<Option<Value>> {
+    let mut rows = values
+        .iter()
+        .enumerate()
+        .map(|(index, value)| {
+            (
+                value_label(value),
+                String::new(),
+                AnswerAction::Value(index),
+            )
+        })
+        .collect::<Vec<_>>();
+    rows.push(("Skip".into(), "Leave unanswered".into(), AnswerAction::Skip));
+    session.answer_rows(rows.clone());
+    loop {
+        let mut select = cliclack::select(label(question))
+            .initial_value(AnswerAction::Skip)
+            .max_rows(7);
+        for (label, hint, action) in &rows {
+            select = select.item(*action, label, hint);
+        }
+        let action = select.interact()?;
+        match selected_value(question, values, action) {
+            Ok(value) => return Ok(value),
+            Err(error) if error.is_retryable() => {
+                cliclack::log::error(rejection(question, &error))?
+            }
+            Err(error) => return Err(attributed(question, error)),
+        }
+    }
+}
+
+fn collect_question(
+    question: &PendingQuestion,
+    session: &GuidedSession,
+) -> io::Result<Option<Value>> {
+    let _scope = session.question(question, prompt_label(question));
     if let Some(description) = question
         .description()
         .filter(|text| !text.trim().is_empty())
@@ -151,6 +244,12 @@ fn collect_question(question: &PendingQuestion) -> io::Result<Value> {
         cliclack::log::info(display(description))?;
     }
     match question.prompt() {
+        PromptKind::Enum { values } if question.optional() => {
+            optional_select(question, values, session)
+        }
+        PromptKind::Boolean if question.optional() => {
+            optional_select(question, &[Value::Bool(false), Value::Bool(true)], session)
+        }
         PromptKind::Enum { values } => {
             let mut select = cliclack::select(label(question))
                 .initial_value(0usize)
@@ -163,7 +262,7 @@ fn collect_question(question: &PendingQuestion) -> io::Result<Value> {
             question
                 .validate(&value)
                 .map_err(|error| attributed(question, error))?;
-            Ok(value)
+            Ok(Some(value))
         }
         PromptKind::Boolean => boolean(
             question,
@@ -173,20 +272,26 @@ fn collect_question(question: &PendingQuestion) -> io::Result<Value> {
                     .interact()
             },
             |message| cliclack::log::error(message),
-        ),
+        )
+        .map(Some),
         _ => text(question),
     }
 }
 
-pub fn collect(questions: &QuestionPlan, session: &GuidedSession) -> io::Result<SuppliedAnswers> {
+pub fn collect(
+    questions: &QuestionPlan,
+    session: &GuidedSession,
+    plan: &hydragen::dependencies::AddPlan,
+) -> io::Result<SuppliedAnswers> {
     let result = (|| {
-        session.open_add()?;
+        session.open_add(plan)?;
         let mut answers = SuppliedAnswers::empty();
         for question in questions.missing() {
-            let value = collect_question(question)?;
-            answers
-                .insert(question, value)
-                .map_err(|error| attributed(question, error))?;
+            if let Some(value) = collect_question(question, session)? {
+                answers
+                    .insert(question, value)
+                    .map_err(|error| attributed(question, error))?;
+            }
         }
         Ok(answers)
     })();
@@ -310,7 +415,7 @@ mod tests {
         assert_eq!(value, json!(true));
         assert_eq!(highlighted, [false, false]);
         assert_eq!(rejections.len(), 1);
-        assert!(rejections[0].contains("rules / q"));
+        assert!(rejections[0].contains("q:"));
         let q = question(json!({"type":"boolean"}));
         let value = boolean(&q, |_| Ok(false), |_| panic!("false is a valid answer")).unwrap();
         assert_eq!(value, json!(false));
@@ -327,7 +432,7 @@ mod tests {
         let rejected = q.validate(&json!(""));
         assert!(validation.check(&q, rejected).is_err());
         assert!(validation.finish(Ok("still editable")).is_ok());
-        let Err(AnswerValidationError::Rejected(violation)) = q.validate(&json!("")) else {
+        let Err(AnswerValidationError::Rejected(violation)) = q.validate(&json!("x")) else {
             panic!("expected a constraint rejection")
         };
         for error in [
@@ -357,7 +462,7 @@ mod tests {
     #[test]
     fn labels_and_enum_values_are_display_safe_without_changing_the_frozen_payload() {
         let raw = "hostile\x1b[2J\n\u{202e}\\literal";
-        let q = question(json!({"title":raw,"description":raw,"choices":[raw,""]}));
+        let q = question(json!({"optional":true,"title":raw,"description":raw,"choices":[raw,""]}));
         let safe = label(&q);
         assert!(!safe.contains(['\x1b', '\n', '\u{202e}']));
         assert!(safe.contains(&display(raw).to_string()));
@@ -369,5 +474,76 @@ mod tests {
         assert_eq!(value_label(&values[1]), "\"\"");
         let feedback = retry(&q, &raw);
         assert!(!feedback.contains(['\x1b', '\n', '\u{202e}']));
+    }
+
+    #[test]
+    fn text_presence_precedes_parsing_and_optional_omission_is_not_a_value() {
+        for schema in [
+            json!({"type":"string"}),
+            json!({"type":"integer"}),
+            json!(true),
+        ] {
+            let q = question(schema);
+            let error = check_text(&q, "", &Validation::default()).unwrap_err();
+            assert!(error.contains("q: Enter a non-empty answer"), "{error}");
+            assert!(!error.contains("strict JSON"), "{error}");
+        }
+        let required_json = question(json!(true));
+        assert!(
+            check_text(&required_json, "\"\"", &Validation::default())
+                .unwrap_err()
+                .contains("required")
+        );
+        for schema in [
+            json!({"optional":true,"type":"string","minLength":2}),
+            json!({"optional":true,"type":"number"}),
+            json!({"optional":true}),
+        ] {
+            let q = question(schema);
+            assert!(check_text(&q, "", &Validation::default()).is_ok());
+            assert_eq!(accepted_text(&q, "").unwrap(), None);
+        }
+        let raw = question(json!({"optional":true,"type":"string"}));
+        assert_eq!(accepted_text(&raw, "  ").unwrap(), Some(json!("  ")));
+        let optional_json = question(json!({"optional":true}));
+        for (text, value) in [
+            ("\"\"", json!("")),
+            ("false", json!(false)),
+            ("0", json!(0)),
+            ("null", json!(null)),
+        ] {
+            assert_eq!(accepted_text(&optional_json, text).unwrap(), Some(value));
+        }
+        let error = check_text(&optional_json, " ", &Validation::default()).unwrap_err();
+        assert!(error.contains("or clear the field and press Enter to skip."));
+    }
+
+    #[test]
+    fn optional_selector_actions_do_not_interpret_payload_words_or_falsy_values() {
+        let q = question(json!({"optional":true,"enum":["Skip","Skipped","",false,0,null]}));
+        let PromptKind::Enum { values } = q.prompt() else {
+            panic!("enum")
+        };
+        assert_eq!(
+            selected_value(&q, values, AnswerAction::Skip).unwrap(),
+            None
+        );
+        for (index, value) in values.iter().enumerate() {
+            assert_eq!(
+                selected_value(&q, values, AnswerAction::Value(index)).unwrap(),
+                Some(value.clone())
+            );
+        }
+        let q = question(json!({"optional":true,"type":"boolean","const":true}));
+        let values = [json!(false), json!(true)];
+        assert!(
+            selected_value(&q, &values, AnswerAction::Value(0))
+                .unwrap_err()
+                .is_retryable()
+        );
+        assert_eq!(
+            selected_value(&q, &values, AnswerAction::Value(1)).unwrap(),
+            Some(json!(true))
+        );
     }
 }

@@ -12,7 +12,10 @@ use crate::{Author, Metadata};
 
 mod decode;
 pub mod edit;
+mod encode;
 pub mod schema;
+
+pub use encode::encode_document;
 
 /// Decode one strict JSON value, retaining the recursive duplicate-key guard.
 /// This is syntax only; callers validate answer shape and constraints separately.
@@ -414,7 +417,7 @@ impl fmt::Display for EncodeError {
             Self::Metadata(source) => source.fmt(formatter),
             Self::Serialization { format, message } => write!(
                 formatter,
-                "Could not serialise {format} layer metadata: {}",
+                "Could not serialise {format} layer manifest: {}",
                 display(message)
             ),
         }
@@ -435,53 +438,9 @@ pub fn encode_metadata(
     metadata: &Metadata,
     format: LayerManifestFormat,
 ) -> Result<Vec<u8>, EncodeError> {
-    let serialization_error = |error: String| EncodeError::Serialization {
+    let value = serde_json::to_value(metadata).map_err(|error| EncodeError::Serialization {
         format,
-        message: error,
-    };
-    let value =
-        serde_json::to_value(metadata).map_err(|error| serialization_error(error.to_string()))?;
-    validate_document(&value).map_err(EncodeError::Metadata)?;
-    // Serialize the struct, not the generic map, to retain name/author/description order.
-    let mut text = match format {
-        LayerManifestFormat::Yaml | LayerManifestFormat::Yml => {
-            serde_saphyr::to_string(metadata)
-                .map_err(|error| serialization_error(error.to_string()))?
-        }
-        LayerManifestFormat::Toml => encode_toml_metadata(metadata).map_err(serialization_error)?,
-        LayerManifestFormat::Json | LayerManifestFormat::Jsonc => {
-            serde_json::to_string_pretty(metadata)
-                .map_err(|error| serialization_error(error.to_string()))?
-        }
-    };
-    if !text.ends_with('\n') {
-        text.push('\n');
-    }
-    Ok(text.into_bytes())
-}
-
-// Encode each root value using TOML's own value serializer. In particular an
-// object author must be an inline root value, never an [author] section that
-// would absorb the following description. Struct serialization supplies stable
-// name/email/url order; no separate escaping or content grammar is introduced.
-fn encode_toml_metadata(metadata: &Metadata) -> Result<String, String> {
-    use serde::Serialize;
-    fn field(text: &mut String, name: &str, value: &impl Serialize) -> Result<(), String> {
-        text.push_str(name);
-        text.push_str(" = ");
-        value
-            .serialize(toml::ser::ValueSerializer::new(text))
-            .map_err(|error| error.to_string())?;
-        text.push('\n');
-        Ok(())
-    }
-    let mut text = String::new();
-    field(&mut text, "name", &metadata.name)?;
-    if let Some(author) = &metadata.author {
-        field(&mut text, "author", author)?;
-    }
-    if let Some(description) = &metadata.description {
-        field(&mut text, "description", description)?;
-    }
-    Ok(text)
+        message: error.to_string(),
+    })?;
+    encode_document(&value, format)
 }

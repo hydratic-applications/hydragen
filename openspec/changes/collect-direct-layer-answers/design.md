@@ -17,20 +17,22 @@ language. Relevant primary sources:
 - [JSON Schema annotations](https://json-schema.org/understanding-json-schema/reference/annotations)
 - [Draft 2020-12 validation](https://json-schema.org/draft/2020-12/json-schema-validation)
 
-Add currently verifies local relationships and updates references without
-prompts. This increment deliberately extends that interaction while preserving
-batch verification, source-preserving edits, atomic replacement, and legacy
-questionless behaviour. It collects inputs; it does not apply content.
+The original collection and inline-input increments are implemented. Their
+completed tasks and verification results describe the earlier contract. The
+approved follow-up below adds explicit optional questions and required-answer
+empty-string rejection; it is not yet implemented. It preserves batch
+verification, source-preserving edits, atomic replacement, and questionless
+behaviour. Collection still does not apply content.
 
 ## Goals / Non-Goals
 
 **Goals:** Let directly requested local layers declare flexible, standards-based
-answer constraints; collect missing values through native cliclack or one
-strictly separate inline-or-file argument route; reuse valid saved values; persist references
-and answers together without rewriting existing source.
+answer constraints and explicit omission; collect missing values through native
+cliclack or one strictly separate inline-or-file argument route; reuse valid
+saved values; persist references and answers together without rewriting source.
 
-**Non-Goals:** Rendering, templates, transitive question collection, optional
-questions, automatic default insertion, coercion, secret input, answer
+**Non-Goals:** Rendering, templates, transitive question collection, remembered
+skips, automatic default insertion, coercion, secret input, answer
 replacement/reset, registry sources, per-question flags, executable validators,
 or a general schema-driven widget framework.
 
@@ -39,12 +41,16 @@ or a general schema-driven widget framework.
 ### Use standard per-answer schemas with two optional aliases
 
 `questions` is an optional map from non-blank identifiers to JSON Schema object
-or boolean schemas. Each entry validates one answer independently. Every declared
-question requires a present answer at add; `false`, `0`, `""`, and `null` are
-present values, not omission. A schema's `required` keyword retains its standard
-meaning for properties inside an object answer. It does not control whether a
-question is asked. `default` and `examples` remain annotations; neither supplies
-an answer or silently prefills one.
+or boolean schemas. Each entry validates one answer independently. Object entries
+may include root `optional: true`; omission or `optional: false` makes the
+question required. Boolean schemas are required by default. A required answer
+must be present and must not be the empty string. An optional question can remain
+unanswered, but any provided value still validates. False, zero, null, empty
+containers, and whitespace-only strings are not omission; their acceptance is
+source-schema-controlled without trimming. A schema's `required` keyword keeps
+its standard meaning for properties inside an object answer, not question
+presence. `default` and `examples` remain annotations; neither supplies an answer
+or silently prefills one.
 
 Support exactly two Hydragen authoring aliases: `prompt` → `title` and
 `choices` → `enum`. Encourage these readable spellings in usage examples while
@@ -94,10 +100,131 @@ Keep original documents and source bytes untouched. Aliases are Hydragen
 extensions: an external validator must receive the normalized schema to enforce
 `choices`; the authored alias is not itself a standard validation keyword.
 
+### Make required answers non-empty and optional omission explicit
+
+The user wants empty required text to request an answer, and empty optional text
+to skip rather than save an empty string. Retain the existing schema map instead
+of introducing question wrappers or a new form language. `optional` is
+Hydragen presence metadata, not a third alias or JSON Schema's `required`
+keyword. Validate its boolean shape through the maintained layer manifest
+schema only at each object question's root. Nested schema keywords, property
+names, and literal data named `optional` are not interpreted or rewritten.
+
+Keep the source schema independently compiled at its existing resource base, so
+local fragments and anchors retain their meaning. Define required-answer
+empty-string rejection in a maintained standard schema definition and enforce
+it through the shared validator API alongside source validation, not a separate
+Rust acceptance predicate. This policy rejects only an answer that is itself
+`""`, not empty strings inside a schema-valid array or object. The same checks
+apply to saved, file, inline, prompted, enum-candidate, and final-plan values.
+Exact API/type choices belong to implementation; typed setup failures must
+remain distinct from editable answer rejection.
+
+Optional raw-text, numeric-text, and JSON-text controls interpret exactly empty
+Enter as omission before parsing. Whitespace is not trimmed into omission.
+Explicit optional JSON `""`, supplied in a file, inline map, JSON-valued control,
+or a typed enum choice, remains an intentional value if the source permits it.
+Optional enum and boolean controls add a typed Skip action, initially selected;
+Skip is separate from every JSON value, including a string labelled `Skip` and
+boolean false. Required controls retain their existing native paths.
+
+No answer key, null substitute, tombstone, remembered-skip record, or otherwise
+unneeded empty answer group is written for a skip. Missing optionals do not
+block automation. With no remembered skip, explicitly re-adding a source can
+offer its unanswered optionals again. This known tradeoff avoids adding reset
+or reconfiguration machinery. This decision replaces the earlier deferral of
+optional questions, without selecting automatic defaults or future update rules.
+
+### Keep the question experience consistent with init
+
+Use init's existing `optional_input`, `metadata_input`, `collect_ready_input`,
+and author/contact selectors in `src/interaction.rs` as the presentation
+reference. Reuse small suitable helpers and the shared cliclack theme rather
+than create an add-only interaction language or form framework. Preserve the
+same control layout and wrapping, dim `(optional)` label, native required
+in-place feedback, Skip row, dimmed italic `Skipped` for accepted omissions,
+cancellation, and single completion on stderr. Keep useful layer/question
+attribution within that style; no new visual treatment is needed.
+
+For optional text rejection, give the applicable schema correction followed by
+init's `or clear the field and press Enter to skip.` recovery. Avoid redundant
+help beside every question. Init and add proceed from a concise operation introduction directly
+to the first prompt, without generic instructions about Enter, required questions
+or empty-text semantics. Actual use showed that even a short shared opening hint
+adds noise before it is needed. Keep optional-field placeholders and useful
+correction at the affected input; do not hide necessary safety warnings. This
+applies the foundations' quiet-interaction principle, not a ban on contextual help.
+Do not copy init metadata's non-blank rules or name defaults into dynamic input:
+whitespace remains schema-controlled, optional JSON empty strings can be values,
+and schema `default` stays an annotation rather than a prefill. Keep author
+discovery and init's current selector defaults untouched. The approved initial
+Skip choice is specific to optional dynamic enum/boolean controls.
+
+Review actual init/add frames side by side, including required rejection,
+optional entry/Skip/`Skipped`, cancellation, completion, and `NO_COLOR`.
+Passing isolated snapshots alone does not establish the requested consistency.
+
+### Introduce the operation without branding
+
+Actual use showed that the logo, product name/version and uppercase operation
+block add noise even in a guided session. Remove branded openings from all
+commands, including basic-terminal and narrow-width fallbacks. Keep explicit
+help and version output unchanged; product artwork remains available outside
+the CLI. This supersedes the earlier full-branding policy rather than changing
+the meaning of the icon.
+
+Use one native cliclack informational log on stderr where the generic instruction
+line used to appear, preceded by one blank line to separate the session from the
+echoed shell command. Do not repeat this gap between prompts or introduce it for
+compact results, errors, help or version. Init says `Initialise a layer`: its name is not chosen yet.
+Add says `Add layer-a to layer-b`, using the verified destination and all explicit
+requested source names after deduplication, in request order. Batch names are
+comma-separated, for example `Add layer-a, layer-c to layer-b`. Do not include
+unrequested existing dependencies or use directory names as layer names. This
+sentence expresses the requested action, not a success claim: it also covers
+re-adding a dependency to answer its questions. Keep completion's accurate
+added/answer-only/no-op reporting separate.
+
+Style names with neutral bold emphasis, escape display text, and keep ordinary
+sentence text in the foreground. Native wrapping handles long introductions;
+do not truncate names, add a banner or create custom terminal handling. Start
+only after complete verification and only when missing questions require guided
+input. Fully answered, questionless and `--answers` routes retain compact output
+with no extra introduction. Prompts, validation, cancellation and single stderr
+completion retain their established behaviour. New commands follow the same
+no-branding principle; this does not add speculative commands.
+
+### Put the question first and keep source context quiet
+
+The user selected a question-first layout rather than the former single line
+combining layer, identifier and title with a slash and em dash. Show the title as
+the primary prompt, with lightweight `layer-name · question_id` context below.
+Use dim regular-weight text for the entire context line, without filled badge
+backgrounds or a different colour for every layer. Cyan remains the active-control
+colour, not the layer's colour: using cyan for both made static source context
+look like an active selection. An intermediate neutral-bold layer name separated
+it from selection, but still competed with the bold question. The user's latest
+refinement makes layer and ID equally secondary to the question. Keep the chosen
+middle-dot separator instead of square brackets; plain output retains the same
+readable text and separate row without relying on colour or weight. When
+there is no distinct title, use the identifier as the prompt and omit its
+duplicate identifier and separator, showing only the layer below. Keep the
+optional annotation on the main prompt using init's existing styling.
+
+This changes presentation, not metadata or answer values. Escape source text
+before applying trusted styles. Keep a typed display context rather than
+recovering layer/identifier/action information by parsing rendered labels. Use
+supported cliclack theme/header hooks, retaining native input, navigation,
+wrapping and cancellation handling. Plain/colour-disabled output keeps readable
+source context without relying on colour. Preserve the hierarchy in active,
+rejected and completed questions, with status styling still carrying its existing
+meaning. Do not use em dashes in these dynamic prompt labels.
+
 ### Share offline compilation independently of prompt support
 
 The maintained `schemas/layer-manifest.schema.json` defines question-map shape,
-non-blank identifiers, object/boolean schema entries, and answer-map shape.
+non-blank identifiers, object/boolean schema entries, root optional metadata,
+answer-map shape, and the required-answer empty-string policy definition.
 Reusable library validation also normalizes, meta-validates and compiles every
 declared question schema using `jsonschema` 0.59, Draft 2020-12, and the existing
 offline validator configuration, including format assertions. All supported
@@ -138,9 +265,11 @@ Represent answers as `serde_json::Value`. The outer `answers` map is keyed by
 valid layer name and each group by non-blank question ID; values are any supported
 JSON data, not only non-blank strings. Completeness, source identity, and
 saved/file conflicts are relationship checks; actual value acceptance always
-uses the same compiled question validator, whether saved, supplied, prompted, or
-checked in the final plan. Prompt specialization never narrows schema validity.
-For example, `true` accepts any supported JSON value and `false` accepts none.
+uses the same compiled source validator plus the shared required-answer policy
+where applicable, whether saved, supplied, prompted, or checked in the final plan.
+Prompt specialization never creates another acceptance grammar. For example, the
+source schema `true` accepts any supported JSON value, but its required question
+still rejects an empty-string answer; source schema `false` accepts none.
 
 ### Verify and freeze the full batch before collecting
 
@@ -156,9 +285,10 @@ prerequisites, not questionnaires. Never traverse a source's dependency chain.
 
 Match saved values by verified layer name and exact question ID. Reuse valid
 values unchanged, including saved answers predating a dependency declaration.
-An invalid saved answer for a currently requested question fails before prompts
-or staging; a file cannot replace it. Preserve schema-valid extra saved question
-keys and unrequested groups without interpreting or deleting them. Source
+An invalid saved answer for a currently requested question, required or optional,
+fails before prompts or staging; a file or inline map cannot replace or ignore it.
+Preserve schema-valid extra saved question keys and unrequested groups without
+interpreting or deleting them. Source
 evolution, cleanup, and reconfiguration remain deferred.
 
 ### Keep explicit answer input entirely separate from interaction
@@ -184,11 +314,12 @@ subject to shell quoting, operating-system argument-size limits, shell history
 and process-list exposure. Neither route is a secret-input facility.
 
 Handle clap help/version/usage before interpreting the value or reading a file.
-Reuse maintained strict
-JSON decoding, including duplicate decoded-key checks at every depth. Validate
+Reuse maintained strict JSON decoding, including duplicate decoded-key checks at
+every depth. Validate
 map shape through the maintained schema definitions, then each supplied
 layer/question key against the verified explicit request set and each value
-through its compiled question schema. Reject extra keys, invalid values, and
+through its compiled question schema and applicable required-answer policy.
+Reject extra keys, invalid values, and
 conflicts. Equal saved/supplied values are harmless; unequal values fail with both
 locations. Combine with valid saved values before checking every required
 question's presence. Files remain read-only. Attribute inline decode/shape/key/
@@ -197,49 +328,64 @@ fabricated file path or a collected prompt answer. Do not echo the full raw
 argument merely to label its source.
 
 Supplying `--answers` always selects prompt-free execution, including in an
-eligible terminal. Missing, malformed, invalid, conflicting, or incomplete input
-fails without any cliclack fallback, guided opening, staging, or writes. No
+eligible terminal. Malformed input, invalid or conflicting values, and missing
+required answers fail without cliclack fallback, guided opening, staging, or
+writes. Absent optionals do not make the combined set incomplete. No
 per-question flags, positional answers, environment shortcuts, or piped answers.
 
 ### Use a small native cliclack adapter, not a form engine
 
 Without `--answers`, use shared eligibility: all standard streams are terminals, CI
 disabled, and no `--non-interactive`. Source arguments do not disable questions.
-If answers are missing and input is ineligible, fail with layer/question
-attribution and terminal/file recovery. Valid saved answers permit unattended use.
+If required answers are missing and input is ineligible, fail with layer/question
+attribution and terminal/explicit-answer recovery. Missing optional answers do not
+block unattended completion. When interaction is eligible, offer unanswered
+optional questions as well as required ones; explicit `--answers` never prompts.
 
 Choose only a small presentation specialization from the normalized top-level
 schema, in this priority order:
 
-1. A nonempty top-level `enum`: validate every candidate through the whole
-   compiled schema and present only admissible values in their declared order,
-   with typed indices retaining original JSON values. Initially highlight the first
-   entry; only acceptance supplies an answer. Display strings readably and other
-   values as JSON, never recover payloads from labels.
+1. A top-level `enum`: validate every candidate through the whole compiled source
+   schema, required-answer policy where applicable, and resource limits. Present
+   only admissible values in their declared order, with typed indices retaining
+   original JSON values. Initially highlight the first required option or the
+   distinct Skip action for an optional question; only acceptance supplies an
+   answer or omission decision. Display strings readably and other values as JSON,
+   never recover payloads from labels.
 2. An unambiguous single top-level `type: string`: native text, keeping raw text
-   without JSON parsing, trimming, empty-as-skip, or coercion.
-3. An unambiguous `type: boolean`: native confirm; no value exists until explicit
-   acceptance.
+   without JSON parsing, trimming, or coercion. Required empty submission stays
+   at the field with correction; optional empty Enter skips.
+3. An unambiguous `type: boolean`: required questions use native confirm; no value
+   exists until explicit acceptance. Optional booleans use a native choice control with typed true,
+   false, and Skip actions rather than overloading false as skip/cancel.
 4. An unambiguous `type: integer` or `type: number`: native text, parsed as one
    strict JSON value then checked with the compiled schema, never a bespoke
-   numeric grammar.
+   numeric grammar. Optional empty Enter skips before parsing.
 5. Everything else, including object/array/union schemas, boolean schemas, and
    constraints expressed through composition or references without a clear
    top-level specialization: native JSON text input with strict parse and schema
-   validation.
+   validation. Optional empty Enter skips before parsing; explicit JSON `""`
+   remains a value, subject to schema validation.
 
-Specialized input still passes through the same compiled validator on submission.
-Fail explicitly before prompts for a literal `false` schema or an enum with no
-admissible candidates. Do not attempt general schema satisfiability analysis.
-Parsing/validation failures remain editable with cause-specific feedback and no
-writes. No arbitrary nested widgets, inferred defaults, skip choices, or final
-confirmation.
+For every text control, required empty Enter receives in-place required-field
+feedback before parsing; it is not a JSON syntax error or permission to skip.
+Specialized values still pass the same source and required-presence checks.
+Fail before prompts for a required literal `false` schema or required enum with
+no admissible candidates. An optional enum with no admissible candidates offers
+Skip only, not an unanswerable error or retry loop. This never suppresses malformed
+definitions, setup/reference failures, or resource/evaluation failures, including
+failures during candidate filtering. Do not attempt general schema satisfiability
+analysis. Ordinary parse/constraint rejections remain editable; processing failures
+are fatal. No arbitrary nested widgets, inferred defaults, or final confirmation.
 
 Display layer name and stable question ID, plus `title` when usable (otherwise
 the ID), with useful `description` context. Do not require title for validity.
 Escape all external text at the display boundary, including labels, completed
 answers, and validator causes; retain original values for validation/storage.
-Use native wrapping/scrolling and supported shared theme/session hooks.
+Use native wrapping/scrolling and supported shared theme/session hooks. Remove
+the session-wide quoted empty-string instruction. Label optional prompts locally
+and explain clear-and-Enter for text omission; required rejection gives
+field-specific correction, not skip guidance.
 
 Collect missing questions in one guided session with a single session opening;
 guided completion/errors use stderr and no duplicate stdout success. No missing
@@ -249,7 +395,8 @@ operational errors. Never reopen terminals or let workers read input.
 
 ### Insert references and arbitrary answer values in one atomic update
 
-Keep new values in memory until every answer is resolved. Extend the existing
+Keep new values and optional omission decisions in memory until all required
+answers are valid and eligible collection is complete. Extend the existing
 format-aware editor to insert absent groups/keys alongside dependency appends.
 Retain bytes, order, comments, and existing values; never normalize authored
 schemas or overwrite answers. Support ordinary JSON/JSONC objects, YAML block
@@ -281,7 +428,10 @@ no locks, stale-content checks, merge, power-loss guarantee, or metadata expansi
 
 No-op means neither new dependency references nor new answers. Fully answered
 repeats retain byte/metadata/no-staging guarantees. Repeated sources with missing
-answers can produce answer-only updates.
+answers can produce answer-only updates. Skipping missing optionals does not
+count as saving answers or force staging; existing references with no accepted
+new values remain a no-op, even after a guided session. A new reference with all
+optionals skipped is a reference-only update.
 
 Preserve existing questionless single/grouped text and compact stdout behaviour.
 For a single answer-only update use `Saved answers for <dependency> in
@@ -317,6 +467,16 @@ delivery stays best effort, with no descriptor prechecks or rollback.
 
 ## Migration Plan
 
+For the approved optionality follow-up, preserve completed groups 1–7 and their
+verification as historical evidence, and track pending work in group 8. Review
+this reconciled contract before backend work, then review the shared presence,
+planning, and typed API before CLI implementation. Native controls, focused
+captured/PTY coverage, documentation, and final admitted validation/review follow.
+Do not describe optionality as delivered until those implementation gates pass.
+No new external-demo edits or broader validate work are part of this follow-up.
+
+The following sequence records the original increment's plan:
+
 Reconcile specs/tasks and obtain the updated coverage review before runtime work.
 Implement schema/model/compiler/file decoding/edit preparation first, then
 independent backend review and API handoff. Implement CLI and deterministic
@@ -333,6 +493,6 @@ separate. Runtime schemas/fixtures stay outside `openspec/` and the external dem
 
 ## Open Questions
 
-Transitive aggregation, optional questions, automatic defaults, explicit ordering,
+Transitive aggregation, remembered skips, automatic defaults, explicit ordering,
 secret handling, reconfiguration/migrations, rendering semantics, and richer
 presentation remain separate work. This increment does not settle them.

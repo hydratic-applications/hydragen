@@ -78,7 +78,7 @@ fn saved_falsy_values_are_present_and_extras_and_predeclared_groups_are_preserve
         root.path(),
         "s",
         json!({"name":"s","questions":{
-            "false":true,"zero":true,"empty":true,"null":true
+            "false":true,"zero":true,"empty":{"optional":true},"null":true
         }}),
     );
     let add = prepare_add(&app, &["../s".into()]).unwrap();

@@ -22,9 +22,10 @@ field rejection and cancellation retain cliclack interaction, not compact layout
 
 Choose the style for the meaning, not simply whether the command reads or writes
 files. Reuse shared info styling for future neutral outcomes rather than inventing
-command-local colours or symbols. For add, single and grouped all-repeat results
-are informational; any actual additions, including mixed results, retain success
-styling. Only the compact headline uses the status colour, including name emphasis;
+command-local colours or symbols. For add, unchanged canonical single/grouped
+all-repeat results are informational; actual additions and formatting-only
+updates use success styling. A semantic repeat is not a no-op if canonical
+formatting changed the layer manifest. Only the compact headline uses the status colour, including name emphasis;
 supporting groups keep their normal foreground and existing label/count emphasis.
 
 Style does not change a message's established channel or an operation's status.

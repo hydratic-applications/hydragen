@@ -195,23 +195,36 @@ fn conflict_origins_and_both_directories_are_safe() {
 
 #[cfg(unix)]
 #[test]
-fn edit_refusal_under_control_containing_directory_keeps_path_safe() {
+fn representation_refusal_under_control_containing_directory_keeps_path_safe() {
     let root = tempfile::tempdir().unwrap();
     let app = root.path().join("app\u{1b}[2J\n\t");
     fs::create_dir(&app).unwrap();
-    let original = "name: app\ndependencies: &deps []\ncustom: *deps\n";
-    fs::write(app.join("layer.yaml"), original).unwrap();
-    layer(&root.path().join("rules"), "rules");
-    let output = run(&app, &["add", "../rules"]);
+    let original = "name = 'app'\n";
+    fs::write(app.join("layer.toml"), original).unwrap();
+    let rules = root.path().join("rules");
+    fs::create_dir(&rules).unwrap();
+    let source = r#"{"name":"rules","questions":{"q":true}}"#;
+    fs::write(rules.join("layer.json"), source).unwrap();
+    let output = run(
+        &app,
+        &["add", "../rules", "--answers", r#"{"rules":{"q":null}}"#],
+    );
     assert!(!output.status.success());
     let stderr = safe_text(&output.stderr);
-    assert!(stderr.contains("Could not safely edit yaml layer manifest"));
-    assert!(stderr.contains(r"app\x1b[2J\n\t/layer.yaml"), "{stderr:?}");
+    assert!(stderr.contains("Could not safely edit toml layer manifest"));
+    assert!(stderr.contains("Cannot represent answer rules/q in toml"));
+    assert!(stderr.contains(r"app\x1b[2J\n\t/layer.toml"), "{stderr:?}");
     assert!(stderr.contains("\n  No files were changed."));
+    assert!(output.stdout.is_empty());
     assert_eq!(
-        fs::read_to_string(app.join("layer.yaml")).unwrap(),
+        fs::read_to_string(app.join("layer.toml")).unwrap(),
         original
     );
+    assert_eq!(
+        fs::read_to_string(rules.join("layer.json")).unwrap(),
+        source
+    );
+    assert_eq!(fs::read_dir(&app).unwrap().count(), 1);
 }
 
 #[test]

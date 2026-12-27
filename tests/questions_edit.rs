@@ -8,9 +8,6 @@ use hydragen::layer_manifest::{
 use hydragen::questions::{SuppliedAnswers, prepare_questions};
 use serde_json::{Value, json};
 
-#[path = "support/insertion_oracle.rs"]
-mod insertion_oracle;
-
 fn prepare(
     format: F,
     source: &str,
@@ -28,7 +25,18 @@ fn prepare(
         .and_then(Value::as_object)
         .into_iter()
         .flatten()
-        .map(|(id, _)| (id.clone(), json!(true)))
+        // This fixture's `c` question intentionally persists an explicit empty
+        // string. Keep every other editor fixture question required by default.
+        .map(|(id, _)| {
+            (
+                id.clone(),
+                if id == "c" {
+                    json!({"optional":true})
+                } else {
+                    json!(true)
+                },
+            )
+        })
         .collect();
     fs::write(
         dependency.join("layer.json"),
@@ -52,62 +60,41 @@ fn prepare(
 }
 
 #[test]
-fn first_answer_and_dependency_have_independent_exact_insertion_oracles_in_all_formats() {
-    for (format, source, position, insertion) in [
+fn first_answer_and_dependency_have_independent_complete_native_expectations() {
+    for (format, source, expected) in [
         (
             F::Json,
-            r#"{"name":"app","custom":1e+2}"#,
-            r#"{"name":"app","custom":1e+2}"#.len() - 1,
-            r#", "dependencies": ["../source"], "answers": {"s":{"q":false}}"#,
+            r#"{"name":"app"}"#,
+            "{\n  \"name\": \"app\",\n  \"dependencies\": [\n    \"../source\"\n  ],\n  \"answers\": {\n    \"s\": {\n      \"q\": false\n    }\n  }\n}\n",
         ),
         (
             F::Jsonc,
             "{\n  \"name\":\"app\" // name\n  // footer\n}\n",
-            0,
-            "",
+            "{\n  \"name\": \"app\",\n  \"dependencies\": [\n    \"../source\"\n  ],\n  \"answers\": {\n    \"s\": {\n      \"q\": false\n    }\n  }\n}\n",
         ),
         (
             F::Yaml,
             "name: app # name\n# footer\n",
-            17,
-            "dependencies: [\"../source\"]\n\"answers\": {\"s\":{\"q\":false}}\n",
+            "name: app\ndependencies:\n  - ../source\nanswers:\n  s:\n    q: false\n",
         ),
         (
             F::Yml,
             "name: app # name\n# footer\n",
-            17,
-            "dependencies: [\"../source\"]\n\"answers\": {\"s\":{\"q\":false}}\n",
+            "name: app\ndependencies:\n  - ../source\nanswers:\n  s:\n    q: false\n",
         ),
         (
             F::Toml,
             "name = 'app' # name\n# footer\n",
-            20,
-            "dependencies = [\"../source\"]\n\"answers\" = { s = { q = false } }\n",
+            "name = \"app\"\ndependencies = [\"../source\"]\n\n[answers.s]\nq = false\n",
         ),
     ] {
         let actual = prepare(format, source, json!({"s":{"q":false}}), &["../source"]).unwrap();
-        if format == F::Jsonc {
-            let name_end = source.find("\"app\"").unwrap() + "\"app\"".len();
-            let footer = source.find("  // footer").unwrap();
-            insertion_oracle::assert_insertions(
-                source,
-                &actual,
-                &[
-                    (name_end, ","),
-                    (
-                        footer,
-                        "  \"dependencies\": [\"../source\"],\n  \"answers\": {\"s\":{\"q\":false}}\n",
-                    ),
-                ],
-            );
-        } else {
-            insertion_oracle::assert_insertions(source, &actual, &[(position, insertion)]);
-        }
+        assert_eq!(actual, expected);
     }
 }
 
 #[test]
-fn nested_answer_layouts_preserve_existing_values_comments_and_only_insert_missing_keys() {
+fn nested_answer_layouts_preserve_existing_values_and_only_insert_missing_keys() {
     for (format, source) in [
         (
             F::Json,
@@ -172,78 +159,55 @@ fn nested_answer_layouts_preserve_existing_values_comments_and_only_insert_missi
                 let mut expected = before.document.clone();
                 expected["answers"]["s"]["new"] = json!({"mixed":[true,1,"x",{}]});
                 assert_eq!(after.document, expected, "{format}:\n{result}");
-                assert_eq!(source.ends_with('\n'), result.ends_with('\n'));
-                if ending == "\r\n" {
-                    assert!(!result.replace("\r\n", "").contains('\n'));
-                }
+                assert!(result.ends_with('\n'));
+                assert!(!result.contains('\r'));
                 assert!(result.contains("old"));
-                for line in source.lines().filter(|line| {
-                    line.trim_start().starts_with('#') || line.contains("# attached old")
-                }) {
-                    assert!(
-                        result.contains(line),
-                        "{format} lost attached comment: {result}"
-                    );
-                }
+                assert!(!result.contains("# attached old"));
+                assert_eq!(
+                    hydragen::layer_manifest::edit::append_dependencies(&after, &[]).unwrap(),
+                    result
+                );
             }
         }
     }
 }
 
 #[test]
-fn answer_only_nested_insertions_have_fixture_owned_byte_and_comment_oracles() {
-    for (format, source, marker, insertion) in [
-        (
-            F::Json,
-            r#"{"name":"app","answers":{"s":{"old":1e+2}}}"#,
-            "1e+2",
-            r#", "q": false"#,
-        ),
+fn answer_only_updates_preserve_saved_values_and_discard_comments() {
+    for (format, source) in [
+        (F::Json, r#"{"name":"app","answers":{"s":{"old":1e+2}}}"#),
         (
             F::Yaml,
             "name: app\nanswers:\n  s:\n    old: 100 # old\n    # group footer\n# root footer\n",
-            "    # group footer",
-            "    \"q\": false\n",
         ),
         (
             F::Yml,
             "name: app\nanswers: {s: {old: 100}} # answer footer\n",
-            "100",
-            ", \"q\": false",
         ),
         (
             F::Toml,
             "name='app'\n[answers.s]\nold=100 # old\n# group footer\n",
-            "# group footer",
-            "\"q\" = false\n",
         ),
     ] {
         let candidate = prepare(format, source, json!({"s":{"q":false}}), &[]).unwrap();
-        let offset = source.find(marker).unwrap()
-            + if matches!(format, F::Json | F::Yml) {
-                marker.len()
-            } else {
-                0
-            };
-        insertion_oracle::assert_insertions(source, &candidate, &[(offset, insertion)]);
+        let after = parse_source(Path::new(format.filename()), format, candidate.clone()).unwrap();
+        let before = parse_source(Path::new(format.filename()), format, source.into()).unwrap();
+        assert_eq!(
+            after.document["answers"]["s"]["old"],
+            before.document["answers"]["s"]["old"]
+        );
+        assert_eq!(after.document["answers"]["s"]["q"], false);
+        assert!(!candidate.contains("# group footer"));
     }
     let source = "{\n\"name\":\"app\",\n\"answers\":{\"s\":{\n  \"old\":100 // old\n  // group footer\n}}\n}";
     let candidate = prepare(F::Jsonc, source, json!({"s":{"q":false}}), &[]).unwrap();
-    insertion_oracle::assert_insertions(
-        source,
-        &candidate,
-        &[
-            (source.find("100").unwrap() + 3, ","),
-            (
-                source.find("  // group footer").unwrap(),
-                "  \"q\": false\n",
-            ),
-        ],
-    );
+    let after = parse_source(Path::new("layer.jsonc"), F::Jsonc, candidate.clone()).unwrap();
+    assert_eq!(after.document["answers"]["s"], json!({"old":100,"q":false}));
+    assert!(!candidate.contains("//"));
 }
 
 #[test]
-fn empty_and_new_groups_extend_existing_maps_and_keep_authored_alias_bytes() {
+fn empty_and_new_groups_extend_existing_maps_and_keep_authored_alias_values() {
     for (format, source, question_fragment) in [
         (
             F::Json,
@@ -290,17 +254,12 @@ fn empty_and_new_groups_extend_existing_maps_and_keep_authored_alias_bytes() {
                 source.contains(fragment),
                 "invalid fixture-owned question fragment"
             );
-            assert!(result.contains(fragment), "{format}: {result}");
-            for corrupted in [
-                result.replace("prompt", "title"),
-                result.replace("choices", "enum"),
-                result.replace("Own?", "Changed?"),
-            ] {
-                assert!(
-                    !corrupted.contains(fragment),
-                    "question oracle accepted alias/content corruption"
-                );
-            }
+            assert_eq!(
+                after.document["questions"]["own"],
+                json!({"prompt":"Own?","choices":[true]})
+            );
+            assert!(after.document["questions"]["own"].get("title").is_none());
+            assert!(after.document["questions"]["own"].get("enum").is_none());
         }
     }
 }
@@ -335,17 +294,19 @@ fn arbitrary_json_values_roundtrip_where_representable_and_toml_limits_refuse_be
 }
 
 #[test]
-fn unsafe_yaml_aliases_and_terminal_block_strings_are_refused_but_safe_cases_work() {
+fn yaml_aliases_and_terminal_block_strings_are_serialized_as_independent_values() {
     for source in [
         "name: app\nanswers: &a {s: {old: 1}}\ncopy: *a\n",
         "name: app\nanswers:\n  s: &a {old: 1}\ncopy: *a\n",
         "name: app\nanswers:\n  s:\n    old: |\n      text",
     ] {
         for format in [F::Yaml, F::Yml] {
-            assert!(
-                prepare(format, source, json!({"s":{"new":1}}), &[]).is_err(),
-                "{source}"
-            );
+            let before = parse_source(Path::new(format.filename()), format, source.into()).unwrap();
+            let result = prepare(format, source, json!({"s":{"new":1}}), &[]).unwrap();
+            let after = parse_source(Path::new(format.filename()), format, result).unwrap();
+            let mut expected = before.document;
+            expected["answers"]["s"]["new"] = json!(1);
+            assert_eq!(after.document, expected);
         }
     }
     for source in [
@@ -357,7 +318,7 @@ fn unsafe_yaml_aliases_and_terminal_block_strings_are_refused_but_safe_cases_wor
 }
 
 #[test]
-fn true_noop_is_byte_identical_and_answer_only_is_a_real_prepared_change() {
+fn fully_answered_canonical_repeat_is_byte_identical_without_staging() {
     let root = tempfile::tempdir().unwrap();
     for format in F::ALL {
         let app = root.path().join(format.extension());
@@ -370,11 +331,9 @@ fn true_noop_is_byte_identical_and_answer_only_is_a_real_prepared_change() {
         )
         .unwrap();
         let doc = json!({"name":"app","dependencies":["../source"],"answers":{"s":{"q":false}}});
-        let source = match format {
-            F::Json | F::Jsonc => doc.to_string(),
-            F::Toml => toml::to_string(&doc).unwrap(),
-            _ => serde_saphyr::to_string(&doc).unwrap(),
-        };
+        let source =
+            String::from_utf8(hydragen::layer_manifest::encode_document(&doc, format).unwrap())
+                .unwrap();
         fs::write(app.join(format.filename()), &source).unwrap();
         let add = prepare_add(&app, &["../source".into()]).unwrap();
         let questions = prepare_questions(&add).unwrap();

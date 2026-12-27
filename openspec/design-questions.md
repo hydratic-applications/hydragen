@@ -55,15 +55,20 @@ design everything upfront.
      documentation, CLI, code, and tests to distinguish it from other tools'
      manifests. File contents and behavior do not change. See the
      [terminology decision](changes/use-layer-manifest-terminology/design.md).
-   - **Implemented field-order decision:** Guide generated and documented layouts
-     rather than constrain valid input: init keeps identifying metadata in a
-     familiar order, and add appends a missing dependencies field without moving
-     existing fields. Preserve existing field and reference order, with no warnings
-     about placement alone. This improves everyday scanning while retaining
-     source-preserving edits. See the
+    - **Field-order direction:** Field order is output presentation, not input
+      validity. The earlier implementation kept identifying metadata familiar
+      while preserving authored source layout. See the historical
       [field-order decision](changes/archive/2026-10-19-guide-layer-manifest-field-order/design.md#guide-field-order-without-enforcing-it-on-input)
       and [insertion rules](changes/archive/2026-10-19-guide-layer-manifest-field-order/design.md#append-a-missing-dependency-field-without-moving-existing-fields).
-     An explicit formatter and placement of future fields remain deferred.
+      The **canonical-formatting decision** supersedes that source-layout promise:
+      Hydragen owns the complete destination layer manifest's presentation on
+      successful init/add, preserving configuration values but not comments,
+      whitespace or physical object-member order. A semantic repeat can need a
+      formatting-only update; only byte-identical canonical repeats are true
+      no-ops. TOML native table grouping governs physical placement. See the
+      [canonical formatting design](changes/pretty-layer-manifest-updates/design.md).
+      A separate formatter command and the future validate/fix policy remain
+      deferred; read-only loading does not format source files.
    - **Implemented author-contact extension:** Accept npm-style author objects with
      a required name and optional email/URL alongside existing strings; init
      generates objects without a representation question. Explicit Author input
@@ -71,14 +76,16 @@ design everything upfront.
      layer manifests are not rewritten. See the
      [representation and validation decision](changes/archive/2026-11-30-extend-init-author-details/design.md#accept-both-representations-without-rewriting-existing-author-data)
      and [input interpretation](changes/archive/2026-11-30-extend-init-author-details/design.md#interpret-shorthand-only-at-explicit-input-boundaries).
-   - **Approved review safety refinement:** Preserve YAML string meaning and
+    - **Historical insertion safety refinement:** Preserve YAML string meaning and
      multiline collection/comment layout, not only values compared through the
      same decoder. Check source-sensitive insertion boundaries, including terminal
      block-scalar keys with implicit null values, and retain safe ordinary YAML.
      Use independent source-preservation regressions without requiring one global
      insertion site. See the [source-facts decision](changes/amend-local-add-review-findings/design.md#guard-the-actual-scanner-scalar-using-bounded-source-facts),
      [flow-layout decision](changes/amend-local-add-review-findings/design.md#separate-flow-collection-boundaries-from-insertion-layout)
-     and [regression decision](changes/amend-local-add-review-findings/design.md#test-permitted-source-changes-independently).
+      and [regression decision](changes/amend-local-add-review-findings/design.md#test-permitted-source-changes-independently).
+      Canonical formatting replaces insertion editing, but still requires exact
+      configuration-value checks and no writes on failed or lossy preparation.
 3. **Files and tool dependency.** Are shared files committed into a consumer's
    repository, or created or linked by Hydragen when needed? What project layout
    does this require? Can collaborators and continuous integration (CI) build,
@@ -321,20 +328,30 @@ design everything upfront.
       observation; distinguish evidence from design judgement and plan remediation
       for observed gaps. See the
       [CLI audit decision](changes/archive/2026-10-17-clarify-cli-experience-principles/design.md#audit-after-establishing-the-principle).
-      This does not select real projects or settle the broader success criteria.
+       This does not select real projects or settle the broader success criteria.
+       The quiet-interaction refinement keeps generic instructions out of guided
+       openings and offers concise help at the affected control or error instead.
+       Init and add go directly from their operation introduction to the first prompt; safety
+       warnings and useful local help remain. See the
+       [shared interaction decision](changes/collect-direct-layer-answers/design.md#keep-the-question-experience-consistent-with-init).
       The [presentation increment](changes/archive/2026-10-17-improve-cli-presentation/design.md#decisions)
       applies this review to width-aware help, prompt-specific validation feedback,
       and safe recovery advice for occupied layer manifest paths without selecting a visual theme
       or minimum terminal width.
       The subsequent [visual-identity increment](changes/archive/2026-10-19-define-cli-visual-identity/design.md#decisions)
-      implements init's selected dense 16-by-8 braille motif, separate brand and
+       originally implemented init's selected dense 16-by-8 braille motif, separate brand and
       operation text, and console-reviewed styling and spacing. Its broader header
       policy establishes multi-step guided or
       long-running foreground sessions once, rather than announcing one-shot
       actions. Use cliclack where interactive input or a guided process is useful,
       independently of the header decision—not as every command's renderer.
       See the [header policy](changes/archive/2026-10-19-define-cli-visual-identity/design.md#use-the-full-header-to-establish-a-session-not-announce-every-invocation)
-      and [cliclack decision](changes/archive/2026-10-19-define-cli-visual-identity/design.md#use-cliclack-for-suitable-guided-interactions).
+       and [cliclack decision](changes/archive/2026-10-19-define-cli-visual-identity/design.md#use-cliclack-for-suitable-guided-interactions).
+       **Superseding introduction decision:** Remove logo and product/version
+       banners from every command. Guided work uses one concise operation
+       sentence instead; ordinary one-shot results and explicit help/version
+       remain unchanged. See the
+       [operation-introduction decision](changes/collect-direct-layer-answers/design.md#introduce-the-operation-without-branding).
       The [status decision](changes/archive/2026-10-19-define-cli-visual-identity/design.md#share-status-styling-without-coupling-it-to-prompts-or-the-header)
       selects consistent green-check success, yellow-triangle warning, and
       red-cross error feedback, including compact flag-only terminal output.
@@ -459,13 +476,18 @@ design everything upfront.
       `add` still requires explicit local sources; it collects only their missing
       direct answers through eligible native terminal prompts or a distinct,
       strictly validated, prompt-free `--answers <VALUE>` route accepting inline
-      JSON objects or native file paths. It reuses valid
-      saved values and saves new answers and references together without applying
-      content. This makes supported variation recordable now while preserving the
+      JSON objects or native file paths. Questions are required by default, with
+      question-root `optional: true` allowing omission. Required empty strings
+      fail on every route; skips save no answer and may be offered again on
+      explicit re-add. See the
+      [presence decision](changes/collect-direct-layer-answers/design.md#make-required-answers-non-empty-and-optional-omission-explicit).
+      It reuses valid saved values and saves new answers and references together
+      without applying content. This makes supported variation recordable now
+      while preserving the
       distinction from contributions and deferring application semantics. See the
       [schema and alias decision](changes/collect-direct-layer-answers/design.md#use-standard-per-answer-schemas-with-two-optional-aliases),
       [direct-source boundary](changes/collect-direct-layer-answers/design.md#verify-and-freeze-the-full-batch-before-collecting),
       and [combined persistence decision](changes/collect-direct-layer-answers/design.md#insert-references-and-arbitrary-answer-values-in-one-atomic-update).
-      Transitive aggregation, application/rendering, optional questions, automatic
+      Transitive aggregation, application/rendering, automatic
       defaults, changed answers/reset, question changes on updates and migrations,
       and secret handling remain future design work.

@@ -1,4 +1,4 @@
-//! Source-preserving dependency edits, validated before any filesystem mutation.
+//! Complete canonical dependency/answer candidates, prepared without filesystem mutation.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -6,19 +6,16 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use super::{
-    LayerManifestError, LayerManifestFormat, LoadedLayerManifest, parse_source, validate_document,
+    EncodeError, LayerManifestError, LayerManifestFormat, LoadedLayerManifest, encode_document,
+    parse_source, validate_document,
 };
 use crate::diagnostic_text::display;
 use crate::questions::AnswerAdditions;
 
-mod json;
-mod toml;
-mod yaml;
-
 /// A preparation failure. No variant implies that a file was opened or changed.
 #[derive(Debug)]
 pub enum EditError {
-    /// The source structure cannot be edited without losing its original meaning or text.
+    /// A value cannot be represented safely, or a planned answer cannot be inserted.
     UnsupportedEdit {
         path: PathBuf,
         format: LayerManifestFormat,
@@ -83,57 +80,26 @@ impl std::error::Error for EditError {
     }
 }
 
-/// Append references in supplied order while retaining the original format and source text.
+/// Append references in supplied order and canonically encode the complete document.
 ///
 /// This helper never accesses the filesystem or verifies dependency targets. Callers supply
 /// the new references from their verified plan. Content validity still comes exclusively
 /// from the maintained schema, including for direct callers of this function. An empty
-/// batch returns the original source without invoking an editor.
+/// batch still prepares canonical output; the caller decides whether bytes changed.
 pub fn append_dependencies(
     layer: &LoadedLayerManifest,
     references: &[&str],
 ) -> Result<String, EditError> {
-    if references.is_empty() {
-        return Ok(layer.source.clone());
-    }
-
-    let expected = expected_document(layer, references)?;
-    // Check the complete intended content before editing, so even unsupported source
-    // structures cannot obscure a schema-invalid supplied reference.
-    validate_document(&expected).map_err(|source| {
-        invalid_candidate(
-            layer,
-            LayerManifestError::Metadata {
-                path: layer.path.clone(),
-                source,
-            },
-        )
-    })?;
-
-    let candidate = match layer.format {
-        LayerManifestFormat::Json | LayerManifestFormat::Jsonc => {
-            json::append(&layer.source, references, layer.format)
-        }
-        LayerManifestFormat::Toml => toml::append(&layer.source, references),
-        LayerManifestFormat::Yaml | LayerManifestFormat::Yml => {
-            yaml::append(&layer.source, references)
-        }
-    }
-    .map_err(|reason| unsupported(layer, reason))?;
-
-    verify_candidate(layer, &expected, candidate)
+    canonical_candidate(layer, &expected_document(layer, references)?)
 }
 
-/// Prepare one combined insertion-only candidate. No file access or staging.
+/// Prepare one combined canonical candidate. No file access or staging.
 /// Answers can only come from complete, frozen-validator-backed planning.
 pub fn append_dependencies_and_answers(
     layer: &LoadedLayerManifest,
     references: &[&str],
     answers: &AnswerAdditions,
 ) -> Result<String, EditError> {
-    if references.is_empty() && answers.is_empty() {
-        return Ok(layer.source.clone());
-    }
     let mut expected = if references.is_empty() {
         layer.document.clone()
     } else {
@@ -182,64 +148,22 @@ pub fn append_dependencies_and_answers(
             },
         )
     })?;
-    let mut candidate = append_dependencies(layer, references)?;
+    // Check each new TOML answer separately to retain layer/question attribution
+    // when its JSON value has no exact TOML representation.
     for entry in answers.entries() {
-        let document = super::decode::document(&candidate, layer.format)
-            .map_err(|reason| unsupported(layer, reason))?;
-        let (path, key, value) = if document.get("answers").is_none() {
-            (
-                vec![],
-                "answers",
-                serde_json::json!({
-                    &entry.layer_name: { &entry.question_id: &entry.value }
-                }),
-            )
-        } else if document["answers"].get(&entry.layer_name).is_none() {
-            (
-                vec!["answers"],
-                entry.layer_name.as_str(),
-                serde_json::json!({
-                    &entry.question_id: &entry.value
-                }),
-            )
-        } else {
-            (
-                vec!["answers", entry.layer_name.as_str()],
-                entry.question_id.as_str(),
-                entry.value.clone(),
-            )
-        };
-        let literal = encode_value(layer, &value).map_err(|reason| {
-            unsupported(
-                layer,
-                format!(
-                    "Cannot represent answer {}/{} in {}: {reason}",
-                    entry.layer_name, entry.question_id, layer.format
-                ),
-            )
-        })?;
-        candidate = match layer.format {
-            LayerManifestFormat::Json | LayerManifestFormat::Jsonc => {
-                json::insert_member(&candidate, &path, key, &literal, layer.format)
-            }
-            LayerManifestFormat::Yaml | LayerManifestFormat::Yml => {
-                yaml::insert_member(&candidate, &path, key, &literal)
-            }
-            LayerManifestFormat::Toml => toml::insert_member(&candidate, &path, key, &literal),
+        if layer.format == LayerManifestFormat::Toml {
+            check_toml_value(&entry.value).map_err(|reason| {
+                unsupported(
+                    layer,
+                    format!(
+                        "Cannot represent answer {}/{} in {}: {reason}",
+                        entry.layer_name, entry.question_id, layer.format
+                    ),
+                )
+            })?;
         }
-        .map_err(|reason| unsupported(layer, reason))?;
     }
-    // Each format editor replays/inserts around parser-owned original ranges.
-    // Defend that invariant here as well, separately from decoded equality.
-    let mut bytes = candidate.bytes();
-    if !layer.source.bytes().all(|old| bytes.any(|new| old == new)) {
-        return Err(EditError::UnintendedChange {
-            path: layer.path.clone(),
-            format: layer.format,
-            reason: "Prepared answer edit removed or reordered original bytes.".into(),
-        });
-    }
-    let result = verify_candidate(layer, &expected, candidate)?;
+    let result = canonical_candidate(layer, &expected)?;
     // Validation here deliberately uses the same frozen validators, not fresh
     // source observations or only the generic answer-map schema.
     for entry in answers.entries() {
@@ -250,53 +174,39 @@ pub fn append_dependencies_and_answers(
     Ok(result)
 }
 
-fn encode_value(layer: &LoadedLayerManifest, value: &Value) -> Result<String, String> {
-    use serde::Serialize;
-    let (literal, wrapper) = match layer.format {
-        LayerManifestFormat::Toml => {
-            let mut text = String::new();
-            value
-                .serialize(::toml::ser::ValueSerializer::new(&mut text))
-                .map_err(|e| e.to_string())?;
-            let wrapper = format!("x = {text}");
-            (text, wrapper)
-        }
-        LayerManifestFormat::Yaml | LayerManifestFormat::Yml => {
-            // JSON flow data is YAML-compatible, but escape the narrower YAML
-            // source character set in new strings and keys only.
-            let text = serde_json::to_string(value).map_err(|e| e.to_string())?;
-            let mut literal = String::new();
-            for c in text.chars() {
-                if matches!(
-                    c,
-                    '\u{7f}'..='\u{9f}' | '\u{2028}' | '\u{2029}' | '\u{fffe}' | '\u{ffff}'
-                ) {
-                    use std::fmt::Write;
-                    write!(literal, "\\u{:04x}", c as u32).expect("String writing");
-                } else {
-                    literal.push(c);
-                }
-            }
-            let wrapper = format!("x: {literal}");
-            (literal, wrapper)
-        }
-        _ => {
-            let text = serde_json::to_string(value).map_err(|e| e.to_string())?;
-            let wrapper = format!("{{\"x\":{text}}}");
-            (text, wrapper)
-        }
-    };
-    let decoded = super::decode::document(&wrapper, layer.format)?;
+fn check_toml_value(value: &Value) -> Result<(), String> {
+    let wrapper = ::toml::to_string_pretty(&serde_json::json!({"x": value}))
+        .map_err(|error| error.to_string())?;
+    let decoded = super::decode::document(&wrapper, LayerManifestFormat::Toml)?;
     if decoded.get("x") != Some(value) {
         return Err(
             "The encoded value cannot roundtrip with its exact JSON types and data.".into(),
         );
     }
-    Ok(literal)
+    Ok(())
+}
+
+fn canonical_candidate(layer: &LoadedLayerManifest, expected: &Value) -> Result<String, EditError> {
+    let bytes = encode_document(expected, layer.format).map_err(|error| match error {
+        EncodeError::Metadata(source) => invalid_candidate(
+            layer,
+            LayerManifestError::Metadata {
+                path: layer.path.clone(),
+                source,
+            },
+        ),
+        EncodeError::Serialization { message, .. } => unsupported(layer, message),
+    })?;
+    let candidate =
+        String::from_utf8(bytes).map_err(|error| unsupported(layer, error.to_string()))?;
+    verify_candidate(layer, expected, candidate)
 }
 
 fn expected_document(layer: &LoadedLayerManifest, references: &[&str]) -> Result<Value, EditError> {
     let mut expected = layer.document.clone();
+    if references.is_empty() {
+        return Ok(expected);
+    }
     let object = expected
         .as_object_mut()
         .ok_or_else(|| unsupported(layer, "Loaded layer manifest data is not an object.".into()))?;

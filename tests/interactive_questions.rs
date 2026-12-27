@@ -90,11 +90,28 @@ impl Fixture {
 }
 
 fn field(layer: &str, id: &str, title: Option<&str>) -> String {
-    let mut label = format!("{} / {}", display(layer), display(id));
-    if let Some(title) = title {
-        label.push_str(&format!(" — {}", display(title)));
-    }
-    label
+    question_field(layer, id, title, "", false)
+}
+
+fn question_field(
+    layer: &str,
+    id: &str,
+    title: Option<&str>,
+    suffix: &str,
+    optional: bool,
+) -> String {
+    let title = title.unwrap_or(id);
+    format!(
+        "{}{suffix}{}\n│  {}{}",
+        display(title),
+        if optional { " (optional)" } else { "" },
+        display(layer),
+        if title != id {
+            format!(" · {}", display(id))
+        } else {
+            String::new()
+        }
+    )
 }
 
 #[test]
@@ -103,7 +120,8 @@ fn eligible_terminal_answer_files_never_open_sessions_for_complete_or_rejected_i
     fixture.source(
         "rules",
         json!({
-            "q": {"choices":["old","new"]}, "saved": {"type":"boolean"}
+            "q": {"choices":["old","new"]}, "saved": {"type":"boolean"},
+            "optional": {"optional":true,"type":"integer"}
         }),
     );
     let original = br#"{"name":"app","answers":{"rules":{"saved":false}}}"#;
@@ -124,6 +142,18 @@ fn eligible_terminal_answer_files_never_open_sessions_for_complete_or_rejected_i
             "duplicate",
         ),
         ("wrong-shape", r#"{"rules":null}"#, false, "answer map"),
+        (
+            "required-empty",
+            r#"{"rules":{"q":""}}"#,
+            false,
+            "Required answer is empty",
+        ),
+        (
+            "optional-invalid",
+            r#"{"rules":{"q":"old","optional":"bad"}}"#,
+            false,
+            "Invalid answer",
+        ),
         (
             "unknown-layer",
             r#"{"rules":{"q":"old"},"other":{}}"#,
@@ -266,7 +296,7 @@ fn native_controls_preserve_typed_values_retry_constraints_and_follow_frozen_req
         "a_enum":{"prompt":title,"description":hostile,
             "enum":[-1,false,0,null,{"host":"x"},["x"],"discard"],"not":{"type":["number","string"]}},
         "b_zero":{"choices":[0,1]},
-        "c_empty":{"type":"string","default":"not-inserted"},
+        "c_empty":{"type":"string","optional":true,"default":"not-inserted"},
         "d_bool":{"type":"boolean"},
         "e_numeric":{"type":"integer","minimum":2},
         "f_json":{"type":"object","required":["host"],"additionalProperties":false,
@@ -297,44 +327,43 @@ fn native_controls_preserve_typed_values_retry_constraints_and_follow_frozen_req
     }
     fixture.unchanged(&original, &before);
     let since = terminal.send(b"\r");
-    terminal.frame(since, "◆", "b / b_zero");
+    terminal.frame(since, "◆", &field("b", "b_zero", None));
     let since = terminal.send(b"\r");
-    terminal.frame(since, "◆", "b / c_empty");
+    terminal.frame(since, "◆", &question_field("b", "c_empty", None, "", true));
     let since = terminal.send(b"\r");
-    terminal.frame(since, "◆", "b / d_bool");
-    assert!(plain(&terminal.stderr[since..]).contains("\"\""));
-    assert!(!plain(&terminal.stderr).contains("Skipped"));
+    terminal.frame(since, "◆", &field("b", "d_bool", None));
+    assert!(plain(&terminal.stderr[since..]).contains("Skipped"));
     let since = terminal.send(b"\r"); // native No/false is an answer
-    terminal.frame(since, "◆", "b / e_numeric (JSON number)");
-    let number = "b / e_numeric (JSON number)";
-    terminal.edit(number, "01");
+    let number = question_field("b", "e_numeric", None, " (JSON number)", false);
+    terminal.frame(since, "◆", &number);
+    terminal.edit(&number, "01");
     let since = terminal.send(b"\r");
-    terminal.frame(since, "✕", number);
+    terminal.frame(since, "✕", &number);
     fixture.unchanged(&original, &before);
-    terminal.clear(number, 2);
-    terminal.edit(number, "1");
+    terminal.clear(&number, 2);
+    terminal.edit(&number, "1");
     let since = terminal.send(b"\r");
-    terminal.frame(since, "✕", number);
-    terminal.clear(number, 1);
-    terminal.edit(number, "3");
+    terminal.frame(since, "✕", &number);
+    terminal.clear(&number, 1);
+    terminal.edit(&number, "3");
     let since = terminal.send(b"\r");
-    let object = "b / f_json (JSON value)";
-    terminal.frame(since, "◆", object);
+    let object = question_field("b", "f_json", None, " (JSON value)", false);
+    terminal.frame(since, "◆", &object);
     let duplicate = r#"{"host":"a","host":"b"}"#;
-    terminal.edit(object, duplicate);
+    terminal.edit(&object, duplicate);
     let since = terminal.send(b"\r");
-    let frame = terminal.frame(since, "✕", object);
+    let frame = terminal.frame(since, "✕", &object);
     assert!(frame.contains("duplicate"), "{frame}");
-    terminal.clear(object, duplicate.chars().count());
-    terminal.edit(object, "{}");
+    terminal.clear(&object, duplicate.chars().count());
+    terminal.edit(&object, "{}");
     let since = terminal.send(b"\r");
-    terminal.frame(since, "✕", object);
-    terminal.clear(object, 2);
-    terminal.edit(object, r#"{"host":"local"}"#);
+    terminal.frame(since, "✕", &object);
+    terminal.clear(&object, 2);
+    terminal.edit(&object, r#"{"host":"local"}"#);
     let since = terminal.send(b"\r");
-    terminal.frame(since, "◆", "a / a_true");
+    terminal.frame(since, "◆", &field("a", "a_true", None));
     let since = terminal.send(b"\r"); // const true rejects native No
-    terminal.frame(since, "◆", "a / a_true");
+    terminal.frame(since, "◆", &field("a", "a_true", None));
     let rejected = plain(&terminal.stderr[since..]);
     assert!(rejected.contains("Answer rejected"), "{rejected}");
     assert!(String::from_utf8_lossy(&terminal.stderr[since..]).contains("\x1b[31m"));
@@ -346,7 +375,8 @@ fn native_controls_preserve_typed_values_retry_constraints_and_follow_frozen_req
     assert!(terminal.finish().success(), "{}", plain(&terminal.stderr));
     assert!(terminal.stdout.is_empty());
     let stderr = plain(&terminal.stderr);
-    assert_eq!(stderr.matches("Hydragen").count(), 1);
+    assert!(!stderr.contains("Hydragen"));
+    assert_eq!(stderr.matches("Add b, a to app").count(), 1, "{stderr}");
     assert_eq!(stderr.matches("Dependencies updated for app.").count(), 1);
     assert!(!String::from_utf8_lossy(&terminal.stderr).contains("\x1b[2J"));
     assert!(!String::from_utf8_lossy(&terminal.stderr).contains('\u{202e}'));
@@ -355,7 +385,7 @@ fn native_controls_preserve_typed_values_retry_constraints_and_follow_frozen_req
     assert_eq!(
         stored["answers"]["b"],
         json!({
-            "a_enum":{"host":"x"},"b_zero":0,"c_empty":"","d_bool":false,
+            "a_enum":{"host":"x"},"b_zero":0,"d_bool":false,
             "e_numeric":3,"f_json":{"host":"local"}
         })
     );
@@ -368,7 +398,7 @@ fn native_controls_preserve_typed_values_retry_constraints_and_follow_frozen_req
     terminal.evidence("native-controls-and-corrections");
     drop(terminal);
     // A rerun with complete saved values is compact even in an eligible terminal.
-    let mut terminal = fixture.terminal(&["add", "../b", "../a"]);
+    let mut terminal = fixture.terminal(&["add", "../b", "../a", "--answers", "{}"]);
     assert!(terminal.finish().success());
     terminal.assert_compact();
     assert!(terminal.stderr.is_empty());
@@ -378,22 +408,46 @@ fn native_controls_preserve_typed_values_retry_constraints_and_follow_frozen_req
 
 #[test]
 fn escape_and_ctrl_c_after_progress_across_sources_cancel_once_without_any_staging() {
-    for (label, key) in [
-        ("escape", b"\x1b".as_slice()),
-        ("ctrl-c", b"\x03".as_slice()),
+    for (label, key, no_color) in [
+        ("escape", b"\x1b".as_slice(), false),
+        ("ctrl-c", b"\x03".as_slice(), false),
+        ("escape-plain", b"\x1b".as_slice(), true),
+        ("ctrl-c-plain", b"\x03".as_slice(), true),
     ] {
         let mut fixture = Fixture::new();
         for source in ["b", "a"] {
-            fixture.source(source, json!({"z":{"type":"string"},"a":{"type":"string"}}));
+            fixture.source(
+                source,
+                json!({"z":{"type":"string"},"a":{"type":"string","optional":true}}),
+            );
         }
         let original = fs::read(fixture.path()).unwrap();
         let before = fs::metadata(fixture.path()).unwrap();
-        let mut terminal = fixture.terminal(&["add", "../b", "../a"]);
-        terminal.frame(0, "◆", "b / a");
-        for (current, next) in [("b / a", "b / z"), ("b / z", "a / a"), ("a / a", "a / z")] {
-            terminal.edit(current, "accepted-in-memory");
+        let mut terminal = Session::spawn(
+            &fixture.app,
+            &["add", "../b", "../a"],
+            Settings {
+                no_color,
+                require_terminals: true,
+                ..Settings::default()
+            },
+        );
+        terminal.frame(0, "◆", &question_field("b", "a", None, "", true));
+        for (layer, id, next_layer, next_id) in [
+            ("b", "a", "b", "z"),
+            ("b", "z", "a", "a"),
+            ("a", "a", "a", "z"),
+        ] {
+            let current = question_field(layer, id, None, "", id == "a");
+            if id != "a" {
+                terminal.edit(&current, "accepted-in-memory");
+            }
             let since = terminal.send(b"\r");
-            terminal.frame(since, "◆", next);
+            terminal.frame(
+                since,
+                "◆",
+                &question_field(next_layer, next_id, None, "", next_id == "a"),
+            );
             fixture.unchanged(&original, &before);
         }
         let _ = terminal.send(key);
@@ -412,7 +466,11 @@ fn escape_and_ctrl_c_after_progress_across_sources_cancel_once_without_any_stagi
         );
         assert!(!stderr.contains("Error:"), "{stderr}");
         assert!(!stderr.contains("Dependencies updated"), "{stderr}");
-        assert!(String::from_utf8_lossy(&terminal.stderr).contains("\x1b[31m"));
+        if no_color {
+            assert_no_colour(&terminal.stderr);
+        } else {
+            assert!(String::from_utf8_lossy(&terminal.stderr).contains("\x1b[31m"));
+        }
         fixture.unchanged(&original, &before);
         terminal.evidence(&format!("cancel-after-progress-{label}"));
     }
@@ -438,14 +496,14 @@ fn physical_stdin_loss_after_progress_is_an_io_error_not_cancel_or_synthetic_sub
             ..Settings::default()
         },
     );
-    terminal.frame(0, "◆", "rules / a");
+    terminal.frame(0, "◆", &field("rules", "a", None));
     for character in "accepted".chars() {
         let mut bytes = [0; 4];
         let since = terminal.send_on(&mut input, character.encode_utf8(&mut bytes).as_bytes());
-        terminal.frame(since, "◆", "rules / a");
+        terminal.frame(since, "◆", &field("rules", "a", None));
     }
     let since = terminal.send_on(&mut input, b"\r");
-    terminal.frame(since, "◆", "rules / z");
+    terminal.frame(since, "◆", &field("rules", "z", None));
     terminal.dedicated_ready(input.pair.master.as_ref());
     fixture.unchanged(&original, &before);
     // Close every master-side stdin handle; stderr and its protected terminal stay usable.
@@ -475,11 +533,9 @@ fn narrow_colour_disabled_long_enum_scrolls_natively_with_complete_labels_and_wr
         .map(|index| format!("variant-{index:02}-with-a-long-readable-label"))
         .collect::<Vec<_>>();
     let title = "Choose a variant with enough context to wrap at forty columns";
-    fixture.source(
-        "rules",
-        json!({"variant":{"title":title,"choices":choices}}),
-    );
-    let label = field("rules", "variant", Some(title));
+    let id = "variant_identifier_with_enough_context_to_wrap\n\u{202e}";
+    fixture.source("rules", json!({id:{"title":title,"choices":choices}}));
+    let label = field("rules", id, Some(title));
     let original = fs::read(fixture.path()).unwrap();
     let before = fs::metadata(fixture.path()).unwrap();
     let mut terminal = Session::spawn(
@@ -493,6 +549,11 @@ fn narrow_colour_disabled_long_enum_scrolls_natively_with_complete_labels_and_wr
         },
     );
     let first = terminal.frame(0, "◆", &label);
+    assert!(
+        first.contains(&format!("│  rules · {}", display(id))),
+        "{first}"
+    );
+    assert!(!first.contains(['—', '\u{202e}']), "{first}");
     assert!(first.contains(&choices[0]), "{first}");
     assert!(
         !first.contains(&choices[11]),
@@ -520,7 +581,431 @@ fn narrow_colour_disabled_long_enum_scrolls_natively_with_complete_labels_and_wr
         );
     }
     assert!(!plain(&terminal.stderr).contains("Skipped"));
-    assert_eq!(fixture.stored()["answers"]["rules"]["variant"], choices[11]);
+    assert_eq!(fixture.stored()["answers"]["rules"][id], choices[11]);
     fixture.sources_unchanged();
     terminal.evidence("narrow-no-colour-long-enum");
+}
+
+#[test]
+fn required_text_controls_reject_blank_before_parsing_in_styled_and_plain_frames() {
+    for no_color in [false, true] {
+        for (definition, suffix, answer, expected) in [
+            (json!({"type":"string"}), "", "  ", json!("  ")),
+            (json!({"type":"integer"}), " (JSON number)", "0", json!(0)),
+            (json!({}), " (JSON value)", "null", json!(null)),
+        ] {
+            let mut fixture = Fixture::new();
+            let mut definition = definition;
+            definition["title"] = json!("What should this project use?");
+            fixture.source("rules", json!({"q":definition}));
+            let original = fs::read(fixture.path()).unwrap();
+            let before = fs::metadata(fixture.path()).unwrap();
+            let label = question_field(
+                "rules",
+                "q",
+                Some("What should this project use?"),
+                suffix,
+                false,
+            );
+            let mut terminal = Session::spawn(
+                &fixture.app,
+                &["add", "../rules"],
+                Settings {
+                    no_color,
+                    require_terminals: true,
+                    ..Settings::default()
+                },
+            );
+            let first = terminal.frame(0, "◆", &label);
+            assert!(first.contains("│  rules · q"), "{first}");
+            let opening = plain(&terminal.stderr);
+            assert!(
+                opening.starts_with("\n●  Add rules to app\n")
+                    || opening.starts_with("\n•  Add rules to app\n"),
+                "Exactly one leading blank line before the native introduction: {opening:?}"
+            );
+            assert!(terminal.stdout.is_empty());
+            assert_eq!(opening.matches("Add rules to app").count(), 1, "{opening}");
+            assert!(!opening.contains("Hydragen"), "{opening}");
+            assert!(!opening.contains(env!("CARGO_PKG_VERSION")), "{opening}");
+            assert!(
+                !opening
+                    .chars()
+                    .any(|c| ('\u{2800}'..='\u{28ff}').contains(&c)),
+                "{opening}"
+            );
+            assert!(!opening.contains("Enter accepts"));
+            assert!(!opening.contains("Answer each required question."));
+            assert!(!opening.contains("empty text is a string answer"));
+            let since = terminal.send(b"\r");
+            let rejected = terminal.frame(since, "✕", &label);
+            assert!(rejected.contains("Enter a non-empty answer"), "{rejected}");
+            assert!(!rejected.contains("strict JSON"), "{rejected}");
+            fixture.unchanged(&original, &before);
+            if suffix == " (JSON value)" {
+                terminal.edit(&label, "\"\"");
+                let since = terminal.send(b"\r");
+                let rejected = terminal.frame(since, "✕", &label);
+                assert!(rejected.contains("this question is required"), "{rejected}");
+                terminal.clear(&label, 2);
+            }
+            terminal.edit(&label, answer);
+            let _ = terminal.send(b"\r");
+            assert!(terminal.finish().success(), "{}", plain(&terminal.stderr));
+            assert!(terminal.stdout.is_empty());
+            assert_eq!(fixture.stored()["answers"]["rules"]["q"], expected);
+            let stderr = plain(&terminal.stderr);
+            assert!(!stderr.contains("empty text is a string answer"));
+            assert_eq!(stderr.matches("Added rules to app.").count(), 1);
+            if no_color {
+                assert_no_colour(&terminal.stderr);
+            }
+            terminal.evidence(&format!(
+                "required-{}-{}",
+                if no_color { "plain" } else { "styled" },
+                suffix.len()
+            ));
+        }
+    }
+}
+
+fn assert_no_colour(bytes: &[u8]) {
+    for sequence in String::from_utf8_lossy(bytes).split("\x1b[").skip(1) {
+        assert_ne!(
+            sequence.chars().find(|ch| ch.is_ascii_alphabetic()),
+            Some('m'),
+            "{sequence:?}"
+        );
+    }
+}
+
+#[test]
+fn guided_optional_skips_format_noncanonical_destination_then_repeat_without_writes() {
+    for no_color in [false, true] {
+        let mut fixture = Fixture::new();
+        fixture.source(
+            "rules",
+            json!({
+                "a_text":{"optional":true,"type":"string"},
+                "b_flag":{"optional":true,"type":"boolean"}
+            }),
+        );
+        fs::write(
+            fixture.path(),
+            "{ \"dependencies\": [\"../rules\"], \"name\": \"app\" }\r\n",
+        )
+        .unwrap();
+        let canonical =
+            b"{\n  \"name\": \"app\",\n  \"dependencies\": [\n    \"../rules\"\n  ]\n}\n";
+        for formatting in [true, false] {
+            let original = fs::read(fixture.path()).unwrap();
+            let before = fs::metadata(fixture.path()).unwrap();
+            let mut terminal = Session::spawn(
+                &fixture.app,
+                &["add", "../rules"],
+                Settings {
+                    no_color,
+                    require_terminals: true,
+                    ..Settings::default()
+                },
+            );
+            terminal.frame(0, "◆", &question_field("rules", "a_text", None, "", true));
+            fixture.unchanged(&original, &before);
+            let since = terminal.send(b"\r");
+            let frame = terminal.frame(
+                since,
+                "◆",
+                &question_field("rules", "b_flag", None, "", true),
+            );
+            assert!(frame.contains("● Skip (Leave unanswered)"), "{frame}");
+            fixture.unchanged(&original, &before);
+            terminal.send(b"\r");
+            assert!(terminal.finish().success(), "{}", plain(&terminal.stderr));
+            assert!(terminal.stdout.is_empty());
+            let stderr = plain(&terminal.stderr);
+            let expected = if formatting {
+                "Formatted layer manifest for app."
+            } else {
+                "No changes needed: rules is already a dependency of app."
+            };
+            assert_eq!(stderr.matches(expected).count(), 1, "{stderr}");
+            assert_eq!(
+                stderr.matches("Formatted layer manifest").count(),
+                usize::from(formatting)
+            );
+            assert_eq!(
+                stderr.matches("No changes needed:").count(),
+                usize::from(!formatting)
+            );
+            assert!(!stderr.contains("Saved answers"));
+            assert!(!stderr.contains("Answers saved"));
+            assert!(stderr.contains("Skipped"), "{stderr}");
+            assert_eq!(fs::read(fixture.path()).unwrap(), canonical);
+            assert_eq!(
+                fixture.stored(),
+                json!({"name":"app","dependencies":["../rules"]}),
+                "Skipping must not persist an answer group or skip marker"
+            );
+            let after = fs::metadata(fixture.path()).unwrap();
+            assert_eq!(after.permissions().mode(), before.permissions().mode());
+            if formatting {
+                assert_ne!(after.ino(), before.ino());
+            } else {
+                fixture.unchanged(&original, &before);
+            }
+            fixture.sources_unchanged();
+            assert_eq!(fs::read_dir(&fixture.app).unwrap().count(), 1);
+            if no_color {
+                assert_no_colour(&terminal.stderr);
+            }
+            terminal.evidence(&format!(
+                "optional-skips-{}-{}",
+                if formatting {
+                    "formatted"
+                } else {
+                    "canonical-noop"
+                },
+                if no_color { "plain" } else { "styled" }
+            ));
+        }
+    }
+}
+
+#[test]
+fn optional_text_omission_preserves_intentional_values_and_repeat_skips_are_true_noops() {
+    let mut fixture = Fixture::new();
+    fixture.source(
+        "rules",
+        json!({
+            "a_text":{"optional":true,"type":"string","minLength":2},
+            "b_number":{"optional":true,"type":"integer"},
+            "c_json":{"optional":true},
+            "d_empty_value":{"optional":true},
+            "e_spaces":{"optional":true,"type":"string"},
+            "f_zero":{"optional":true,"type":"number"},
+            "g_null":{"optional":true}
+        }),
+    );
+    let mut terminal = fixture.terminal(&["add", "../rules"]);
+    let entries = [
+        ("a_text", "", ""),
+        ("b_number", " (JSON number)", ""),
+        ("c_json", " (JSON value)", ""),
+        ("d_empty_value", " (JSON value)", "\"\""),
+        ("e_spaces", "", "  "),
+        ("f_zero", " (JSON number)", "0"),
+        ("g_null", " (JSON value)", "null"),
+    ];
+    let mut since = 0;
+    for (id, suffix, value) in entries {
+        let label = question_field("rules", id, None, suffix, true);
+        let frame = terminal.frame(since, "◆", &label);
+        assert!(
+            frame.contains("Clear the field and press Enter to skip."),
+            "{frame}"
+        );
+        if id == "a_text" {
+            terminal.edit(&label, "x");
+            let rejected_since = terminal.send(b"\r");
+            let rejected = terminal.frame(rejected_since, "✕", &label);
+            assert!(
+                rejected.contains("or clear the field and press Enter to skip."),
+                "{rejected}"
+            );
+            terminal.clear(&label, 1);
+        }
+        terminal.edit(&label, value);
+        since = terminal.send(b"\r");
+    }
+    assert!(terminal.finish().success(), "{}", plain(&terminal.stderr));
+    assert!(terminal.stdout.is_empty());
+    assert_eq!(
+        fixture.stored()["answers"]["rules"],
+        json!({
+            "d_empty_value":"","e_spaces":"  ","f_zero":0,"g_null":null
+        })
+    );
+    assert!(plain(&terminal.stderr).contains("Skipped"));
+    terminal.evidence("optional-text-values-and-skips");
+    drop(terminal);
+    let original = fs::read(fixture.path()).unwrap();
+    let before = fs::metadata(fixture.path()).unwrap();
+    for no_color in [false, true] {
+        let mut terminal = Session::spawn(
+            &fixture.app,
+            &["add", "../rules"],
+            Settings {
+                no_color,
+                require_terminals: true,
+                ..Settings::default()
+            },
+        );
+        let mut since = 0;
+        for (id, suffix, _) in entries.into_iter().take(3) {
+            terminal.frame(since, "◆", &question_field("rules", id, None, suffix, true));
+            since = terminal.send(b"\r");
+        }
+        assert!(terminal.finish().success(), "{}", plain(&terminal.stderr));
+        fixture.unchanged(&original, &before);
+        assert!(terminal.stdout.is_empty());
+        let stderr = plain(&terminal.stderr);
+        assert_eq!(stderr.matches("No changes needed:").count(), 1, "{stderr}");
+        assert!(!stderr.contains("Answers saved"));
+        if no_color {
+            assert_no_colour(&terminal.stderr);
+        }
+        terminal.evidence(if no_color {
+            "repeat-skips-plain-noop"
+        } else {
+            "repeat-skips-styled-noop"
+        });
+    }
+}
+
+#[test]
+fn optional_selectors_initially_skip_without_colliding_with_words_empty_values_or_booleans() {
+    let mut fixture = Fixture::new();
+    let choices = json!(["Skip", "Skipped", ""]);
+    fixture.source(
+        "rules",
+        json!({
+            "a_skip_word":{"optional":true,"choices":choices},
+            "b_skipped_word":{"optional":true,"choices":choices},
+            "c_empty_value":{"optional":true,"choices":choices},
+            "d_false":{"optional":true,"type":"boolean"},
+            "e_true":{"optional":true,"type":"boolean"},
+            "f_skip_bool":{"optional":true,"type":"boolean"}
+        }),
+    );
+    fixture.source("empty", json!({"q":{"optional":true,"enum":[]}}));
+    let mut terminal = fixture.terminal(&["add", "../rules", "../empty"]);
+    let original = fs::read(fixture.path()).unwrap();
+    let before = fs::metadata(fixture.path()).unwrap();
+    let mut since = 0;
+    for (layer, id, up) in [
+        ("rules", "a_skip_word", 3),
+        ("rules", "b_skipped_word", 2),
+        ("rules", "c_empty_value", 1),
+        ("rules", "d_false", 2),
+        ("rules", "e_true", 1),
+        ("rules", "f_skip_bool", 0),
+        ("empty", "q", 0),
+    ] {
+        let label = question_field(layer, id, None, "", true);
+        let frame = terminal.frame(since, "◆", &label);
+        assert!(frame.contains("● Skip (Leave unanswered)"), "{frame}");
+        if layer == "empty" {
+            assert!(!frame.contains("○ "), "{frame}");
+        }
+        for _ in 0..up {
+            since = terminal.send(b"\x1b[A");
+            terminal.frame(since, "◆", &label);
+        }
+        fixture.unchanged(&original, &before);
+        since = terminal.send(b"\r");
+    }
+    assert!(terminal.finish().success(), "{}", plain(&terminal.stderr));
+    assert!(terminal.stdout.is_empty());
+    assert_eq!(
+        fixture.stored()["answers"],
+        json!({"rules":{
+            "a_skip_word":"Skip","b_skipped_word":"Skipped","c_empty_value":"","d_false":false,"e_true":true
+        }})
+    );
+    fixture.sources_unchanged();
+    terminal.evidence("optional-native-selectors");
+}
+
+#[test]
+fn actual_init_frames_retain_required_optional_skip_and_completion_parity() {
+    for no_color in [false, true] {
+        let fixture = Fixture::new();
+        fs::remove_file(fixture.path()).unwrap();
+        // A directly declared, name-only author keeps these parity frames
+        // deterministic without changing init discovery or selector defaults.
+        fs::write(
+            fixture.app.join("package.json"),
+            r#"{"author":"Hydragen parity fixture team"}"#,
+        )
+        .unwrap();
+        let mut terminal = Session::spawn(
+            &fixture.app,
+            &["init"],
+            Settings {
+                no_color,
+                require_terminals: true,
+                ..Settings::default()
+            },
+        );
+        terminal.frame(0, "◆", "Name");
+        terminal.edit("Name", "Bad");
+        let since = terminal.send(b"\r");
+        let frame = terminal.frame(since, "✕", "Name");
+        assert!(frame.contains("Use lowercase"), "{frame}");
+        terminal.clear("Name", 3);
+        terminal.edit("Name", "example");
+        let since = terminal.send(b"\r");
+        terminal.frame(since, "◆", "Author (optional)");
+        let since = terminal.send(b"\r");
+        terminal.frame(since, "◆", "Author email (optional)");
+        let since = terminal.send(b"\r");
+        terminal.frame(since, "◆", "Author URL (optional)");
+        let since = terminal.send(b"\r");
+        terminal.frame(since, "◆", "Description (optional)");
+        terminal.edit("Description (optional)", " ");
+        let since = terminal.send(b"\r");
+        let frame = terminal.frame(since, "✕", "Description (optional)");
+        assert!(
+            frame.contains("or clear the field and press Enter to skip."),
+            "{frame}"
+        );
+        terminal.clear("Description (optional)", 1);
+        let since = terminal.send(b"\r");
+        terminal.frame(since, "◆", "Layer manifest format");
+        let _ = terminal.send(b"\r");
+        assert!(terminal.finish().success(), "{}", plain(&terminal.stderr));
+        let stderr = plain(&terminal.stderr);
+        assert!(stderr.contains("Skipped"), "{stderr}");
+        assert_eq!(
+            stderr
+                .matches("Layer initialised, layer manifest created at: layer.yaml")
+                .count(),
+            1
+        );
+        assert!(terminal.stdout.is_empty());
+        if no_color {
+            assert_no_colour(&terminal.stderr);
+        }
+        terminal.evidence(if no_color {
+            "init-parity-plain"
+        } else {
+            "init-parity-styled"
+        });
+        drop(terminal);
+        fs::remove_file(fixture.app.join("layer.yaml")).unwrap();
+        let mut terminal = Session::spawn(
+            &fixture.app,
+            &["init"],
+            Settings {
+                no_color,
+                require_terminals: true,
+                ..Settings::default()
+            },
+        );
+        terminal.frame(0, "◆", "Name");
+        let _ = terminal.send(b"\x1b");
+        assert_eq!(terminal.finish().exit_code(), 1);
+        let stderr = plain(&terminal.stderr);
+        assert_eq!(stderr.matches("Layer initialisation cancelled.").count(), 1);
+        assert_eq!(stderr.matches("No files were changed.").count(), 1);
+        assert!(!fixture.app.join("layer.yaml").exists());
+        if no_color {
+            assert_no_colour(&terminal.stderr);
+        }
+        terminal.evidence(if no_color {
+            "init-cancel-plain"
+        } else {
+            "init-cancel-styled"
+        });
+    }
 }

@@ -152,6 +152,10 @@ fn issue(issue: &QuestionIssue, origin: &SuppliedAnswerOrigin) -> Diagnostic {
     };
     let mut model = Diagnostic::new(match &issue.error {
         QuestionError::InvalidAnswer {
+            source: AnswerValidationError::RequiredEmpty(_),
+            ..
+        } => format!("Required answer is empty for {identity}."),
+        QuestionError::InvalidAnswer {
             source: AnswerValidationError::Rejected(_),
             ..
         } => format!("Invalid answer for {identity}."),
@@ -186,6 +190,13 @@ fn issue(issue: &QuestionIssue, origin: &SuppliedAnswerOrigin) -> Diagnostic {
         } => {
             model.details.push(location(at));
             match source {
+                AnswerValidationError::RequiredEmpty(violation) => {
+                    model.details.push(violation.to_string());
+                    model.details.push(format!(
+                        "Required-answer presence policy: '{}'",
+                        display(&violation.schema_path)
+                    ));
+                }
                 AnswerValidationError::Rejected(violation)
                 | AnswerValidationError::Evaluation(violation) => {
                     model.details.push(violation.to_string());
@@ -210,6 +221,10 @@ fn issue(issue: &QuestionIssue, origin: &SuppliedAnswerOrigin) -> Diagnostic {
                 }
             }
             model.correction = Some(match (at, source) {
+                (AnswerLocation::Saved { .. }, AnswerValidationError::RequiredEmpty(_)) =>
+                    "Correct the recorded required answer so it is not the empty string. Add does not replace saved answers, even with --answers.".into(),
+                (_, AnswerValidationError::RequiredEmpty(_)) =>
+                    "Provide an answer that is not the empty string; required answers cannot be omitted.".into(),
                 (_, AnswerValidationError::Evaluation(_)) =>
                     "Inspect the source constraint and reported evaluation failure; this is not an ordinary invalid-answer retry.".into(),
                 (AnswerLocation::Saved { .. }, _) =>
@@ -291,6 +306,60 @@ pub(super) fn input_failure(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn required_empty_diagnostic_names_presence_policy_and_preserves_saved_recovery() {
+        let source = hydragen::questions::schema::compile(&serde_json::json!(true))
+            .unwrap()
+            .validate(&serde_json::json!(""))
+            .unwrap_err();
+        for at in [
+            AnswerLocation::Saved {
+                path: "layer.json".into(),
+                pointer: "/answers/rules/q".into(),
+            },
+            AnswerLocation::Inline {
+                pointer: "/rules/q".into(),
+            },
+        ] {
+            let saved = matches!(at, AnswerLocation::Saved { .. });
+            let model = failure(&QuestionFailure {
+                issues: vec![QuestionIssue {
+                    layer_name: "rules".into(),
+                    question_id: Some("q".into()),
+                    source_path: Some("source/layer.json".into()),
+                    origin: None,
+                    error: QuestionError::InvalidAnswer {
+                        location: at,
+                        source: source.clone(),
+                    },
+                }],
+            });
+            assert!(model.summary.contains("Required answer is empty"));
+            assert!(
+                model
+                    .details
+                    .iter()
+                    .any(|d| d.contains("Required-answer presence policy:"))
+            );
+            assert!(
+                !model
+                    .details
+                    .iter()
+                    .any(|d| d.contains("Source schema rule:"))
+            );
+            if saved {
+                assert!(model.details.iter().any(|d| d.contains("/answers/rules/q")));
+                assert!(
+                    model
+                        .correction
+                        .as_deref()
+                        .unwrap()
+                        .contains("does not replace saved answers")
+                );
+            }
+        }
+    }
 
     #[test]
     fn structured_question_locations_limits_and_definition_conflicts_escape_external_data() {

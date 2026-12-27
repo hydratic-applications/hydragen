@@ -61,13 +61,14 @@ Sources:
 
 Behaviour:
   Verifies the complete batch and existing direct dependencies before one update. Repeated sources are harmless.
-  Records dependencies and required answers together; does not fetch content, render files or change Git.
+  Records dependencies and supplied answers together; does not fetch content, render files or change Git.
   Reuses valid saved answers. Without --answers, missing answers use native guided prompts only when stdin, stdout and stderr are terminals, CI is disabled and --non-interactive is absent.
+  Questions are required by default; source questions can declare optional: true. Required answers cannot be empty strings. Empty optional text or a native Skip choice omits that answer; unanswered optionals may be offered on explicit re-add.
 
 Answers:
   --answers VALUE accepts an inline strict-JSON object or a file containing the same map from requested layer names to question/value maps, without an answers wrapper.
   A leading { after JSON whitespace selects inline JSON; otherwise VALUE is an unchanged native file path. Use ./ before a literal brace-prefixed filename. Invalid inline JSON never falls back to a file.
-  Explicit answers are entirely prompt-free: incomplete or invalid input fails without follow-up questions.
+  Explicit answers are entirely prompt-free: missing required answers or invalid input fail without follow-up questions. Missing optional answers are allowed; provided optional values are still validated.
   Relative answer-file paths use the invocation directory, unlike source paths. Files are read-only. Quote inline JSON for your shell; arguments may appear in shell history and process lists and are size-limited. Prefer files for larger input; neither route is for secrets."#;
 
 #[derive(Parser)]
@@ -361,7 +362,7 @@ fn run_add(
         diagnostics::warn_duplicates(discovery, presentation);
     }
     // Freeze and check saved answers before interpreting optional explicit input. Neither
-    // route stages anything until all requested questions have valid answers.
+    // route stages anything until required answers and all provided values are valid.
     let questions =
         hydragen::questions::prepare_questions(&plan).map_err(AddCommandError::Questions)?;
     let (session, supplied) = add_input(
@@ -371,7 +372,7 @@ fn run_add(
         || Mode::detect(false, non_interactive),
         |questions| {
             let session = interaction::GuidedSession::install_answers(presentation);
-            let values = question_prompts::collect(questions, &session)?;
+            let values = question_prompts::collect(questions, &session, &plan)?;
             Ok((session, values))
         },
     )?;
@@ -382,22 +383,22 @@ fn run_add(
                 failure,
                 origin: supplied.origin().clone(),
             })?;
-    let state = if answers.is_noop(&plan) {
+    let candidate = hydragen::layer_manifest::edit::append_dependencies_and_answers(
+        plan.current(),
+        &plan.new_references().collect::<Vec<_>>(),
+        &answers,
+    )
+    .map_err(AddCommandError::Edit)?;
+    let state = if candidate.as_bytes() == plan.current().source.as_bytes() {
         AddCompletionState::Unchanged
     } else {
-        let candidate = hydragen::layer_manifest::edit::append_dependencies_and_answers(
-            plan.current(),
-            &plan.new_references().collect::<Vec<_>>(),
-            &answers,
-        )
-        .map_err(AddCommandError::Edit)?;
         hydragen::replacement::replace_layer_manifest(&plan.current().path, candidate.as_bytes())
             .map_err(AddCommandError::Replacement)?;
         AddCompletionState::Updated
     };
     // Replacement has already committed before any completion bytes are sent.
     // Flush too: buffered writers can fail after accepting the whole message.
-    let message = presentation.add_completion(&plan, &answers);
+    let message = presentation.add_completion(&plan, &answers, state);
     deliver_add_completion(&message, session.is_some(), output, |message| {
         cliclack::outro(message)
     })
@@ -916,7 +917,7 @@ mod tests {
 
     #[test]
     fn add_completion_failures_retain_committed_or_noop_state() {
-        for noop in [false, true] {
+        for kind in ["added", "formatted", "noop"] {
             for (remaining, fail_flush) in [(0, false), (12, false), (usize::MAX, true)] {
                 let root = tempfile::tempdir().unwrap();
                 let app = root.path().join("app");
@@ -925,12 +926,10 @@ mod tests {
                 std::fs::create_dir(&dependency).unwrap();
                 std::fs::write(dependency.join("layer.yaml"), "name: rules\n").unwrap();
                 let path = app.join("layer.yaml");
-                // A shared sequence alias cannot be edited safely, so a successful
-                // no-op here also proves that the editor is entirely bypassed.
-                let original = if noop {
-                    "name: app\ndependencies: &deps [../rules]\ncustom: *deps\n"
-                } else {
-                    "name: app\n"
+                let original = match kind {
+                    "noop" => "name: app\ndependencies:\n  - ../rules\n",
+                    "formatted" => "name: app\ndependencies: [../rules] # normalize\n",
+                    _ => "name: app\n",
                 };
                 std::fs::write(&path, original).unwrap();
                 let failure = run_add(
@@ -954,7 +953,7 @@ mod tests {
                 };
                 assert_eq!(source.kind(), io::ErrorKind::BrokenPipe);
                 let message = failure.to_string();
-                if noop {
+                if kind == "noop" {
                     assert_eq!(*state, diagnostics::AddCompletionState::Unchanged);
                     assert!(message.contains("was not updated"));
                     assert!(!message.contains("was already updated"));
@@ -966,7 +965,15 @@ mod tests {
                     assert!(!message.contains("No files were changed"));
                     let loaded = hydragen::discover(&app).unwrap().load().unwrap();
                     assert_eq!(loaded.document["dependencies"][0], "../rules");
+                    assert_eq!(
+                        std::fs::read_to_string(&path).unwrap(),
+                        "name: app\ndependencies:\n  - ../rules\n"
+                    );
                 }
+                assert_eq!(
+                    std::fs::read_to_string(dependency.join("layer.yaml")).unwrap(),
+                    "name: rules\n"
+                );
                 assert_eq!(std::fs::read_dir(&app).unwrap().count(), 1);
             }
         }
@@ -974,7 +981,7 @@ mod tests {
 
     #[test]
     fn answer_completion_write_and_flush_failures_preserve_combined_answer_only_and_noop_state() {
-        for kind in ["combined", "answer-only", "noop"] {
+        for kind in ["combined", "answer-only", "formatted", "noop"] {
             for (remaining, fail_flush) in [(0, false), (12, false), (usize::MAX, true)] {
                 let root = tempfile::tempdir().unwrap();
                 let app = root.path().join("app");
@@ -990,11 +997,15 @@ mod tests {
                 if kind != "combined" {
                     document["dependencies"] = serde_json::json!(["../rules"]);
                 }
-                if kind == "noop" {
+                if matches!(kind, "formatted" | "noop") {
                     document["answers"] = serde_json::json!({"rules":{"q":false}});
                 }
                 let path = app.join("layer.json");
-                let original = document.to_string();
+                let original = if kind == "noop" {
+                    "{\n  \"name\": \"app\",\n  \"dependencies\": [\n    \"../rules\"\n  ],\n  \"answers\": {\n    \"rules\": {\n      \"q\": false\n    }\n  }\n}\n".to_owned()
+                } else {
+                    document.to_string()
+                };
                 std::fs::write(&path, &original).unwrap();
                 let input = root.path().join("answers.json");
                 std::fs::write(&input, r#"{"rules":{"q":false}}"#).unwrap();
@@ -1038,6 +1049,14 @@ mod tests {
                 let saved = hydragen::discover(&app).unwrap().load().unwrap().document;
                 assert_eq!(saved["answers"]["rules"]["q"], false);
                 assert_eq!(saved["dependencies"], serde_json::json!(["../rules"]));
+                assert_eq!(
+                    std::fs::read_to_string(&input).unwrap(),
+                    r#"{"rules":{"q":false}}"#
+                );
+                assert_eq!(
+                    std::fs::read_to_string(rules.join("layer.json")).unwrap(),
+                    r#"{"name":"rules","questions":{"q":{"type":"boolean"}}}"#
+                );
                 assert_eq!(std::fs::read_dir(&app).unwrap().count(), 1);
             }
         }

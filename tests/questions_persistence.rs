@@ -134,7 +134,7 @@ fn complete_file_combined_answer_only_and_noop_persistence_preserve_metadata_in_
                         "config":{"type":"object"},
                         "zero":{"type":"integer"},
                         "flag":{"type":"boolean"},
-                        "empty":{"type":"string"},
+                        "empty":{"type":"string","optional":true},
                         "mixed":{"type":"array"}
                     }
                 }),
@@ -212,8 +212,25 @@ fn complete_file_combined_answer_only_and_noop_persistence_preserve_metadata_in_
         assert_committed(&app, &path, &expected, &before, &output);
         assert!(!String::from_utf8_lossy(&output.stdout).contains("No changes needed"));
 
-        // All values, including false, zero and empty text, are now recorded.
-        // Equal complete file input must bypass replacement and retain metadata.
+        // All values are recorded, but an authored layout change still requires
+        // a formatting-only atomic replacement on the explicit answer-file route.
+        let canonical = fs::read(&path).unwrap();
+        let authored = format!(
+            "\r\n{}",
+            encode_fixture(format, &expected).replace('\n', "\r\n")
+        );
+        fs::write(&path, authored).unwrap();
+        let before = fs::metadata(&path).unwrap();
+        let output = run_file_add(&app, &input);
+        assert_committed(&app, &path, &expected, &before, &output);
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "Formatted layer manifest for app.\n"
+        );
+        assert_eq!(fs::read(&path).unwrap(), canonical);
+
+        // Equal complete file input against canonical bytes must bypass
+        // replacement and retain the inode, mtime, and permissions.
         let before = fs::metadata(&path).unwrap();
         let bytes = fs::read(&path).unwrap();
         let output = run_file_add(&app, &input);

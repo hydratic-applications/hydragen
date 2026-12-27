@@ -102,14 +102,31 @@ useful choice over existing approaches.
    results, and errors—not only guided flows. The experience should feel
    intentionally designed, including when plain output is appropriate, without
    requiring a particular visual style.
+
+   Keep routine interaction quiet. Do not front-load generic instructions for
+   every developer to read before the first useful prompt. Make labels, defaults
+   and controls understandable on their own, and offer concise help where it is
+   needed—for example, beside an unfamiliar choice or when correcting invalid
+   input. Keep necessary safety warnings visible; reducing noise must not hide
+   meaningful consequences.
+
+   Developers should not need to manage layer manifest formatting. When a
+   successful operation creates or updates that file, Hydragen should give the
+   whole configuration one consistent, readable layout in its chosen format.
+   Existing hand-edited layout and comments are not a preservation requirement;
+   configuration values are. Formatting must not silently change an answer or
+   discard extra configuration.
+
    Errors should explain the actual known problem and a useful next action, with
    relevant context rather than unrelated rule lists. Preserve uncertainty when
    the cause is unknown, and retain useful locations, independent failures, and
    an accurate account of any work already completed.
 
-   Scale presentation to the interaction: richer openings can orient developers
-   in guided or long-running terminal sessions, while routine one-shot actions
-   should stay concise so branding does not crowd out useful results.
+   Introduce guided work with one concise sentence describing the operation,
+   such as “Add layer-a to layer-b”, rather than a logo, product/version banner or
+   generic instructions. Do not show branded openings for any command. Routine
+   one-shot actions should report their result without an extra introduction;
+   help and version remain available when explicitly requested.
 
    Keep developers moving rather than making them wait between every step. When
    preparation cannot finish before it is needed, show clear progress and keep
@@ -281,6 +298,10 @@ reuses valid saved answers and collects missing values through terminal prompts
 or the separate prompt-free `--answers` route, using inline JSON or an answer
 file. References and new answers are saved together; cancelling collection saves
 neither.
+
+Questions are required by default; source authors can explicitly make a question
+optional. Skipping an optional question records no answer, while every supplied
+value still needs to be valid. Required answers cannot be empty strings.
 
 Applying those answers to dependency content remains a future capability.
 Collection across transitive dependencies and handling later question or answer
@@ -639,9 +660,17 @@ The same attention cost can arise within Hydragen itself. In an earlier CLI
 version, the project author ran `hydragen init`, then `hydragen add ../shared`,
 and found the YAML layer manifest's `name` below the newly added `dependencies`
 section. Having to look past dependencies to identify the layer disrupted the
-familiar layout created by init. Tool-written changes should make layer manifests
-consistently easy to scan across projects, without imposing one layout on
-hand-written files or rearranging a developer's existing choices.
+familiar layout created by init. More recently, after choosing YAML for `layer-b`
+and adding `../layer-a`, the developer found the saved answer written as compact
+JSON-shaped text: `"answers": {"layer-a":{"button_variant":"primary"}}`.
+Although valid YAML, this made the file less readable and did not feel like the
+chosen format.
+
+Hydragen should keep the whole layer manifest consistently easy to scan, using
+native pretty formatting rather than preserving hand-edited layout or older
+generated styles. A successful operation can correct presentation even when a
+dependency is already present. Existing answers and extra configuration retain
+their values; developers do not have to format the file themselves.
 
 Shared approaches should make matching parts familiar across projects, reducing
 time spent rediscovering setup and rebuilding that understanding. When adding a

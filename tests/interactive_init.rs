@@ -2428,30 +2428,12 @@ fn assert_occupied_feedback(stderr: &[u8]) {
     }
 }
 
-// A black-box copy of the agreed character grid, independent of the runtime
-// asset. These are character-cell assertions, not a promise about font pixels.
-const MOTIF: [&str; 8] = [
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⢠⣶⣿⣿⣶⡄⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⣿⣿⡁⠈⠻⣿⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠘⠿⣿⣦⢀⣴⣄⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠙⠟⠁⠻⣿⣶⡄⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⣿⣦⡀⢈⣿⣿⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠘⠿⣿⣿⠿⠃⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-];
-
 #[test]
-fn guided_header_preserves_the_grid_hierarchy_and_once_per_session_opening() {
-    let full_width = 17
-        + format!("Hydragen  v{}", env!("CARGO_PKG_VERSION"))
-            .len()
-            .max("Initialise a layer".len());
-    for (cols, term, full) in [
-        (120, "xterm-256color", true),
-        (full_width as u16, "xterm-256color", true),
-        (full_width as u16 - 1, "xterm-256color", false),
-        (120, "dumb", false),
+fn guided_introduction_is_one_useful_sentence_without_branding() {
+    for (cols, term) in [
+        (120, "xterm-256color"),
+        (40, "xterm-256color"),
+        (120, "dumb"),
     ] {
         let directory = tempdir().unwrap();
         let mut session = Session::with_settings(
@@ -2468,48 +2450,27 @@ fn guided_header_preserves_the_grid_hierarchy_and_once_per_session_opening() {
         session.wait_for("Name");
         let opening = visible_text(&session.stderr).replace('\r', "");
         assert!(
-            opening.contains(&format!("Hydragen  v{}", env!("CARGO_PKG_VERSION"))),
+            opening.starts_with("\n●  Initialise a layer\n")
+                || opening.starts_with("\n•  Initialise a layer\n"),
+            "Exactly one leading blank line before the native introduction: {opening:?}"
+        );
+        assert!(session.stdout.is_empty());
+        assert!(!opening.contains("Hydragen"), "{opening}");
+        assert!(!opening.contains(env!("CARGO_PKG_VERSION")), "{opening}");
+        assert!(!opening.contains("INIT"), "{opening}");
+        assert!(opening.contains("Initialise a layer"), "{opening}");
+        assert!(
+            !opening
+                .chars()
+                .any(|c| ('\u{2800}'..='\u{28ff}').contains(&c)),
             "{opening}"
         );
-        assert!(opening.contains("INIT"), "{opening}");
-        assert!(opening.contains("Initialise a layer"), "{opening}");
-        if full {
-            let lines: Vec<_> = opening.lines().collect();
-            let start = lines.iter().position(|line| *line == MOTIF[0]).unwrap();
-            for (row, motif) in MOTIF.iter().enumerate() {
-                assert_eq!(motif.chars().count(), 16);
-                let suffix = match row {
-                    2 => format!(" Hydragen  v{}", env!("CARGO_PKG_VERSION")),
-                    4 => " INIT".to_owned(),
-                    5 => " Initialise a layer".to_owned(),
-                    _ => String::new(),
-                };
-                assert_eq!(lines[start + row], format!("{motif}{suffix}"));
-            }
-            assert_style(&session.stderr, "Hydragen", |style| {
-                style.bold && style.foreground.is_none() && !style.dim
-            });
-            assert_style(
-                &session.stderr,
-                &format!("v{}", env!("CARGO_PKG_VERSION")),
-                |style| style.dim,
-            );
-            assert_style(&session.stderr, "INIT", |style| {
-                style.bold && style.foreground == Some(36)
-            });
-            assert_style(&session.stderr, "Initialise a layer", |style| {
-                !style.bold && !style.dim && style.foreground.is_none()
-            });
-            assert_style(&session.stderr, "Name", |style| style.bold);
-            assert_style(&session.stderr, "⣿", |style| style.foreground == Some(36));
-        } else {
-            assert!(
-                !opening
-                    .chars()
-                    .any(|c| ('\u{2800}'..='\u{28ff}').contains(&c)),
-                "{opening}"
-            );
-        }
+        assert_style(&session.stderr, "Initialise a layer", |style| {
+            !style.bold && !style.dim && style.foreground.is_none()
+        });
+        assert_style(&session.stderr, "Name", |style| {
+            style.bold == (term != "dumb")
+        });
         session.send(b"example\r");
         session.skip_author();
         session.wait_for("Description (optional");
@@ -2518,7 +2479,7 @@ fn guided_header_preserves_the_grid_hierarchy_and_once_per_session_opening() {
         assert!(session.finish().success());
         session.assert_guided_success(directory.path(), LayerManifestFormat::Yaml);
         let text = visible_text(&session.stderr);
-        assert_eq!(text.matches("Hydragen").count(), 1, "{text}");
+        assert!(!text.contains("Hydragen"), "{text}");
         assert_eq!(text.matches("Initialise a layer").count(), 1, "{text}");
         assert_eq!(layer_manifest(directory.path()), json!({"name": "example"}));
         assert_only_files(directory.path(), &["layer.yaml"]);
@@ -2540,6 +2501,12 @@ fn explicit_colour_disables_beat_force_without_disabling_guided_questions() {
         let directory = tempdir().unwrap();
         let mut session = Session::with_settings(directory.path(), &["init"], None, None, settings);
         session.wait_for("Name");
+        let opening = visible_text(&session.stderr).replace('\r', "");
+        assert!(
+            opening.starts_with("\n●  Initialise a layer\n")
+                || opening.starts_with("\n•  Initialise a layer\n"),
+            "Exactly one leading blank line before the plain introduction: {opening:?}"
+        );
         session.send(b" \r");
         session.wait_for("Enter a non-blank name.");
         assert_no_layer_manifests(directory.path());
@@ -2864,7 +2831,7 @@ fn guided_input_and_single_completion_use_stderr_without_a_stdout_result() {
     let mut session = Session::new(directory.path(), &["init"], None);
     session.wait_for("Name");
     let guidance = "Enter accepts the current selection or default; empty optional text skips.";
-    assert!(visible_text(&session.stderr).contains(guidance));
+    assert!(!visible_text(&session.stderr).contains(guidance));
     session.send(b"@example/.config\r");
     session.custom_author();
     session.send("  Example team 配置 🦀  \r".as_bytes());
@@ -2878,7 +2845,8 @@ fn guided_input_and_single_completion_use_stderr_without_a_stdout_result() {
     );
     session.assert_guided_success(directory.path(), LayerManifestFormat::Yaml);
     let transcript = visible_text(&session.stderr);
-    assert_eq!(transcript.matches(guidance).count(), 1);
+    assert!(!transcript.contains(guidance));
+    assert!(!transcript.contains("Answer each required question."));
     assert!(transcript.contains("Author (optional)"));
     assert!(transcript.contains("Description (optional)"));
     assert!(transcript.contains("Layer manifest format"));

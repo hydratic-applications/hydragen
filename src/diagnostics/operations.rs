@@ -489,7 +489,7 @@ pub(super) fn add(error: &AddCommandError) -> Diagnostic {
             model.correction =
                 Some("Check the output destination before running the command again.".into());
             model.state = Some(match state {
-                AddCompletionState::Updated => format!("The layer manifest '{}' was already updated; do not assume the addition failed.", display(path.display())),
+                AddCompletionState::Updated => format!("The layer manifest '{}' was already updated; do not assume the update failed.", display(path.display())),
                 AddCompletionState::Unchanged => "The requested dependencies were already present; the layer manifest was not updated.".into(),
             });
             model
@@ -510,7 +510,7 @@ fn edit(error: &hydragen::layer_manifest::edit::EditError) -> Diagnostic {
                 display(path.display())
             ));
             model.details.push(format!("Details: {}", display(reason)));
-            model.correction = Some("Adjust the source construct identified above, retaining its intended values and comments.".into());
+            model.correction = Some("Adjust the value or source construct identified above without changing its intended meaning.".into());
             model
         }
         EditError::InvalidCandidate {

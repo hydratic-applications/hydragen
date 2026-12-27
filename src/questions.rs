@@ -270,6 +270,9 @@ pub struct PendingQuestion {
     prompt: PromptKind,
 }
 impl PendingQuestion {
+    pub fn optional(&self) -> bool {
+        self.schema.optional()
+    }
     pub fn schema(&self) -> &QuestionSchema {
         &self.schema
     }
@@ -387,7 +390,7 @@ fn prompt_kind(question: &PendingQuestion) -> Result<PromptKind, Box<QuestionErr
                 }
             }
         }
-        if accepted.is_empty() {
+        if accepted.is_empty() && !question.optional() {
             return Err(Box::new(QuestionError::Unanswerable {
                 reason: "No enum member satisfies the complete schema",
             }));
@@ -541,7 +544,7 @@ impl QuestionPlan {
                         schema: Arc::clone(&q.schema),
                     });
                 }
-            } else if known.saved.is_none() {
+            } else if known.saved.is_none() && !q.optional() {
                 issues.push(issue(q, QuestionError::Missing));
             }
         }

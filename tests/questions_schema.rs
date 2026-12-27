@@ -96,7 +96,19 @@ fn standard_constraints_formats_and_falsy_values_share_one_engine() {
         json!([]),
         json!({}),
     ] {
-        compile(&json!(true)).unwrap().validate(&value).unwrap();
+        let required = compile(&json!(true)).unwrap();
+        if value == json!("") {
+            assert!(matches!(
+                required.validate(&value),
+                Err(AnswerValidationError::RequiredEmpty(_))
+            ));
+        } else {
+            required.validate(&value).unwrap();
+        }
+        compile(&json!({"optional":true}))
+            .unwrap()
+            .validate(&value)
+            .unwrap();
         assert!(compile(&json!(false)).unwrap().validate(&value).is_err());
     }
     let object = compile(&json!({"type":"object","required":["host"],"properties":{

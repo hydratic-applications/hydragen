@@ -22,6 +22,7 @@ questions:
     choices: [primary, secondary]
   retries:
     title: Retry count
+    optional: true
     type: integer
     minimum: 0
 ```
@@ -36,7 +37,8 @@ After `hydragen add ../shared-buttons`, the consumer might have:
 
 ```yaml
 name: my-project
-dependencies: ["../shared-buttons"]
+dependencies:
+  - ../shared-buttons
 answers:
   shared-buttons:
     button_variant: secondary
@@ -49,13 +51,26 @@ booleans, arrays, objects, or null, subject to the question schema and the stora
 format. The outer map and each group must be objects; they may be empty. A null
 answer is different from a null group, which is invalid.
 
-Every declared question on a requested layer requires a present, valid answer.
-`false`, `0`, `""`, and `null` count as present when the schema allows them.
-The standard `required` keyword controls properties inside an object answer,
-not whether to answer the question. `default` and `examples` are annotations:
-they describe values but neither supply nor prefill an answer. In contrast,
-`const` is a validation constraint requiring the answer to equal its value; it
-does not supply that value either.
+Questions are **required by default**. At an object question's root,
+`optional: true` permits omission; omitted `optional` or `optional: false` means
+required. The marker must be boolean. Boolean schemas such as `true` are required
+by default. Only the question-root marker has this meaning: a nested schema or
+literal answer property named `optional` does not change question presence.
+
+Every provided answer must satisfy its source schema. Required answers also
+reject the empty string `""` on every route, including saved, file, inline, and
+prompt input, even if the source schema permits it. This rule concerns the
+whole answer, not empty strings inside an array or object. Optional questions
+may accept intentional empty-string values. `false`, `0`, `null`, and empty
+containers are values, not omission. Text is not trimmed: whitespace remains
+subject to the source schema.
+
+`optional` is Hydragen presence metadata, not a third alias or JSON Schema's
+`required` keyword. Standard `required` controls properties inside an object
+answer, not whether to answer the question. `default` and `examples` are
+annotations: they describe values but neither supply nor prefill an answer.
+In contrast, `const` requires the answer to equal its value; it does not supply
+that value either.
 
 YAML/YML, JSON, JSONC, and TOML layer manifests use the same decoded content
 rules. Init does not generate question or answer placeholders.
@@ -139,9 +154,10 @@ or coerced and constraints are not skipped.
 These are resource bounds, not a guaranteed wall-clock duration or cancellable
 validation timeout. Schema preparation failures and answer resource/evaluation
 failures stop the operation without writes; they are not editable retry prompts.
-An ordinary schema rejection during guided entry can be corrected in place.
-Source-authored definition failures are attributed to that source and question,
-not confused with failures preparing Hydragen's bundled schema machinery.
+An ordinary schema rejection or required empty answer during guided entry can
+be corrected in place. Source-authored definition failures are attributed to
+that source and question, not confused with failures preparing Hydragen's
+bundled schema machinery.
 
 ## Guided collection and saved values
 
@@ -153,45 +169,69 @@ Existing but unrequested dependencies are checked, not questioned. The current
 layer's own questions and transitive dependencies are not collected.
 
 Valid saved answers are reused unchanged, even if recorded before the dependency
-reference was added. An invalid saved answer to a currently requested question
-fails before prompts or staging; explicit input cannot replace it. Extra saved
-question keys and unrequested groups with valid map shapes remain untouched, without
-cleanup or migration. Add has no answer replacement or reset operation.
+reference was added. An invalid saved answer to a currently requested question,
+including an optional one, fails before prompts or staging; explicit input cannot
+replace it. Extra saved question keys and unrequested groups with valid map
+shapes keep their values, without cleanup or migration, although a successful add
+rewrites the whole file in Hydragen's standard layout. Add has no answer
+replacement or reset operation.
 
 Without `--answers`, missing questions use native cliclack terminal controls only
 when all standard streams are terminals, CI is disabled, and
-`--non-interactive` is absent. Otherwise missing answers fail without reading
-piped input or opening another terminal. Complete saved answers or questionless
-sources need no guided session.
+`--non-interactive` is absent. Otherwise missing required answers fail without
+reading piped input or opening another terminal; absent optionals do not block
+unattended execution. If no questions remain unanswered, or the source declares
+none, no guided session opens.
 
 Prompt selection uses the first applicable rule from the canonical top-level
 schema:
 
-- `enum` uses a selector. Every candidate is checked against the **whole schema**
-  and resource limits first; only admissible values appear, in authored order.
-  Values retain their JSON types, independently of displayed labels. The first
-  is highlighted, but nothing is answered until accepted.
-- A single `type: string` uses raw text: no JSON parsing, trimming, or
-  empty-as-skip rule.
-- A single `type: boolean` uses confirmation, validated on acceptance.
+- `enum` uses a selector. Every candidate is checked against the **whole schema**,
+  required-answer policy, and resource limits first; only admissible values
+  appear, in authored order. Values retain their JSON types, independently of
+  displayed labels. Required selectors start on the first value; optional
+  selectors start on a separate Skip action. Nothing is answered until accepted.
+- A single `type: string` uses raw text without JSON parsing or trimming.
+- A single `type: boolean` uses confirmation when required, or a selector with
+  false, true, and initially selected Skip when optional. Provided booleans are
+  validated on acceptance; false is never a skip.
 - A single `type: integer` or `type: number` uses text parsed as one strict JSON
   value, then validated without numeric coercion.
 - Other schemas use strict JSON text, including objects, arrays, unions,
   reference-only schemas, and boolean schemas without a specialised form.
   For example, enter `{"host":"localhost"}` for an object answer or `null` for null.
 
-`true` accepts any supported JSON value; `false` accepts none. A literal `false`
-schema or top-level enum with no admissible values is refused when preparing
-missing answers, before any prompt. An empty enum is a valid standard schema
-definition but has no admissible answer; it is not misreported as a compilation
-error. Hydragen does not otherwise attempt to prove that every schema has a
-possible answer. Every control submits through the same standard validator as
-saved/inline/file/final-plan values; controls do not define a second acceptance grammar.
+At every **required text control**, empty Enter stays at that question with
+required-answer feedback before JSON parsing. At every **optional text control**,
+including numeric and JSON input, empty Enter omits the answer before parsing.
+The field is labelled optional and gives local clear-and-Enter guidance. Accepted
+omission displays `Skipped`, as in init. Explicit JSON text `""` is not blank
+input: it can supply an optional empty-string value if schema-valid, but required
+questions reject it. An optional enum can likewise provide an intentional empty
+string; a string value labelled `Skip` remains distinct from the Skip action.
 
-Prompts identify the layer and question, using `title` when useful and
-`description` for context. There is no skip or final confirmation step.
-Escape/Ctrl-C cancels the whole collection with a nonzero exit and no changes;
-unexpected input/I/O failures are reported separately.
+A `true` question schema accepts every supported value except `""`, because it
+is required; `false` accepts none. A literal `false` schema or required
+top-level enum with no admissible values is refused before prompts.
+An optional enum with no admissible values offers only Skip. An empty enum is
+a valid standard schema definition, not a compilation error. Definition, setup,
+reference, resource, and evaluation failures remain fatal even for optional
+questions; they do not turn into skips. Hydragen does not otherwise attempt to
+prove that every schema has a possible answer. Every provided value uses the
+same validation as saved/inline/file/final-plan values; controls do not define
+a second acceptance grammar.
+
+Guided add starts with a short operation sentence, such as
+`Add shared-buttons to my-project`, without a logo or version banner.
+Prompts lead with the question title, then show quiet `layer-name · question_id`
+context beneath it. The entire context line is dim regular-weight text, leaving
+the question visually primary and cyan for active controls. Without a distinct
+title, the identifier is the main label and only the layer appears beneath it.
+Descriptions provide further context.
+The native layout, optional annotation, rejection, and `Skipped` presentation
+follow init. There is no final confirmation step. Escape/Ctrl-C cancels the whole
+collection with a nonzero exit and no changes; unexpected input/I/O failures are
+reported separately.
 
 ## Prompt-free inline objects and answer files
 
@@ -234,11 +274,12 @@ supplied question must exist on that source. Unknown/unrequested layers and
 undefined question IDs fail, even when equivalent extra keys are preserved in
 saved data. Equal saved/supplied values are harmless; different values fail rather
 than replacing the saved value. All supplied values are validated. Combined
-valid saved and supplied values must answer every declared question; a partial
-object is sufficient only if saved values supply the rest. Invalid or incomplete input
-fails without fallback questions, staging, or writes. Inline diagnostics identify
-`--answers` and the relevant JSON location rather than pretending it is a file
-or a prompted answer.
+valid saved and supplied values must answer every required question; a partial
+object is sufficient if saved values supply the remaining required answers.
+Absent optionals are allowed, but every provided optional value is still checked.
+Invalid input or missing required answers fail without fallback questions,
+staging, or writes. Inline diagnostics identify `--answers` and the relevant
+JSON location rather than pretending it is a file or a prompted answer.
 
 Relative answer-file paths resolve from the **invocation directory**. Relative
 source paths resolve from the **selected layer manifest's directory**. For
@@ -254,16 +295,26 @@ file for larger maps. Both forms use the same answer validation and limits.
 
 ## Persistence and privacy
 
-New answers remain in memory until every answer is complete and validated.
-Add inserts only absent answer groups/keys and new references, preserving
-existing values, authored schemas, comments, and unrelated text. Both are saved
-through one atomic replacement, never as separate partial updates. Re-adding a
-dependency with missing answers can save answers alone. With neither new
-references nor new answers, the command does not rewrite or stage the file.
+New answers and optional omission decisions remain in memory until collection
+is complete and all required and provided answers are validated. Add records
+only absent answer groups/keys and new references, preserving every existing
+configuration value and authored schema key/value. It then serializes the whole
+destination layer manifest in a consistent, readable native format. Hand-edited
+layout and comments are not preserved; JSONC output uses the pretty JSON subset.
+All changes are saved through one atomic replacement, never separate partial
+updates. Re-adding a dependency with missing answers can save answers alone.
+Without new references or answers, a successful add still corrects noncanonical
+formatting and reports a formatting-only update. It avoids staging/replacement
+only when the complete candidate already matches the file.
+Skipping does not save a key, null substitute, skip marker, or otherwise unneeded
+empty answer group. Skipping every unanswered optional on an existing dependency
+adds no values, but may still permit a formatting-only update after successful
+collection. No skip is remembered, so explicitly re-adding that source may
+offer its unanswered optionals again.
 
 The destination format must represent the exact JSON data. TOML cannot represent
-null at any depth; other numeric or layout limitations can also prevent a safe
-edit. Add refuses with the affected answer and format before staging, rather
+null at any depth; other numeric/representation limits can also prevent lossless
+serialization. Add refuses with the affected answer and format before staging, rather
 than stringifying, dropping, coercing, or automatically converting it. Choose a
 suitable layer manifest format deliberately if needed. A mixed-type TOML array
 is not refused solely because its element types differ.
@@ -273,8 +324,9 @@ still apply: atomic replacement is not a lock or protection from another writer'
 lost updates, and abrupt termination can leave a hidden staging file.
 
 **Do not enter secrets through prompts, inline input, or files.** There is no
-secret-input or encrypted-storage facility. Guided answers can be visible in the terminal;
-answers persist unencrypted in a layer manifest that may be committed or shared.
+secret-input or encrypted-storage facility. Guided answers can be visible in the
+terminal; answers persist unencrypted in a layer manifest that may be committed
+or shared.
 Invalid-input diagnostics may include payload values. Normal completion
 reports saved-answer facts without listing payloads, but is not a redaction
 guarantee for errors or interaction.
@@ -284,6 +336,8 @@ guarantee for errors or interaction.
 See the [collection specification](../openspec/changes/collect-direct-layer-answers/specs/layer-question-collection/spec.md),
 [interaction specification](../openspec/changes/collect-direct-layer-answers/specs/cli-interaction/spec.md),
 and [design decisions](../openspec/changes/collect-direct-layer-answers/design.md).
-Transitive aggregation, application/rendering, optional questions, automatic
-defaults, answer changes/reset, update migrations, and secret handling are
-separate future work.
+The [canonical formatting design](../openspec/changes/pretty-layer-manifest-updates/design.md)
+supersedes that earlier change's insertion-only/source-layout promises, without
+changing question or answer semantics.
+Transitive aggregation, application/rendering, automatic defaults, answer
+changes/reset, update migrations, and secret handling are separate future work.

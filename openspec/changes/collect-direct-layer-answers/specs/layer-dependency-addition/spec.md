@@ -54,6 +54,12 @@ remain frozen for answer collection. An all-repeat batch MUST bypass editing
 and staging only when it also requires no answer insertions. Missing answers
 on explicitly requested repeated sources MUST undergo the same collection and
 validation rules as new sources.
+Questions MUST be required by default, with omission permitted only by root
+`optional: true`. Provided answers MUST pass source validation and the shared
+required-answer empty-string policy where applicable. Missing optionals MUST NOT
+block unattended or `--answers` completion; invalid provided or saved optionals
+MUST NOT be ignored. Unanswered optionals MUST remain eligible for guided
+collection on explicit re-add because skips are not remembered.
 
 #### Scenario: One member of a batch fails
 
@@ -74,7 +80,7 @@ validation rules as new sources.
 
 #### Scenario: All requested dependencies and answers were present before invocation
 
-- **WHEN** every requested source is a harmless repeat, all current required answers are validly recorded, and all checks pass
+- **WHEN** every requested source is a harmless repeat, all current required answers are validly recorded, no new optional values are supplied or accepted, and all checks pass
 - **THEN** add succeeds without rewriting the file, altering its formatting or metadata, or creating a staging file
 
 #### Scenario: Repeated dependency needs missing answers
@@ -114,6 +120,11 @@ then answers. Existing answer maps/groups MUST be extended in place by inserting
 only absent groups or question keys, preserving existing entries, order, and
 comments. New groups/keys MUST follow deduplicated requested-source and lexical
 question order. Fully answered all-repeat plans MUST bypass editing and staging.
+Skipped or absent optional answers MUST NOT create answer keys, substitute
+values, remembered-skip markers, or otherwise unneeded empty groups/root fields.
+Skip-only repetition with no new reference or value MUST bypass editing/staging
+even if a guided session ran. Adding a reference with all optionals omitted MUST
+remain a reference-only update.
 
 Edits MUST retain existing source bytes in order, leading comments, indentation,
 line-ending style, and final-newline presence. YAML directives, BOM, mapping/key
@@ -126,9 +137,10 @@ Before writing, the prepared source MUST be parsed with the established format
 rules, validated with the maintained schema/shared question-definition path,
 and checked to preserve decoded content except for intended dependency appends
 and missing-answer insertions. New answers MUST pass the same frozen compiled
-question validators used during collection. If an edit cannot safely preserve
-comments or unrelated meanings, it MUST fail with a specific explanation without
-changing the original. This refusal MUST NOT replace ordinary editing support
+question validators and required-answer policy used during collection. If an edit
+cannot safely preserve comments or unrelated meanings, it MUST fail with a
+specific explanation without changing the original. This refusal MUST NOT
+replace ordinary editing support
 for standard arrays, objects, comments, nested data, and YAML block strings in
 every supported format, including JSON/JSONC nested answer objects, YAML
 block/flow answer maps, and TOML inline/table/dotted answer layouts. Add MUST NOT
@@ -213,6 +225,18 @@ coerced, omitted, or cause automatic format conversion.
 - **THEN** the editor encodes it with exact JSON types and values and accepts it after established-parser roundtrip and verification
 - **AND** TOML is not refused solely because the array's element types differ
 
+#### Scenario: Optional omission changes no answer data
+
+- **WHEN** all unanswered optionals are skipped or omitted and no new values are supplied
+- **THEN** only genuinely new references are written, if any, without an otherwise unneeded answers field/group or skip record
+- **AND** with existing references only, bytes, metadata, and no-staging guarantees remain those of a true no-op
+
+#### Scenario: Invalid optional or required-empty answers prevent the whole batch
+
+- **WHEN** a requested question has an invalid provided/saved optional value or a required empty-string value on any route
+- **THEN** the complete batch fails without partial references or answers being written
+- **AND** optionality cannot hide source/setup/reference/resource/evaluation failures
+
 #### Scenario: A valid answer cannot be represented
 
 - **WHEN** a collected or file-supplied answer contains TOML null, including nested null, or another value the selected format cannot roundtrip exactly
@@ -227,7 +251,8 @@ preserve the original file permissions, synchronise and close the staged file,
 and atomically replace the original. It MUST NOT truncate the original in place,
 write dependencies and answers separately, or fall back to non-atomic copying.
 The original MUST remain intact on handled failures before successful replacement.
-No staging MUST occur while questions are incomplete or before candidate checks
+No staging MUST occur while guided collection is active, required answers are
+incomplete, provided values are invalid, or before candidate checks
 succeed; true no-ops MUST create no staging file.
 
 The command MUST NOT announce staging during normal operation. It MUST attempt
@@ -262,7 +287,7 @@ transactional safety against other processes.
 
 #### Scenario: Cancellation or incomplete answers never reach staging
 
-- **WHEN** answers remain unresolved, input is cancelled, or file validation fails
+- **WHEN** required answers remain unresolved, guided collection is active or cancelled, or provided-answer validation fails
 - **THEN** no candidate is staged and no reference-only update is performed
 
 ### Requirement: Report actual additions separately from pre-existing dependencies
@@ -287,7 +312,8 @@ groups with counts. Each dependency MUST appear once in its reference outcome
 group; each group MUST preserve first-appearance argument order. `Already
 present` MUST mean present before this invocation, not a later repeat of a newly
 added source. Unrequested existing dependencies MUST NOT be included or affect
-layout selection. Fully answered all-repeat execution MUST explicitly report no
+layout selection. All-repeat execution with no new values, including optional
+omissions/skips, MUST explicitly report no
 changes needed and identify the requested already-present dependencies in the
 appropriate single or grouped form.
 
@@ -301,7 +327,8 @@ include a concise answer-saved summary. Answer payloads MUST NOT be listed in
 completion, and all groups MUST omit unrequested names and empty groups.
 
 The layer manifest path MUST NOT appear by default in success feedback.
-Questionless, fully answered, and answer-file executions MUST NOT show a full
+Questionless executions, executions with no unanswered questions to offer, and
+all `--answers` executions MUST NOT show a full
 branded opening, prompt/session frame, or per-source success messages. Only an
 actual eligible missing-answer collection MUST establish a guided session.
 Eligible terminal statuses MUST use shared styling, and plain output MUST
@@ -317,6 +344,9 @@ chosen status colour; grouped supporting content MUST retain its existing normal
 foreground and label/count emphasis. Plain output MUST retain the same meaning.
 Legacy questionless and fully answered no-new-answer wording/layout MUST remain
 unchanged.
+Optional omissions MUST NOT be counted as saved answers or turn a true no-op into
+green success. A guided session that only skips optionals MUST report the same
+no-change outcome facts once on stderr.
 
 #### Scenario: One dependency is added
 
@@ -373,6 +403,12 @@ unchanged.
 - **WHEN** missing answers were collected in a native guided session and replacement succeeds
 - **THEN** that session reports reference and answer outcomes once on stderr
 - **AND** stdout has no separate success result
+
+#### Scenario: Mixed collection cancels without partial updates
+
+- **WHEN** required/optional answers have been accepted and other optionals skipped, then Escape/Ctrl-C occurs at a later prompt
+- **THEN** all pending reference and answer changes are discarded with one nonzero no-files-changed report
+- **AND** no staging, skip record, success output, or empty answer group is created
 
 ### Requirement: Present actionable grouped errors without misreporting writes
 
@@ -545,7 +581,7 @@ replacement or unrelated data changes.
 
 #### Scenario: Refusal or fully answered harmless repeat does not stage a candidate
 
-- **WHEN** preparation refuses an unsafe boundary or all requested dependencies are harmless repeats with no missing answers
+- **WHEN** preparation refuses an unsafe boundary or all requested dependencies are harmless repeats with no new answers, including skipped/omitted optionals and complete required answers
 - **THEN** regression coverage verifies unchanged source bytes and no staging file
 - **AND** intended-change verification remains required for actual edits
 

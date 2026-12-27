@@ -26,7 +26,7 @@ pub fn labels() -> Vec<String> {
         "default-control",
         "repo-nested",
         "duplicate-warning",
-        "unsafe-yaml-edit",
+        "toml-answer-representation",
     ]
     .into_iter()
     .map(str::to_owned)
@@ -306,16 +306,26 @@ impl Case {
                         "This directory already has a layer manifest (layer.yaml).".into();
                     case.facts.push("Initialisation creates a new layer manifest; it won’t overwrite an existing one.".into());
                 }
-                "unsafe-yaml-edit" => {
-                    case.add_fixture("name: app\ndependencies: &deps []\ncustom: *deps\n");
+                "toml-answer-representation" => {
+                    fs::write(case.app.join("layer.toml"), "name = 'app'\n").unwrap();
+                    let rules = case.root.path().join("rules");
+                    fs::create_dir(&rules).unwrap();
+                    fs::write(
+                        rules.join("layer.json"),
+                        r#"{"name":"rules","questions":{"q":true}}"#,
+                    )
+                    .unwrap();
+                    case.arguments =
+                        strings(&["add", "../rules", "--answers", r#"{"rules":{"q":null}}"#]);
                     case.summary = format!(
-                        "Could not safely edit yaml layer manifest '{}'.",
-                        case.selected()
+                        "Could not safely edit toml layer manifest '{}'.",
+                        shown(&fs::canonicalize(&case.app).unwrap().join("layer.toml"))
                     );
                     case.facts.extend(strings(&[
                         "Details:",
-                        "Adjust the source construct",
-                        "retaining its intended values and comments",
+                        "Cannot represent answer rules/q in toml",
+                        "Adjust the value or source construct",
+                        "without changing its intended meaning",
                     ]));
                 }
                 #[cfg(unix)]
@@ -418,7 +428,7 @@ impl Case {
                     } else {
                         let noop = label == "add-noop-completion";
                         case.add_fixture(if noop {
-                            "name: app\ndependencies: [../rules]\n"
+                            "name: app\ndependencies:\n  - ../rules\n"
                         } else {
                             "name: app\n"
                         });

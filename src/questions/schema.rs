@@ -77,6 +77,7 @@ impl std::error::Error for DefinitionError {}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AnswerValidationError {
+    RequiredEmpty(Box<schema::Violation>),
     Rejected(Box<schema::Violation>),
     Resource {
         path: String,
@@ -91,14 +92,14 @@ impl AnswerValidationError {
     /// Only normal constraint rejection is editable input. Resource/evaluation
     /// failures must leave the interaction instead of starting an endless retry.
     pub fn is_retryable(&self) -> bool {
-        matches!(self, Self::Rejected(_))
+        matches!(self, Self::RequiredEmpty(_) | Self::Rejected(_))
     }
 }
 
 impl fmt::Display for AnswerValidationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Rejected(v) | Self::Evaluation(v) => v.fmt(f),
+            Self::RequiredEmpty(v) | Self::Rejected(v) | Self::Evaluation(v) => v.fmt(f),
             Self::Resource {
                 path,
                 metric,
@@ -118,11 +119,16 @@ impl std::error::Error for AnswerValidationError {}
 pub struct QuestionSchema {
     canonical: Value,
     validator: Validator,
+    required_answer: Validator,
+    optional: bool,
     /// Canonical keyword pointer -> original alias pointer.
     aliases: BTreeMap<String, String>,
 }
 
 impl QuestionSchema {
+    pub fn optional(&self) -> bool {
+        self.optional
+    }
     pub fn canonical(&self) -> &Value {
         &self.canonical
     }
@@ -154,6 +160,11 @@ impl QuestionSchema {
                 observed,
             },
         )?;
+        if !self.optional {
+            self.required_answer.validate(value).map_err(|error| {
+                AnswerValidationError::RequiredEmpty(Box::new(schema::Violation::standard(error)))
+            })?;
+        }
         self.validator.validate(value).map_err(|error| {
             let evaluation = evaluation_failure(error.kind());
             let mut violation = schema::Violation::standard(error);
@@ -509,7 +520,12 @@ pub fn compile(authored: &Value) -> Result<QuestionSchema, DefinitionError> {
         let value = canonical
             .pointer_mut(&path)
             .expect("paths originate in the same tree");
-        schema::validate_definition("questionSchema", value).map_err(|e| match e {
+        let definition = if path.is_empty() {
+            "questionRootSchema"
+        } else {
+            "questionSchema"
+        };
+        schema::validate_definition(definition, value).map_err(|e| match e {
             schema::Error::Content(v) => fail(
                 &format!("{path}{}", v.instance_path),
                 &v.keyword,
@@ -733,6 +749,18 @@ pub fn compile(authored: &Value) -> Result<QuestionSchema, DefinitionError> {
             },
         ));
     }
+    let required_answer = schema::required_answer_validator().map_err(|error| {
+        fail(
+            "",
+            "requiredAnswerValue",
+            error.to_string(),
+            DefinitionErrorKind::Setup,
+        )
+    })?;
+    let optional = canonical
+        .get("optional")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let validator = jsonschema::options()
         .with_draft(Draft::Draft202012)
         .should_validate_formats(true)
@@ -752,6 +780,8 @@ pub fn compile(authored: &Value) -> Result<QuestionSchema, DefinitionError> {
     Ok(QuestionSchema {
         canonical,
         validator,
+        required_answer,
+        optional,
         aliases,
     })
 }

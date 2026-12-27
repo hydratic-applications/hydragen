@@ -172,6 +172,9 @@ A [layer](#layer)-defined input for a supported variation in the content it
 supplies when applied. A consumer supplies a [layer answer](#layer-answer) for
 that input. The source [layer's](#layer) [layer manifest](#layer-manifest) declares
 its identifier and a JSON Schema describing which answers are valid.
+It is required by default; an object question schema can declare `optional: true`
+at its root to permit omission. A required [layer answer](#layer-answer) cannot be
+an empty string.
 
 ## Layer answer
 

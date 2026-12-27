@@ -8,86 +8,28 @@ use hydragen::layer_manifest::{
 use hydragen::questions::{SuppliedAnswers, prepare_questions};
 use serde_json::json;
 
-#[path = "support/insertion_oracle.rs"]
-mod insertion_oracle;
-
 #[test]
-fn combined_existing_maps_preserve_fixture_owned_bytes_and_request_question_order_in_five_formats()
-{
-    // Each marker and insertion is authored here, never obtained from a candidate
-    // or production scanner. `after` distinguishes value ends from footer starts.
-    for (format, source, sites) in [
+fn combined_candidates_keep_request_order_and_all_values_while_canonicalizing_five_formats() {
+    for (format, source) in [
         (
             F::Json,
             r#"{"name":"app","dependencies":["../old"],"answers":{"@team/zulu":{"saved":false}},"questions":{"own":{"prompt":"Keep?","choices":[false,true]}},"custom":"keep"}"#,
-            vec![
-                ("\"../old\"", true, ", \"../z\", \"../a\""),
-                ("\"saved\":false", true, ", \"alpha\": 0, \"zeta\": \"\""),
-                (
-                    "\"saved\":false}",
-                    true,
-                    ", \"@team/alpha\": {\"alpha\":true, \"zeta\": [1,\"x\"]}",
-                ),
-            ],
         ),
         (
             F::Jsonc,
-            "{\n  \"name\":\"app\",\n  \"dependencies\":[\"../old\" /* old */],\n  \"answers\":{\"@team/zulu\":{\"saved\":false /* saved */} /* source */},\n  \"questions\":{\"own\":{\"prompt\":\"Keep?\",\"choices\":[false,true]}},\n  \"custom\":\"keep\"\n}\n",
-            vec![
-                ("\"../old\"", true, ","),
-                ("/* old */", true, " \"../z\", \"../a\""),
-                ("\"saved\":false", true, ","),
-                ("/* saved */", true, " \"alpha\": 0, \"zeta\": \"\""),
-                ("false /* saved */}", true, ","),
-                (
-                    "/* source */",
-                    true,
-                    " \"@team/alpha\": {\"alpha\":true, \"zeta\": [1,\"x\"]}",
-                ),
-            ],
+            "{\n\"name\":\"app\",\"dependencies\":[\"../old\" /* old */],\n\"answers\":{\"@team/zulu\":{\"saved\":false /* saved */}},\n\"questions\":{\"own\":{\"prompt\":\"Keep?\",\"choices\":[false,true]}},\"custom\":\"keep\"\n}\n",
         ),
         (
             F::Yaml,
-            "name: app\ndependencies:\n  - '../old' # old\nanswers:\n  '@team/zulu':\n    saved: false # saved\n    # group footer\n  # answers footer\nquestions: {own: {prompt: 'Keep?', choices: [false, true]}}\ncustom: keep\n",
-            vec![
-                ("answers:\n", false, "  - \"../z\"\n  - \"../a\"\n"),
-                (
-                    "    # group footer",
-                    false,
-                    "    \"alpha\": 0\n    \"zeta\": \"\"\n",
-                ),
-                (
-                    "  # answers footer",
-                    false,
-                    "  \"@team/alpha\": {\"alpha\":true, \"zeta\": [1,\"x\"]}\n",
-                ),
-            ],
+            "name: app\ndependencies:\n  - '../old' # old\nanswers:\n  '@team/zulu':\n    saved: false # saved\nquestions: {own: {prompt: 'Keep?', choices: [false, true]}}\ncustom: keep\n",
         ),
         (
             F::Yml,
-            "name: app\ndependencies: ['../old'] # old\nanswers: {'@team/zulu': {saved: false}} # answers\nquestions: {own: {prompt: 'Keep?', choices: [false, true]}}\ncustom: keep\n",
-            vec![
-                ("'../old'", true, ", \"../z\", \"../a\""),
-                ("saved: false", true, ", \"alpha\": 0, \"zeta\": \"\""),
-                (
-                    "saved: false}",
-                    true,
-                    ", \"@team/alpha\": {\"alpha\":true, \"zeta\": [1,\"x\"]}",
-                ),
-            ],
+            "name: app\ndependencies: ['../old'] # old\nanswers: {'@team/zulu': {saved: false}}\nquestions: {own: {prompt: 'Keep?', choices: [false, true]}}\ncustom: keep\n",
         ),
         (
             F::Toml,
-            "name='app'\ndependencies=['../old'] # old\nquestions.own = { prompt = 'Keep?', choices = [false, true] }\ncustom='keep'\n# source section\n[answers.'@team/zulu']\nsaved=false # saved\n# group footer\n\n[tail]\nvalue='keep'\n",
-            vec![
-                ("'../old'", true, ", \"../z\", \"../a\""),
-                (
-                    "# source section",
-                    false,
-                    "\"answers\".\"@team/alpha\" = { alpha = true, \"zeta\" = [1, \"x\"] }\n",
-                ),
-                ("# group footer", false, "\"alpha\" = 0\n\"zeta\" = \"\"\n"),
-            ],
+            "name='app'\ndependencies=['../old'] # old\nquestions.own = { prompt = 'Keep?', choices = [false, true] }\ncustom='keep'\n[answers.'@team/zulu']\nsaved=false # saved\n",
         ),
     ] {
         let root = tempfile::tempdir().unwrap();
@@ -99,7 +41,7 @@ fn combined_existing_maps_preserve_fixture_owned_bytes_and_request_question_orde
             ("old", json!({"name":"old"})),
             (
                 "z",
-                json!({"name":"@team/zulu","questions":{"zeta":true,"alpha":true}}),
+                json!({"name":"@team/zulu","questions":{"zeta":{"optional":true},"alpha":true}}),
             ),
             (
                 "a",
@@ -137,30 +79,23 @@ fn combined_existing_maps_preserve_fixture_owned_bytes_and_request_question_orde
             &additions,
         )
         .unwrap();
-        let insertions = sites
-            .iter()
-            .map(|(marker, after, text)| {
-                let offset = source.find(*marker).expect("fixture marker")
-                    + if *after { marker.len() } else { 0 };
-                (offset, *text)
-            })
-            .collect::<Vec<_>>();
-        insertion_oracle::assert_insertions(source, &candidate, &insertions);
-        let mut expected = json!({
-            "name":"app",
-            "dependencies":["../old","../z","../a"],
+        let expected = json!({
+            "name":"app", "dependencies":["../old","../z","../a"],
             "answers":{
                 "@team/zulu":{"saved":false,"alpha":0,"zeta":""},
                 "@team/alpha":{"alpha":true,"zeta":[1,"x"]}
             },
-            "questions":{"own":{"prompt":"Keep?","choices":[false,true]}},
-            "custom":"keep"
+            "questions":{"own":{"prompt":"Keep?","choices":[false,true]}}, "custom":"keep"
         });
-        if format == F::Toml {
-            expected["tail"] = json!({"value":"keep"});
-        }
-        let decoded = parse_source(Path::new(format.filename()), format, candidate).unwrap();
+        let decoded =
+            parse_source(Path::new(format.filename()), format, candidate.clone()).unwrap();
         assert_eq!(decoded.document, expected);
+        assert!(!candidate.contains("# saved"));
+        assert!(!candidate.contains("/* saved */"));
+        assert_eq!(
+            hydragen::layer_manifest::edit::append_dependencies(&decoded, &[]).unwrap(),
+            candidate
+        );
         assert_eq!(fs::read_to_string(&path).unwrap(), source);
         assert_eq!(
             fs::read_dir(&app).unwrap().count(),

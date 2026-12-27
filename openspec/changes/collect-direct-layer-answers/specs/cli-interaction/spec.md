@@ -1,3 +1,69 @@
+## ADDED Requirements
+
+### Requirement: Introduce guided operations without branded banners
+
+Commands MUST NOT display a logo, product/version banner or uppercase operation
+block. Explicit help/version output MUST retain its established behaviour.
+Guided init MUST open with one native informational sentence on stderr:
+`Initialise a layer`. Guided add MUST use `Add <requested names> to <destination>`
+with verified names, deduplicated explicit request order and comma-separated
+batch names. Names MUST be escaped for display and use neutral bold emphasis
+when styling is enabled. The introduction describes intent, not success.
+Guided init/add MUST emit exactly one leading blank line on stderr before that
+introduction. Compact results, errors, help and version MUST NOT gain a leading
+blank line, and prompts within the session MUST retain existing spacing.
+Questionless, fully answered, `--answers` and other one-shot routes MUST NOT gain
+an extra introduction. Native controls, safety checks and completion semantics
+MUST remain unchanged.
+
+#### Scenario: Introduce a verified single or batch addition
+
+- **WHEN** verified requested sources require guided questions
+- **THEN** add shows its operation sentence once before the first question
+- **AND** it names only requested layers and the verified destination, not paths or unrequested dependencies
+- **AND** narrow, basic and colour-disabled terminals retain the sentence without a banner
+- **AND** one blank line separates the echoed shell command from the introduction
+
+#### Scenario: Keep explicit version separate from routine output
+
+- **WHEN** a developer explicitly requests version
+- **THEN** existing plain version output is preserved
+- **AND** ordinary guided operations do not display that version or a logo
+
+### Requirement: Give dynamic questions a clear title-first hierarchy
+
+Dynamic prompts MUST show the question title as the primary line and quiet
+layer/identifier context underneath as `layer-name · question_id`, using supported cliclack theme
+hooks and typed display context. The entire context line (layer, separator and ID)
+MUST use dim regular-weight text, not the question's bold styling or the active
+controls' cyan, when styling is enabled; plain output
+MUST retain the same context text. When the title is missing or identical to the
+question ID, the ID MUST be the primary label with only the layer underneath, without a separator or duplicate ID. Optional markers and native
+controls MUST retain init-consistent presentation. Rendered labels MUST NOT use
+an em dash, determine typed payload/action identity, or alter stored values.
+
+#### Scenario: Read a titled optional question with source context
+
+- **WHEN** a source question has a distinct title and is optional
+- **THEN** the title leads with the shared optional annotation, followed by the layer, a middle-dot separator and question ID on a separate row
+- **AND** required feedback, Skip/Skipped, navigation and completion retain the native shared interaction conventions
+
+#### Scenario: Plain narrow prompts retain context and safe rendering
+
+- **WHEN** a narrow or colour-disabled terminal displays long or control-bearing source labels
+- **THEN** escaped layer/ID context remains readable without colour or payload changes
+- **AND** native redraw, correction and cancellation remain bounded and do not use custom cursor/input handling
+
+## REMOVED Requirements
+
+### Requirement: Establish guided init with the Hydragen session identity
+
+**Reason:** Logos and product/version banners add noise rather than useful
+operation context.
+**Migration:** Use the concise operation introductions specified above. Preserve
+explicit help/version and native guided controls; there is no branded fallback
+for narrow, basic or colour-disabled terminals.
+
 ## MODIFIED Requirements
 
 ### Requirement: Select an interaction mode without blocking automation
@@ -30,11 +96,14 @@ eligible compact styling. Source arguments alone MUST NOT disable guided
 collection of missing answers after full batch verification.
 
 For add, a supplied long-only `--answers <VALUE>` MUST select prompt-free input in
-every environment, irrespective of validity or completeness. Missing/invalid
-answers MUST fail without prompt fallback. Without the option, add MUST enable
-missing-answer collection only under the shared terminal/CI/non-interactive
-eligibility above. If ineligible and answers are missing, it MUST fail without
-reading piped answers or opening another terminal. No missing answers MUST mean
+every environment, irrespective of validity or completeness. Missing required
+answers and invalid provided answers MUST fail without prompt fallback; missing
+optional answers MUST NOT make the input incomplete. Without the option, add
+MUST enable missing-answer collection only under the shared terminal/CI/non-interactive
+eligibility above, offering unanswered optional questions as well as required
+ones. If ineligible and required answers are missing, it MUST fail without
+reading piped answers or opening another terminal. Optional absence MUST NOT
+block unattended completion. No unanswered questions to offer MUST mean
 compact execution without a guided session. Valid saved answers MUST be reusable
 on every route. No per-question flags or positional/environment answer shortcuts
 MUST be added.
@@ -127,15 +196,17 @@ MUST be added.
 Guided init MUST continue using cliclack for editing, selectors, validation
 retries, and cancellation rather than a replacement prompt renderer. Eligible
 add answer collection MUST use native cliclack controls through the small
-schema-to-input adapter. Branding, guided input, and output styling MUST be
-independent choices. Flag-only init, answer-file add, and add without missing
+schema-to-input adapter. Guided input and output styling MUST remain independent
+choices; neither permits branded banners. Flag-only init, answer-file add, and add without missing
 answers MUST NOT start a prompt or session frame merely to use feedback.
 
 The active question MUST use a bold label and accented marker. Submitted values
 and connecting rails MUST recede while remaining readable. Optional annotations
 MUST be subdued and submitted init skips MUST retain their dimmed italic
 `Skipped` treatment. The selected format or answer option MUST be accented and
-other choices readable. Add questions MUST NOT introduce optional-skip semantics.
+other choices readable. Only add questions with root `optional: true` MUST offer
+the explicit omission semantics specified below; required questions MUST NOT
+offer Skip. This decision MUST NOT change init or other controls' defaults.
 
 Rejected input MUST use the red-cross error pairing (`✕` where supported), with
 a red frame and correction message rather than a red warning triangle.
@@ -158,9 +229,9 @@ changing validation, editing, input preservation, or retry behaviour.
 
 #### Scenario: Invalid schema-constrained answer remains editable
 
-- **WHEN** a native add text input fails strict parsing or the whole compiled answer schema
-- **THEN** shared guided feedback identifies the question and applicable parse/schema cause
-- **AND** correction remains in the native flow without staging, writes, or an invented optional skip
+- **WHEN** a native add text input fails strict parsing, required-answer presence policy, or the whole compiled answer schema
+- **THEN** shared guided feedback identifies the question and applicable required/parse/schema cause
+- **AND** ordinary rejection remains editable without staging or writes, with Skip available only for declared optional questions
 
 ### Requirement: Parse arguments before layer discovery and preserve explicit help
 
@@ -252,37 +323,71 @@ Each prompt MUST identify verified source layer and exact question identifier,
 plus the normalized `title` when usable and useful `description` context.
 Missing title MUST fall back to the identifier without making the schema invalid.
 No session MUST open if no answers remain missing.
+The session-wide instruction that empty text is always a string answer MUST be
+removed. Optional prompts MUST be labelled optional and give local omission
+guidance; required empty rejection MUST give field-specific correction.
 
 The adapter MUST specialize only from normalized top-level schema information,
 in this priority order:
 
 1. A finite top-level `enum` MUST use native select with original JSON value
    payloads and typed indices independent of displayed labels. Each enum member
-   MUST first pass the whole compiled question validator and resource limits;
+   MUST first pass the whole compiled question validator, applicable shared
+   required-answer policy, and resource limits;
    only admissible members MUST be displayed in their original relative order.
-   The first admissible member MUST initially be highlighted, not persisted
-   until acceptance.
+   For required questions the first admissible member MUST initially be
+   highlighted, not persisted until acceptance. Optional questions MUST add a
+   distinct typed Skip action and initially select it, without changing candidate
+   order or converting a payload named `Skip` into that action.
 2. An unambiguous single top-level string type MUST use native raw text input.
-   Empty text MUST be an answer when the schema permits it, not a skip.
-3. An unambiguous single top-level boolean type MUST use native confirmation.
+   Required empty submission MUST remain at the field with required-answer
+   correction, even when the source schema permits an empty string. Optional
+   empty Enter MUST omit the answer. Non-empty text MUST remain raw and untrimmed.
+3. A required unambiguous single top-level boolean type MUST use native confirmation.
    Both true and false MUST be checked by the whole compiled schema, with no
-   value supplied until explicit acceptance.
+   value supplied until explicit acceptance. Required questions MUST retain the
+   existing native confirmation path; optional booleans MUST use a native choice
+   control with typed true, false, and Skip, initially selecting Skip. False MUST
+   remain an answer, not cancellation or omission.
 4. An unambiguous single integer or number type MUST use native text input,
-   parse one strict JSON value, and validate it through the compiled schema.
+   parse one strict JSON value, and validate it through the shared checks.
+   Optional empty Enter MUST skip before parsing.
 5. Complex or ambiguous schemas, including object/array/union/composition,
    reference-only and boolean schemas without a specialized top-level form,
    MUST use native JSON text input with maintained strict parsing and the same
-   whole-schema validation.
+   whole-schema and required-answer validation. Optional empty Enter MUST skip
+   before parsing; explicit JSON `""` MUST remain an intentional optional value
+   if its source schema permits it.
 
-Literal `false` schemas and top-level enums with no admissible members MUST
-produce an attributed refusal before prompts, not an endless unanswerable flow.
+Required literal `false` schemas and required top-level enums with no admissible
+members MUST produce an attributed refusal before prompts, not an endless
+unanswerable flow.
+Optional top-level enums with no admissible members MUST offer only Skip.
+Malformed definitions, setup/reference/resource/evaluation failures, including
+failures filtering optional candidates, MUST remain fatal and MUST NOT become
+skip-only flows or editable retries.
 Other schemas MUST NOT require general satisfiability analysis. Every submitted
 answer, including enum payloads and boolean confirmation, MUST use the same
-compiled validator as file/saved/final-plan values. Prompt classification MUST
-NOT be a second acceptance grammar, coerce values, silently insert defaults, or
-interpret `default`/`examples` as answers. JSON text parsing MUST reject duplicate
+compiled source validator and required-answer policy as file/inline/saved/final-plan
+values. Prompt classification MUST NOT be a second acceptance grammar, coerce
+values, silently insert defaults, or interpret `default`/`examples` as answers.
+JSON text parsing MUST reject duplicate
 decoded keys at every depth. No nested-widget framework, custom-entry enum
-action, per-question flags, optional skip, or secret widget MUST be introduced.
+action, per-question flags, remembered skips, reset command, or secret widget
+MUST be introduced.
+
+Required empty Enter at any text control MUST stay at the field with required
+feedback before parsing, not a JSON syntax error or skip. An explicitly decoded
+required empty-string value MUST fail the shared required-answer rule too.
+Empty optional text submission MUST mean genuine omission, not a saved empty
+string, null, tombstone, or skip marker. Clear-and-Enter guidance MUST be local to
+optional text controls, including numeric/JSON input. Whitespace MUST NOT be
+trimmed into omission. Accepting an optional JSON empty string or typed enum
+empty string MUST remain different from skipping; all provided values still
+validate. Omission decisions MUST remain in memory until collection finishes,
+and MUST NOT create an otherwise unneeded empty answer group or count as saved
+answers. An unanswered optional MAY be offered on explicit re-add because no skip
+is remembered.
 
 External prompt/description/ID text, choice labels, completed answers, paths, and
 validator causes MUST use shared display-only escaping. Controls, newlines,
@@ -294,20 +399,49 @@ remain available.
 #### Scenario: Enum values retain JSON types and whole-schema filtering
 
 - **WHEN** an enum contains string, boolean, numeric, null, array, or object values and other schema keywords exclude some members
-- **THEN** select displays only members accepted by the full validator, in original relative order
+- **THEN** select displays only members accepted by the full validator and applicable required-answer policy, in original relative order
 - **AND** accepting an option submits its original JSON payload through that same validator, not a label or stringified substitute
 
-#### Scenario: A finite schema has no admissible answer
+#### Scenario: A required finite schema has no admissible answer
 
-- **WHEN** a requested missing question uses literal false or an enum whose every member fails the whole schema
+- **WHEN** a requested missing required question uses literal false or an enum whose every member fails the whole schema and required-answer policy
 - **THEN** add fails with source/question attribution before any question, staging, or update
 - **AND** it does not silently choose a member, weaken constraints, or loop forever
 
-#### Scenario: Native text preserves empty and literal string values
+#### Scenario: Required empty text stays at its native field
 
-- **WHEN** a string schema permits an empty string or raw text resembling JSON
-- **THEN** submitting it validates and retains that exact string rather than treating it as omission or parsing another JSON type
-- **AND** invalid string constraints receive editable schema feedback
+- **WHEN** empty Enter is submitted at any required raw-text, numeric-text, or JSON-text control
+- **THEN** native required-field feedback keeps the user at the field before parsing, without saving or skipping
+
+#### Scenario: An explicit required JSON empty string is rejected
+
+- **WHEN** a required raw-text or JSON-valued control submits an empty-string answer that the source schema would allow
+- **THEN** required-answer feedback identifies the field and requests a non-empty answer, with no writes or skip
+- **AND** correcting it continues through the existing native control and shared validation
+
+#### Scenario: Optional empty Enter omits raw numeric and JSON answers
+
+- **WHEN** empty Enter is submitted at an optional raw-text, numeric-text, or JSON-text control
+- **THEN** the question is skipped before parsing or value validation, without saving an empty-string answer or skip record
+- **AND** the prompt is labelled optional with local clear-and-Enter guidance, not a session-wide quoted instruction
+
+#### Scenario: Whitespace and intentional JSON empty strings are distinct from skip
+
+- **WHEN** text contains only whitespace, or an optional JSON control receives the explicit JSON text `""`
+- **THEN** whitespace is not trimmed into skip and non-empty JSON text follows strict parsing
+- **AND** an intentional optional empty-string value is accepted if schema-valid, while raw non-empty string input remains unchanged
+
+#### Scenario: Optional typed Skip never collides with answer payloads
+
+- **WHEN** an optional enum contains a string labelled `Skip`, false, or an empty string, or an optional boolean asks for true/false
+- **THEN** native choices include a separate typed Skip action, initially selected
+- **AND** selecting a value validates and retains that original value while selecting Skip omits the answer; false is not cancellation
+
+#### Scenario: Optional finite enum permits skip even with no admissible value
+
+- **WHEN** an optional top-level enum is empty or every candidate is ordinarily rejected by its schema
+- **THEN** the native optional choice offers Skip only without an unanswerable error or infinite retry
+- **AND** any definition/setup/reference/resource/evaluation failure still stops the operation instead of being suppressed
 
 #### Scenario: Boolean confirmation is still schema-constrained
 
@@ -324,7 +458,7 @@ remain available.
 #### Scenario: Complex answers use one generic JSON input
 
 - **WHEN** an object/array/union/reference/composed schema cannot select a clear top-level specialization
-- **THEN** native JSON text input accepts any strictly decoded value that passes its full compiled schema and limits
+- **THEN** native JSON text input accepts any strictly decoded value that passes its full compiled schema, required-answer policy where applicable, and limits
 - **AND** nested object required-properties retain standard meaning without a custom form engine
 
 #### Scenario: Defaults and examples are not answers
@@ -345,6 +479,61 @@ remain available.
 - **THEN** native scrolling and wrapping retain all admissible choices and readable attribution/selection
 - **AND** no truncation-based data change or replacement prompt renderer is used
 
+#### Scenario: Skipping repeated optionals leaves the layer manifest untouched
+
+- **WHEN** existing references and required answers need no change and the user skips all unanswered optionals
+- **THEN** guided completion reports a true no-op without answer insertions, staging, or a duplicate stdout result
+- **AND** a later explicit re-add may offer those unanswered optional questions again
+
+#### Scenario: Supplied optional answers never bypass validation or route isolation
+
+- **WHEN** file/inline input omits optional answers but supplies every required answer, or supplies an invalid optional value
+- **THEN** omission is allowed and a provided invalid value fails, both entirely without prompts in an eligible terminal
+- **AND** required empty strings and missing required answers fail while inline/file detection and no-fallback rules remain unchanged
+
+### Requirement: Match init presentation without importing metadata constraints
+
+Add question presentation MUST follow init's `optional_input`, `metadata_input`,
+`collect_ready_input`, and author/contact-selector patterns in
+`src/interaction.rs`. It MUST use the same cliclack theme/control layout, dim
+`(optional)` annotation, native in-place required feedback, Skip row, dimmed
+italic `Skipped` accepted-omission display, cancellation, and one stderr
+completion. Small suitable presentation helpers SHOULD be reused, not replaced
+with a separate add interaction language or framework. Meaningful source/question
+attribution MUST remain readable without a new visual style.
+
+Optional text retry feedback MUST explain the actual schema/input correction
+and use init's `or clear the field and press Enter to skip.` recovery. Guided init
+and add MUST proceed from the concise operation introduction directly to their first prompt,
+without generic opening instructions about Enter, required questions or empty
+text. Useful local placeholders, native control hints, validation recovery and
+necessary safety warnings MUST remain available; verbose redundant guidance MUST
+NOT be repeated for every question.
+
+#### Scenario: Begin guided input without generic instructions
+
+- **WHEN** guided init or add opens its session
+- **THEN** its first prompt follows the operation introduction without an instructional log line
+- **AND** local optional-input help and correction remain available when relevant
+
+UX parity MUST NOT import init's metadata non-blank rules, name defaults, or
+author discovery into dynamic questions. Whitespace and source constraints MUST
+keep their agreed semantics; schema defaults MUST remain annotations, not
+automatic prefills. The initial Skip selection for optional dynamic enum/boolean
+controls MUST NOT change init's existing selections or redesign init.
+
+#### Scenario: Required and optional controls follow init frames
+
+- **WHEN** actual init and add required/optional entry, rejection, Skip, completed omission, cancellation, and completion are reviewed in styled and `NO_COLOR` terminals
+- **THEN** add retains init's native layout and interaction conventions, with readable source/question attribution and optional annotations
+- **AND** omitted values display `Skipped`, required rejection stays in place, and optional recovery uses local clear-and-Enter wording without duplicate completion or repeated verbose help
+
+#### Scenario: Shared presentation does not share metadata acceptance
+
+- **WHEN** a dynamic question allows whitespace or an optional intentional JSON empty string, or declares a schema default
+- **THEN** reuse of init presentation neither applies init's non-blank metadata rules nor prefills the default
+- **AND** source validation and required/optional presence policy alone determine acceptance
+
 ### Requirement: Cancel add collection without saving partial progress
 
 Escape/Ctrl-C during any missing-answer prompt MUST cancel the entire add with
@@ -359,7 +548,7 @@ failure MUST instead retain already-updated state.
 
 #### Scenario: Cancel after multiple questions and sources
 
-- **WHEN** several answers were accepted and Escape or Ctrl-C occurs on a later question for the same or another source
+- **WHEN** answers were accepted and optionals skipped, then Escape or Ctrl-C occurs on a later required or optional question for the same or another source
 - **THEN** add exits nonzero with one cancellation/no-files-changed report and no stdout success
 - **AND** source bytes, destination bytes/permissions, and answer files remain unchanged and no staging file exists
 

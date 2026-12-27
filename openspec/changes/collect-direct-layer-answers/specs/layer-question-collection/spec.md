@@ -29,8 +29,9 @@ dictionaries MUST keep their keys; `enum`, `const`, `default`, `examples`,
 Source bytes and decoded authored documents MUST remain unchanged.
 
 Question schema validity MUST be independent of prompt specialization. Saved,
-file-supplied, prompted, and final-plan answers MUST all use the same compiled
-question validators, not separate acceptance grammars. Standard constraints
+file-supplied, inline, prompted, and final-plan answers MUST all use the same
+compiled question validators and maintained required-answer policy, not separate
+acceptance grammars. Standard constraints
 including object `required`, composition, numeric/string rules, enum, and local
 references MUST retain their meanings. `default` and `examples` MUST remain
 annotations, not answer insertion or coercion instructions.
@@ -77,7 +78,7 @@ annotations, not answer insertion or coercion instructions.
 
 - **WHEN** a question uses object/array constraints, a union, composition, references, or a boolean schema
 - **THEN** it is validated as a standard schema independently of available widgets
-- **AND** `true` accepts any supported JSON answer and `false` rejects every answer
+- **AND** source schema `true` accepts any supported JSON answer and `false` rejects every answer, with required empty-string rejection enforced separately
 
 ### Requirement: Bound the supported schema resource and validation workload
 
@@ -178,42 +179,68 @@ It MUST NOT fetch, copy, render, template, capture contributions, or apply conte
 - **THEN** this invocation uses its frozen loaded schemas and choices without rereading or reordering them
 - **AND** it does not infer a merge or migration
 
-### Requirement: Reuse saved JSON values and require every declared question
+### Requirement: Reuse saved values with default-required and explicit optional presence
 
 For every defined question on a requested source, add MUST reuse a saved value
 under its verified name and exact question ID if it passes that question's
-compiled schema. Answers MUST be JSON values, not string-only metadata. Presence
-MUST be tested by key existence: `false`, `0`, `""`, and `null` MUST NOT count as
-missing when valid under the question schema.
+compiled schema and applicable required-answer policy. Answers MUST be JSON
+values, not string-only metadata. Required questions MUST have a present answer
+that is not the empty string after combining saved and supplied values. Root
+`optional: true` MUST permit an absent answer; omitted or false metadata and
+boolean question schemas MUST mean required. Every provided optional value MUST
+still validate. False, zero, null, whitespace-only strings, and empty containers
+MUST NOT count as omission or be normalised. An explicit optional `""` MUST
+remain a value if the source permits it, unlike an empty optional text submission.
+Required empty-string rejection MUST use the maintained standard schema
+definition/shared API specified for layer manifests, not a new Rust grammar.
 
-Every declared question MUST have a valid present answer after combining saved
-and supplied values; optional questions and automatic default insertion are
-deferred. Standard `required` inside an object answer schema MUST govern that
-answer's properties, not the presence of the question itself.
+Automatic default insertion remains deferred. Standard `required` inside an
+object answer schema MUST govern that answer's properties, not question presence.
+Only question-root optional metadata MUST control omission; nested and literal
+`optional` content MUST NOT be interpreted or rewritten.
 
 An invalid saved value for a currently defined requested question MUST fail
-before prompts, staging, or writes, even when a file supplies a different valid
+before prompts, staging, or writes, including an optional question's invalid
+value or a required empty string, even when file/inline input supplies a valid
 value. Saved answers for newly requested dependencies MUST be eligible for reuse.
 Extra schema-valid saved question keys and unrequested groups MUST be preserved
 without relationship interpretation, deletion, or migration. This tolerance
 MUST NOT permit invalid known map shapes or relax supplied-file key checks.
 
-#### Scenario: Empty and falsy values are present answers
+#### Scenario: Falsy and explicit optional empty values remain answers
 
-- **WHEN** saved answers include schema-valid false, zero, an empty string, or null
+- **WHEN** saved answers include source-valid false, zero, null, whitespace-only strings, empty containers, or an explicitly optional empty string
 - **THEN** add reuses each as present without prompting or inserting a default
+
+#### Scenario: Required empty strings fail on every route
+
+- **WHEN** a required question receives an empty string from saved data, file input, inline input, a prompt, or a final plan even though its source schema permits it
+- **THEN** shared maintained-schema presence validation rejects it with question and input attribution
+- **AND** saved/explicit failures stop before writes while guided entry stays at the field for correction
+
+#### Scenario: Missing optionals do not make automation incomplete
+
+- **WHEN** saved and explicit values satisfy every required question but leave optional questions absent in CI, redirected execution, non-interactive mode, or file/inline input
+- **THEN** combined completeness succeeds without optional follow-up prompts or invented values
+- **AND** provided optional values still receive full validation and conflict checks
+
+#### Scenario: Invalid saved optionals are not silently omitted
+
+- **WHEN** a requested optional question has an invalid saved answer
+- **THEN** add fails before prompts or staging rather than treating it as an unanswered optional
+- **AND** supplying a valid file/inline alternative cannot ignore or replace the invalid saved value
 
 #### Scenario: Annotations do not complete missing answers
 
 - **WHEN** a missing question has `default` or `examples` annotations
 - **THEN** it remains unanswered until supplied or explicitly accepted through input
-- **AND** an ineligible interaction route fails rather than silently inserting an annotation
+- **AND** an ineligible interaction route fails for a required question or permits optional absence, never silently inserting an annotation
 
 #### Scenario: Nested required retains its standard meaning
 
 - **WHEN** a question schema requires object property `host`
-- **THEN** the question itself still requires an answer and that answer must satisfy its object constraints
-- **AND** an empty object is rejected if it lacks `host`
+- **THEN** the question requires an answer unless its root has `optional: true`
+- **AND** any provided object must contain `host`, even for an optional question
 
 #### Scenario: Invalid saved current values cannot be replaced by add
 
@@ -325,7 +352,7 @@ claiming guided collection or unnecessarily echoing the complete argument.
 
 - **WHEN** the file root is a scalar, array, or null, a group is non-object, a layer key is invalid, or a question identifier is blank
 - **THEN** shared map validation rejects the affected location without prompts or writes
-- **AND** a correctly nested array, object, null, empty string, number, or boolean remains a possible answer subject to its question schema
+- **AND** a correctly nested array, object, null, empty string, number, or boolean remains a possible answer subject to its question schema and required-answer policy
 
 #### Scenario: Extra supplied layer and question keys fail
 
@@ -352,9 +379,11 @@ claiming guided collection or unnecessarily echoing the complete argument.
 
 ### Requirement: Keep collection in memory until one validated atomic update
 
-New answers MUST remain in memory while questions remain unresolved. After all
-answers validate, add MUST prepare insertion-only reference and answer additions,
-validate the complete candidate, prove intended decoded changes, and commit both
+New answers and optional omission decisions MUST remain in memory during
+collection. After all required answers and every provided optional answer validate
+and eligible collection is complete, add MUST prepare insertion-only reference
+and answer additions, validate the complete candidate, prove intended decoded
+changes, and commit both
 through one existing atomic replacement. It MUST NOT stage while prompting or
 write references and answers separately. A format-unrepresentable value, including
 TOML null at any depth, MUST cause a specific answer/format refusal before staging,
@@ -368,9 +397,33 @@ answer-only updates. Only an operation with neither reference nor answer
 additions MUST count as a no-op. Post-replacement completion failures MUST retain
 already-updated state, not cancellation or no changes.
 
+Skipping an optional MUST NOT insert an answer key, sentinel, null substitute,
+remembered-skip record, or otherwise unneeded empty answer group/root. It MUST NOT
+count as an answer insertion or force staging. An optional left unanswered MAY
+be offered again when that source is explicitly re-added; no remembered-skip or
+reset workflow is introduced. Definition/setup/reference/resource/evaluation
+failures MUST remain fatal rather than be converted into optional omissions.
+
+#### Scenario: Skip-only repetition is a true no-op
+
+- **WHEN** requested references and required answers already exist, no new values are provided, and missing optionals are skipped in guided input or omitted in unattended input
+- **THEN** no answer or skip record is inserted and editing/staging are bypassed
+- **AND** existing bytes/metadata remain unchanged and feedback reports no changes, not answers saved
+
+#### Scenario: New dependency with only optional omissions
+
+- **WHEN** a new source has no unanswered required questions and its optionals are omitted or skipped
+- **THEN** the reference can be added through one reference-only update
+- **AND** no answers root/group is created solely to record those skips
+
+#### Scenario: Optional skip is not remembered
+
+- **WHEN** a source with previously skipped unanswered optionals is explicitly re-added in eligible guided mode
+- **THEN** those questions may be offered again, without a new skip/reset command or stored marker
+
 #### Scenario: Cancel after several accepted answers
 
-- **WHEN** a user accepts multiple answers, including for an earlier layer, then presses Escape or Ctrl-C at a later question
+- **WHEN** a user accepts answers and skips optionals, including for an earlier layer, then presses Escape or Ctrl-C at a later question
 - **THEN** all new references and answers are discarded with one cancellation/no-change report and nonzero exit
 - **AND** original bytes/permissions remain unchanged, no staging file exists, and stdout has no success
 

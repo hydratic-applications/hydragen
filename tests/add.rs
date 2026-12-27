@@ -124,29 +124,29 @@ fn assert_plain(output: &Output) {
 }
 
 #[test]
-fn actual_batch_edits_preserve_every_format_and_report_mixed_outcomes_once() {
+fn actual_batch_edits_canonicalize_every_format_and_report_mixed_outcomes_once() {
     for format in LayerManifestFormat::ALL {
         let fixture = Fixture::new();
         fixture.layer("old", "old");
         fixture.layer("unrequested", "unrequested");
         fixture.layer("Shared Rules @team", "@example/shared-rules");
         fixture.layer("tooling", "tooling");
-        let (source, preserved) = match format {
+        let (source, expected_source) = match format {
             LayerManifestFormat::Yaml | LayerManifestFormat::Yml => (
                 "# app metadata\nname: app\ndependencies:\n  - ../old # keep dependency comment\n  - ../unrequested\n# keep custom attached\ncustom: {greeting: 'héllo', count: 7}\n",
-                "# keep custom attached\ncustom: {greeting: 'héllo', count: 7}\n",
+                "name: app\ndependencies:\n  - ../old\n  - ../unrequested\n  - ../Shared Rules @team\n  - ../tooling\ncustom:\n  count: 7\n  greeting: héllo\n",
             ),
             LayerManifestFormat::Toml => (
                 "# app metadata\nname = 'app'\ndependencies = [\n  '../old', # keep dependency comment\n  '../unrequested',\n]\n# keep custom attached\n[custom]\ngreeting = 'héllo'\ncount = 7\n",
-                "# keep custom attached\n[custom]\ngreeting = 'héllo'\ncount = 7\n",
+                "name = \"app\"\ndependencies = [\n    \"../old\",\n    \"../unrequested\",\n    \"../Shared Rules @team\",\n    \"../tooling\",\n]\n\n[custom]\ncount = 7\ngreeting = \"héllo\"\n",
             ),
             LayerManifestFormat::Json => (
                 "{\n  \"name\": \"app\",\n  \"dependencies\": [\"../old\", \"../unrequested\"],\n  \"custom\": {\"greeting\": \"héllo\", \"count\": 7}\n}\n",
-                "\"custom\": {\"greeting\": \"héllo\", \"count\": 7}",
+                "{\n  \"name\": \"app\",\n  \"dependencies\": [\n    \"../old\",\n    \"../unrequested\",\n    \"../Shared Rules @team\",\n    \"../tooling\"\n  ],\n  \"custom\": {\n    \"count\": 7,\n    \"greeting\": \"héllo\"\n  }\n}\n",
             ),
             LayerManifestFormat::Jsonc => (
                 "{\n  // app metadata\n  \"name\": \"app\",\n  \"dependencies\": [\"../old\", /* keep dependency comment */ \"../unrequested\",],\n  // keep custom attached\n  \"custom\": {\"greeting\": \"héllo\", \"count\": 7},\n}\n",
-                "// keep custom attached\n  \"custom\": {\"greeting\": \"héllo\", \"count\": 7},",
+                "{\n  \"name\": \"app\",\n  \"dependencies\": [\n    \"../old\",\n    \"../unrequested\",\n    \"../Shared Rules @team\",\n    \"../tooling\"\n  ],\n  \"custom\": {\n    \"count\": 7,\n    \"greeting\": \"héllo\"\n  }\n}\n",
             ),
         };
         let path = fixture.current(format, source);
@@ -167,10 +167,7 @@ fn actual_batch_edits_preserve_every_format_and_report_mixed_outcomes_once() {
         assert!(output.stderr.is_empty());
         assert_plain(&output);
         let edited = fs::read_to_string(path).unwrap();
-        assert!(edited.contains(preserved), "{format}: {edited}");
-        if format != LayerManifestFormat::Json {
-            assert!(edited.contains("keep dependency comment"));
-        }
+        assert_eq!(edited, expected_source, "{format}");
         let loaded = hydragen::discover(&fixture.app).unwrap().load().unwrap();
         assert_eq!(
             loaded.document,
@@ -285,7 +282,7 @@ fn two_effective_results_keep_grouped_output_even_with_one_name_in_each_group() 
             "Dependencies updated for app.\n\nAdded (2)\n  tooling\n  rules\n",
         ),
         (
-            "[../rules, ../tooling, ../unrequested]",
+            "\n  - ../rules\n  - ../tooling\n  - ../unrequested",
             "No changes needed for app.\n\nAlready present (2)\n  tooling\n  rules\n",
         ),
         (
@@ -299,7 +296,10 @@ fn two_effective_results_keep_grouped_output_even_with_one_name_in_each_group() 
         }
         fixture.current(
             LayerManifestFormat::Yaml,
-            &format!("name: app\ndependencies: {existing}\n"),
+            &format!(
+                "name: app\ndependencies:{}{existing}\n",
+                if existing.starts_with('\n') { "" } else { " " }
+            ),
         );
         let output = fixture.run(&["add", "../tooling", "../rules", "../tooling"]);
         assert!(output.status.success(), "{}", text(&output.stderr));
@@ -353,7 +353,7 @@ fn absent_and_empty_arrays_are_editable_in_every_format() {
 }
 
 #[test]
-fn noop_keeps_source_inode_and_uneditable_aliases_and_lists_only_requested_names() {
+fn formatting_only_expands_alias_values_then_canonical_repeat_keeps_inode_and_mtime() {
     let fixture = Fixture::new();
     let rules = fixture.layer("rules", "rules");
     fixture.layer("other", "other");
@@ -363,11 +363,22 @@ fn noop_keeps_source_inode_and_uneditable_aliases_and_lists_only_requested_names
     let absolute = rules.to_str().unwrap();
     let output = fixture.run(&["add", absolute, "../rules", absolute]);
     assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "Formatted layer manifest for app.\n");
+    let canonical = "name: app\ndependencies:\n  - ../rules\n  - ../other\ncustom:\n  - ../rules\n  - ../other\n";
+    assert_eq!(fs::read_to_string(&path).unwrap(), canonical);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_ne!(fs::metadata(&path).unwrap().ino(), before.ino());
+    }
+    let before = fs::metadata(&path).unwrap();
+    let output = fixture.run(&["add", absolute, "../rules", absolute]);
+    assert!(output.status.success(), "{}", text(&output.stderr));
     assert_eq!(
         text(&output.stdout),
         "No changes needed: rules is already a dependency of app.\n"
     );
-    assert_eq!(fs::read_to_string(&path).unwrap(), source);
+    assert_eq!(fs::read_to_string(&path).unwrap(), canonical);
     assert_eq!(
         fs::metadata(&path).unwrap().modified().unwrap(),
         before.modified().unwrap()
@@ -631,18 +642,20 @@ fn captured_output_stays_plain_even_with_force_and_interaction_controls() {
 }
 
 #[test]
-fn unsafe_edit_refuses_before_staging_but_noop_does_not_invoke_editor() {
+fn canonical_update_expands_shared_alias_without_changing_its_other_value() {
     let fixture = Fixture::new();
     fixture.layer("rules", "rules");
     fixture.layer("new", "new");
     let original = "name: app\ndependencies: &deps [../rules]\ncustom: *deps\n";
     let path = fixture.current(LayerManifestFormat::Yaml, original);
     let output = fixture.run(&["add", "../new"]);
-    assert!(!output.status.success());
-    assert!(text(&output.stderr).contains("safely edit"));
-    assert!(text(&output.stderr).contains("No files were changed"));
-    assert!(output.stdout.is_empty());
-    assert_eq!(fs::read_to_string(path).unwrap(), original);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert!(output.stderr.is_empty());
+    assert_eq!(text(&output.stdout), "Added new to app.\n");
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        "name: app\ndependencies:\n  - ../rules\n  - ../new\ncustom:\n  - ../rules\n"
+    );
     assert_eq!(fs::read_dir(&fixture.app).unwrap().count(), 1);
 }
 
@@ -726,7 +739,7 @@ fn warning_delivery_is_best_effort_and_cannot_turn_completed_add_into_failure() 
         );
         assert_eq!(
             fs::read_to_string(fixture.app.join("layer.yaml")).unwrap(),
-            "name: app\ndependencies: [\"../rules\"]\n"
+            "name: app\ndependencies:\n  - ../rules\n"
         );
         assert_eq!(
             fs::read(rules.join("layer.yaml")).unwrap(),
@@ -828,7 +841,7 @@ fn completion_case(
     let path = fixture.current(
         LayerManifestFormat::Yaml,
         if noop {
-            "name: app\ndependencies: [../rules]\n"
+            "name: app\ndependencies:\n  - ../rules\n"
         } else {
             "name: app\n"
         },
@@ -861,7 +874,7 @@ fn completion_case(
     } else {
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            "name: app\ndependencies: [\"../rules\"]\n"
+            "name: app\ndependencies:\n  - ../rules\n"
         );
         assert_ne!(fs::metadata(&path).unwrap().ino(), before.ino());
     }
@@ -946,7 +959,7 @@ fn answer_file_combines_typed_values_with_saved_answers_and_uses_invocation_base
     let fixture = Fixture::new();
     let questions = json!({
         "array":{"type":"array"}, "object":{"type":"object","required":["host"]},
-        "empty":{"type":"string"}, "false":{"type":"boolean"},
+        "empty":{"type":"string","optional":true}, "false":{"type":"boolean"},
         "zero":{"type":"integer"}, "null":true,
         "choice":{"prompt":"Variant", "choices":["primary","secondary"]},
         "saved":{"type":"number"}, "raw":{"type":"string"}
@@ -1200,7 +1213,7 @@ fn questionless_file_and_parser_boundaries_remain_compact_and_source_required() 
 #[test]
 fn answer_groups_follow_explicit_requests_and_do_not_collect_unrequested_or_transitive_questions() {
     let fixture = Fixture::new();
-    question_source(&fixture, "b", json!({"z":true,"a":true}));
+    question_source(&fixture, "b", json!({"z":true,"a":{"optional":true}}));
     question_source(&fixture, "a", json!({"q":true}));
     question_source(&fixture, "unrequested", json!({"q":false}));
     // The unavailable transitive source is not traversed.
@@ -1567,4 +1580,97 @@ fn parsing_and_verification_still_precede_inline_interpretation() {
     let output = fixture.run(&["add", "../rules", "--answers", "{bad"]);
     assert!(text(&output.stderr).contains("Saved answer:"));
     assert!(!text(&output.stderr).contains("Could not decode inline"));
+}
+
+#[test]
+fn omitted_optionals_allow_unattended_add_and_explicit_empty_maps_without_answer_groups() {
+    for route in ["disabled", "inline", "file"] {
+        let fixture = Fixture::new();
+        question_source(
+            &fixture,
+            "rules",
+            json!({
+                "text":{"optional":true,"type":"string"},
+                "numeric":{"optional":true,"type":"integer"},
+                "none":{"optional":true,"enum":[]}
+            }),
+        );
+        let path = fixture.current(LayerManifestFormat::Json, r#"{"name":"app"}"#);
+        let input = fixture._root.path().join("answers.json");
+        fs::write(&input, "{}").unwrap();
+        let args = match route {
+            "disabled" => vec!["add", "../rules", "--non-interactive"],
+            "inline" => vec!["add", "../rules", "--answers", "{}"],
+            _ => vec!["add", "../rules", "--answers", input.to_str().unwrap()],
+        };
+        let output = fixture.run(&args);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert_eq!(text(&output.stdout), "Added rules to app.\n");
+        let stored = hydragen::discover(&fixture.app)
+            .unwrap()
+            .load()
+            .unwrap()
+            .document;
+        assert!(stored.get("answers").is_none(), "{stored}");
+        let original = fs::read(&path).unwrap();
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        let output = fixture.run(&args);
+        assert!(output.status.success(), "{}", text(&output.stderr));
+        assert_eq!(
+            text(&output.stdout),
+            "No changes needed: rules is already a dependency of app.\n"
+        );
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+    }
+}
+
+#[test]
+fn required_empty_input_and_invalid_saved_or_supplied_optionals_fail_without_replacement() {
+    for schema in [
+        json!({"type":"string"}),
+        json!({"type":"integer"}),
+        json!(true),
+    ] {
+        let fixture = Fixture::new();
+        question_source(
+            &fixture,
+            "rules",
+            json!({"required":schema,"optional":{"optional":true,"type":"integer"}}),
+        );
+        let original = br#"{"name":"app"}"#;
+        let path = fixture.current(
+            LayerManifestFormat::Json,
+            std::str::from_utf8(original).unwrap(),
+        );
+        let input = fixture._root.path().join("answers.json");
+        let supplied = r#"{"rules":{"required":""}}"#;
+        fs::write(&input, supplied).unwrap();
+        for argument in [supplied, input.to_str().unwrap()] {
+            let output = fixture.run(&["add", "../rules", "--answers", argument]);
+            let error = assert_answer_refusal(&output, &path, original);
+            assert!(error.contains("Required answer is empty"), "{error}");
+            assert!(error.contains("Required-answer presence policy"), "{error}");
+            assert!(!error.contains("Source schema rule"), "{error}");
+        }
+    }
+    let fixture = Fixture::new();
+    question_source(
+        &fixture,
+        "rules",
+        json!({"q":{"optional":true,"type":"integer"}}),
+    );
+    let original = br#"{"name":"app"}"#;
+    let path = fixture.current(
+        LayerManifestFormat::Json,
+        std::str::from_utf8(original).unwrap(),
+    );
+    let output = fixture.run(&["add", "../rules", "--answers", r#"{"rules":{"q":"bad"}}"#]);
+    assert!(assert_answer_refusal(&output, &path, original).contains("Invalid answer"));
+    let saved = br#"{"name":"app","answers":{"rules":{"q":"bad"}}}"#;
+    fs::write(&path, saved).unwrap();
+    let output = fixture.run(&["add", "../rules", "--answers", r#"{"rules":{"q":1}}"#]);
+    let error = assert_answer_refusal(&output, &path, saved);
+    assert!(error.contains("Saved answer"), "{error}");
+    assert!(error.contains("does not replace saved answers"), "{error}");
 }

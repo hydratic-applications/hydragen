@@ -235,20 +235,19 @@ fn object_encoding_has_stable_root_and_nested_order_independent_contacts_and_exa
                     };
                     assert!(text.find("name").unwrap() < root_author);
                     if let Some(position) = text.find("description") {
-                        assert!(root_author < position);
+                        if format == Format::Toml {
+                            assert!(position < root_author);
+                        } else {
+                            assert!(root_author < position);
+                        }
                     }
                     if let (Some(email), Some(url)) = (text.find("email"), text.find("url")) {
                         assert!(email < url);
                     }
                     match format {
                         Format::Toml => {
-                            let line = text
-                                .lines()
-                                .find(|line| line.starts_with("author = "))
-                                .unwrap();
-                            assert!(line.starts_with("author = { name = "), "{text}");
-                            assert!(line.ends_with(" }"), "{text}");
-                            assert!(!text.contains("[author]"));
+                            assert!(text.contains("[author]\nname = "), "{text}");
+                            assert!(!text.contains("author = {"));
                         }
                         Format::Yaml | Format::Yml => {
                             assert!(text.contains("author:\n  name:"), "{text}")

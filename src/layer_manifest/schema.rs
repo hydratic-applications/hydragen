@@ -25,9 +25,11 @@ const AUTHOR_FIELDS: [(&str, &str); 3] = [
 ];
 const NONBLANK_PATTERN_PATH: &str = "/$defs/nonBlankString/pattern";
 const NONBLANK_APPROVAL_PATH: &str = "/$defs/nonBlankString/x-hydragen-nonblank-pattern-sha256";
-const DEFINITIONS: [&str; 17] = [
+const DEFINITIONS: [&str; 19] = [
     "questionId",
     "questionSchema",
+    "questionRootSchema",
+    "requiredAnswerValue",
     "questions",
     "answerGroup",
     "answers",
@@ -449,6 +451,14 @@ pub fn validate_definition(name: &str, value: &Value) -> Result<(), Error> {
         .map_err(|e| Error::Content(Box::new(Violation::standard(e))))
 }
 
+/// Freeze the maintained presence validator during question compilation. Setup
+/// happens here, never lazily while validating a prompt or deciding to retry.
+pub(crate) fn required_answer_validator() -> Result<Validator, Error> {
+    cached(&VALIDATORS, SCHEMA)?
+        .definition("requiredAnswerValue")
+        .cloned()
+}
+
 /// Validate a string root property or `author.name`, `author.email`, `author.url`
 /// directly, without manufacturing unrelated metadata. Use `validate_value` for
 /// a whole author object or a value whose type must also be checked.
@@ -505,6 +515,30 @@ mod tests {
     fn schema_is_valid_draft_2020_12() {
         jsonschema::draft202012::meta::validate(&schema()).unwrap();
         ensure_ready().unwrap();
+    }
+
+    #[test]
+    fn required_answer_policy_uses_maintained_definition_and_prepares_fatally() {
+        let mut changed = schema();
+        changed["$defs"]["requiredAnswerValue"] = json!({"not":{"const":"blocked"}});
+        let validators = compile(&changed);
+        let validator = validators.definition("requiredAnswerValue").unwrap();
+        assert!(validator.is_valid(&json!("")));
+        assert!(!validator.is_valid(&json!("blocked")));
+        changed["$defs"]
+            .as_object_mut()
+            .unwrap()
+            .remove("requiredAnswerValue");
+        assert!(matches!(
+            Validators::compile(&changed.to_string()),
+            Err(Error::Setup { .. })
+        ));
+        changed["$defs"]["requiredAnswerValue"] = json!({"type":42});
+        assert!(matches!(
+            Validators::compile(&changed.to_string()),
+            Err(Error::Setup { .. })
+        ));
+        required_answer_validator().unwrap();
     }
 
     #[test]

@@ -18,10 +18,21 @@
       },
       "$comment": "Only container and alias shapes live here. Shared validation normalizes aliases at schema positions and meta-validates/compiles each independent Draft 2020-12 schema."
     },
+    "questionRootSchema": {
+      "allOf": [
+        { "$ref": "#/$defs/questionSchema" },
+        { "properties": { "optional": { "type": "boolean" } } }
+      ],
+      "$comment": "Hydragen omission metadata applies only at an object question's root. Omission or false means required; nested schemas and literal optional data remain uninterpreted."
+    },
+    "requiredAnswerValue": {
+      "not": { "const": "" },
+      "$comment": "Required answers cannot be the empty JSON string. This independent presence policy does not trim text, reject other JSON values, or change the source schema resource."
+    },
     "questions": {
       "type": "object",
       "propertyNames": { "$ref": "#/$defs/questionId" },
-      "additionalProperties": { "$ref": "#/$defs/questionSchema" }
+      "additionalProperties": { "$ref": "#/$defs/questionRootSchema" }
     },
     "answerGroup": {
       "type": "object",

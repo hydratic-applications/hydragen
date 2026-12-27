@@ -44,6 +44,8 @@ impl std::error::Error for AuthorInputError {
 
 /// The state of the layer manifest when completion reporting starts, not an
 /// inference from the error text or a fresh filesystem observation.
+/// Updated includes formatting-only replacement; semantic additions are tracked
+/// separately by the question/dependency plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddCompletionState {
     Updated,
