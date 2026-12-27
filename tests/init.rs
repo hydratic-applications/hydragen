@@ -218,7 +218,12 @@ fn author_contacts_and_shorthand_generate_ordered_objects_in_every_format() {
             if let (Some(email), Some(url)) = (email, url) {
                 assert!(email < url, "{source}");
             }
-            assert!(!source.contains("[author]"));
+            if format == LayerManifestFormat::Toml {
+                assert!(
+                    source.find("description =").unwrap() < source.find("[author]").unwrap(),
+                    "{source}"
+                );
+            }
         }
     }
 }
@@ -1369,7 +1374,7 @@ fn every_format_retains_exact_full_output_and_invalid_input_diagnostics() {
                 "name: example\nauthor:\n  name: Example team\ndescription: Shared rules\n"
             }
             LayerManifestFormat::Toml => {
-                "name = \"example\"\nauthor = { name = \"Example team\" }\ndescription = \"Shared rules\"\n"
+                "name = \"example\"\ndescription = \"Shared rules\"\n\n[author]\nname = \"Example team\"\n"
             }
             LayerManifestFormat::Json | LayerManifestFormat::Jsonc => {
                 "{\n  \"name\": \"example\",\n  \"author\": {\n    \"name\": \"Example team\"\n  },\n  \"description\": \"Shared rules\"\n}\n"

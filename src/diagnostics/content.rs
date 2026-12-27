@@ -25,6 +25,21 @@ pub(super) fn metadata_diagnostic(source: &MetadataError, path: &str) -> Diagnos
         model.summary = "Internal layer manifest schema error.".into();
         model.details.insert(0, format!("Layer manifest: '{path}'"));
     }
+    if let MetadataError::Schema(schema::Error::Content(violation)) = source
+        && let schema::ViolationKind::QuestionDefinition(error) = &violation.kind
+    {
+        use hydragen::questions::schema::DefinitionErrorKind;
+        model.summary = match error.kind {
+            DefinitionErrorKind::Setup => "Internal question-validator error.".into(),
+            DefinitionErrorKind::UnsupportedProfile => {
+                format!("Unsupported question schema in layer manifest '{path}'.")
+            }
+            DefinitionErrorKind::Resource { .. } => {
+                format!("Question schema resource limit exceeded in layer manifest '{path}'.")
+            }
+            _ => format!("Invalid question definition in layer manifest '{path}'."),
+        };
+    }
     model
 }
 
@@ -87,6 +102,10 @@ pub(super) fn schema_details(source: &schema::Error, model: &mut Diagnostic) {
             );
         }
         schema::Error::Content(violation) => {
+            if let schema::ViolationKind::QuestionDefinition(error) = &violation.kind {
+                super::questions::definition_details(error, model);
+                return;
+            }
             if let schema::ViolationKind::Name { guidance } = &violation.kind
                 && matches!(
                     (violation.schema_path.as_str(), violation.keyword.as_str()),
@@ -117,6 +136,7 @@ pub(super) fn schema_details(source: &schema::Error, model: &mut Diagnostic) {
                 schema::ViolationKind::Format { format } => format!("Provide a value in the required {} format at the reported field.", display(format)),
                 schema::ViolationKind::Required { property } => format!("Add the required '{}' property at the reported location.", display(property)),
                 schema::ViolationKind::Other => "Correct the value at the reported location using the schema constraint above.".into(),
+                schema::ViolationKind::QuestionDefinition(_) => unreachable!("handled above"),
             });
         }
     }

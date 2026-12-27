@@ -52,6 +52,11 @@ not require artwork created with the font to use that license.
 Use **Hydragen** for the product name in headings, branding, and prose, and
 `hydragen` for the executable in commands such as `hydragen init`.
 
-The selected terminal motif uses dense 16-column by 8-row braille. Its
-layout, styling, and rendering limitations are captured in the
+The CLI does not display logos or product/version banners. Guided sessions use
+a concise operation sentence, such as `Add layer-a to layer-b`; ordinary one-shot
+commands report their result without an extra introduction. Explicit help and
+version remain available. The artwork linked above remains the product's visual identity,
+not a required terminal decoration.
+
+The former braille banner is recorded in the historical
 [CLI visual-identity design](../openspec/changes/archive/2026-10-19-define-cli-visual-identity/design.md).

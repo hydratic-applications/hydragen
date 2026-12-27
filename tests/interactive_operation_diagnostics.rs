@@ -123,7 +123,7 @@ fn operation_families_obey_explicit_disables_ci_dumb_and_each_redirected_stream(
     for label in [
         "name-blank",
         "repo-nested",
-        "unsafe-yaml-edit",
+        "toml-answer-representation",
         "duplicate-warning",
         "replacement-create-permission",
     ] {

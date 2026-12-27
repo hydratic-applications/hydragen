@@ -25,7 +25,14 @@ const AUTHOR_FIELDS: [(&str, &str); 3] = [
 ];
 const NONBLANK_PATTERN_PATH: &str = "/$defs/nonBlankString/pattern";
 const NONBLANK_APPROVAL_PATH: &str = "/$defs/nonBlankString/x-hydragen-nonblank-pattern-sha256";
-const DEFINITIONS: [&str; 12] = [
+const DEFINITIONS: [&str; 19] = [
+    "questionId",
+    "questionSchema",
+    "questionRootSchema",
+    "requiredAnswerValue",
+    "questions",
+    "answerGroup",
+    "answers",
     "author",
     "authorObject",
     "authorName",
@@ -66,10 +73,18 @@ pub struct Violation {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ViolationKind {
     NonBlank,
-    Name { guidance: String },
+    Name {
+        guidance: String,
+    },
     Type,
-    Format { format: String },
-    Required { property: String },
+    Format {
+        format: String,
+    },
+    Required {
+        property: String,
+    },
+    /// Source-authored schema facts, not a failure of bundled schema setup.
+    QuestionDefinition(Box<crate::questions::schema::DefinitionError>),
     Other,
 }
 
@@ -90,6 +105,10 @@ impl Error {
 }
 
 impl Violation {
+    /// Standard-validator facts without metadata-specific diagnostic assumptions.
+    pub(crate) fn standard(error: ValidationError<'_>) -> Self {
+        Self::from_error(error, None, None, None)
+    }
     fn from_error(
         error: ValidationError<'_>,
         field: Option<&str>,
@@ -132,10 +151,16 @@ impl Violation {
             _ => ViolationKind::Other,
         };
         // Field wrappers validate isolated values, so restore their known content path.
-        let instance_path = match field {
+        let mut instance_path = match field {
             Some(field) => format!("/{}{}", field.replace('.', "/"), error.instance_path()),
             None => error.instance_path().to_string(),
         };
+        if let ValidationErrorKind::PropertyNames { error: nested } = error.kind()
+            && let Some(key) = nested.instance().as_str()
+        {
+            instance_path.push('/');
+            instance_path.push_str(&key.replace('~', "~0").replace('/', "~1"));
+        }
         Self {
             instance_path,
             schema_path,
@@ -408,7 +433,30 @@ pub fn ensure_ready() -> Result<(), Error> {
 
 /// Validate complete parsed content without file access, normalization, or field extraction.
 pub fn validate(document: &Value) -> Result<(), Error> {
-    cached(&VALIDATORS, SCHEMA)?.validate(document)
+    validate_and_compile(document).map(|_| ())
+}
+
+pub(crate) fn validate_and_compile(
+    document: &Value,
+) -> Result<crate::questions::schema::CompiledQuestions, Error> {
+    cached(&VALIDATORS, SCHEMA)?.validate(document)?;
+    crate::questions::schema::compile_map(document)
+}
+
+/// Validate container/identifier/alias structures through maintained definitions.
+pub fn validate_definition(name: &str, value: &Value) -> Result<(), Error> {
+    cached(&VALIDATORS, SCHEMA)?
+        .definition(name)?
+        .validate(value)
+        .map_err(|e| Error::Content(Box::new(Violation::standard(e))))
+}
+
+/// Freeze the maintained presence validator during question compilation. Setup
+/// happens here, never lazily while validating a prompt or deciding to retry.
+pub(crate) fn required_answer_validator() -> Result<Validator, Error> {
+    cached(&VALIDATORS, SCHEMA)?
+        .definition("requiredAnswerValue")
+        .cloned()
 }
 
 /// Validate a string root property or `author.name`, `author.email`, `author.url`
@@ -422,6 +470,13 @@ pub fn validate_field(field: &'static str, value: &str) -> Result<(), Error> {
 /// Selectors are `author`, `author.name`, `author.email`, `author.url`, `name`,
 /// `description`, and `$schema`. Unknown selectors are internal setup errors.
 pub fn validate_value(field: &'static str, value: &Value) -> Result<(), Error> {
+    if field == "questions" {
+        validate_definition("questions", value)?;
+        return crate::questions::schema::compile_map(&json!({"questions": value})).map(|_| ());
+    }
+    if field == "answers" {
+        return validate_definition("answers", value);
+    }
     cached(&VALIDATORS, SCHEMA)?.validate_value(field, value)
 }
 
@@ -460,6 +515,30 @@ mod tests {
     fn schema_is_valid_draft_2020_12() {
         jsonschema::draft202012::meta::validate(&schema()).unwrap();
         ensure_ready().unwrap();
+    }
+
+    #[test]
+    fn required_answer_policy_uses_maintained_definition_and_prepares_fatally() {
+        let mut changed = schema();
+        changed["$defs"]["requiredAnswerValue"] = json!({"not":{"const":"blocked"}});
+        let validators = compile(&changed);
+        let validator = validators.definition("requiredAnswerValue").unwrap();
+        assert!(validator.is_valid(&json!("")));
+        assert!(!validator.is_valid(&json!("blocked")));
+        changed["$defs"]
+            .as_object_mut()
+            .unwrap()
+            .remove("requiredAnswerValue");
+        assert!(matches!(
+            Validators::compile(&changed.to_string()),
+            Err(Error::Setup { .. })
+        ));
+        changed["$defs"]["requiredAnswerValue"] = json!({"type":42});
+        assert!(matches!(
+            Validators::compile(&changed.to_string()),
+            Err(Error::Setup { .. })
+        ));
+        required_answer_validator().unwrap();
     }
 
     #[test]

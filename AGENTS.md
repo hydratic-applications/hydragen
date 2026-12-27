@@ -176,6 +176,27 @@ native path interpretation, filesystem resolution, cross-layer relationship
 checks, repository-location checks, and safe file creation/replacement separate
 from content validity.
 
+For source-defined layer questions, the maintained schema owns the question and
+answer containers, identifiers, alias structure, and question-root boolean
+`optional` metadata. Omitted `optional` or `optional: false` means required;
+boolean question schemas are required by default. Interpret this metadata only
+at an object question's root, never in nested schemas or literal data. It is not
+a third alias or JSON Schema's object-property `required` keyword.
+Each question's declared JSON Schema owns its value constraints. Required answers
+also reject the empty string through a maintained standard schema definition and
+the shared validator API, not an ad hoc Rust acceptance predicate. Keep presence
+policy separate from source-schema compilation; do not wrap or rebase a source
+schema in a way that changes local reference resolution. Share both checks across
+saved, file, inline, prompted, and final-plan values. Do not trim or normalise:
+whitespace-only strings remain source-schema-controlled, and provided false,
+zero, null, and empty containers are values, not omission. Normalise only
+`prompt` to `title` and `choices` to `enum`, in memory at schema locations, never
+in stored source or literal data. Treat invalid source-authored schemas as
+attributed content failures, distinct from failures preparing Hydragen's bundled
+schema machinery. Keep supported-dialect/reference and resource-limit refusals
+explicit rather than silently weakening validation or suppressing failures for
+optional questions.
+
 Apply the shared lowercase name policy to every loader, init flag, guided answer,
 and completed directory-derived candidate. Never trim, lowercase, or sanitise
 explicit names or names loaded from layer manifests. Directory names and path
@@ -187,34 +208,47 @@ independently optional email/URL, and
 uninterpreted additional data. Validate nested fields through the maintained
 schema's authorName/authorEmail/authorUrl definitions with offline format
 assertions, not separate Rust email/URL acceptance grammars. Keep useful nested
-schema failures and setup failures distinct. Loading and add preserve author
-representation, extra decoded data, and source bytes without conversion.
+schema failures and setup failures distinct. Loading is read-only. Add preserves
+author representation and extra decoded values without conversion, but canonical
+whole-file formatting owns their written layout.
 
 Archived schemas are historical snapshots: do not synchronize them with maintained
 assets, require equality in tests, or use them as build or test inputs.
 
 ### Layer manifest field order
 
-Guide generated layouts and maintained general-usage examples with the preferred
-order `$schema`, `name`, `author`, `description`, `dependencies`, skipping absent
+Guide canonical output and maintained general-usage examples with the preferred
+order `$schema`, `name`, `author`, `description`, `dependencies`, `questions`,
+`answers`, skipping absent
 fields. Keep optional fields optional: init emits only name and supplied author
-and description, in that order; it does not generate `$schema` or dependencies.
+and description, following that logical order within native syntax groups; it
+does not generate `$schema` or dependencies.
 Init generates an object author with name, email, url in that order, omitting
-unsupplied contacts. Use a root TOML inline table so description remains at the
-root and root field order is preserved; reading also accepts author tables/dotted
-keys. Do not impose nested order as a validity rule.
+unsupplied contacts. TOML uses the native document pretty serializer: value
+assignments before child table sections at every object/table level. Preferred
+or lexical ordering applies within each group, not across native value/table
+boundaries. Object authors may use an author table; keep description and
+dependencies at the root rather than accidentally within that table.
+Reading still accepts inline tables and dotted keys. Do not impose nested order
+as a validity rule.
 Accept any otherwise valid field order without ordering warnings or schema order
-checks. Additional fields have no prescribed placement. Preserve examples and
-test fixtures intentionally demonstrating alternative layouts, and leave archived
-artifacts unchanged.
+checks. Canonical additional root fields follow in lexical order; root author
+known fields use name, email, url followed by lexical extras, and other object
+members use lexical order. Array order is meaningful and must not change.
+Alternative layouts remain valid inputs, not a compatibility output mode.
+Preserve tests demonstrating that input acceptance and leave archived artifacts
+unchanged.
 
-Add must not normalise existing layouts. Extend an existing dependencies list in
-place; introduce a missing field after all existing root entries without moving
-them. In TOML, keep the new root assignment before explicit table sections and
-their leading comments. In block YAML, insert after the complete final root value
-and its attached comments, before root footer comments and document-end markers.
-Preserve existing field and reference order, comments, and unrelated source text;
-retain the insertion-only verification and safe-write rules below.
+Hydragen owns the presentation of the complete destination layer manifest.
+Successful init/add output uses one native, readable canonical format with LF
+line endings and a final newline. Normalize hand-edited layout, comments,
+quoting and physical field order; do not retain a source-preserving edit engine
+or old compact-output branch. Preserve every decoded configuration value,
+including extra fields, existing answers, author representation and literal
+schema data/alias keys. Formatting is not schema normalization or answer
+replacement. JSONC canonical output may use the pretty JSON subset and discard
+comments. Existing comments are accepted as input, not a reason to refuse an
+otherwise representable update.
 
 ## CLI development
 
@@ -241,11 +275,21 @@ to replace established Name/format defaults or build a generic scoring framework
 
 Use clap for argument parsing and help, and cliclack for suitable guided prompts
 and interactive feedback. Not every command needs prompts or decorative output.
-Choose guided interaction, full branding, and status styling separately. Full
-branded openings establish multi-step guided or long-running foreground sessions
-once; one-shot actions use compact feedback. Keep terminal presentation outside
+Choose guided interaction and status styling separately. No command displays
+a logo or product/version banner. Introduce guided work once with a concise
+operation sentence through native cliclack logging: init uses `Initialise a layer`;
+add uses `Add <requested names> to <destination name>` from the verified,
+deduplicated plan, in request order, not paths or unrequested dependencies.
+Batch names are comma-separated. This describes intent, not completed work.
+One-shot actions use compact feedback without an extra introduction; preserve
+explicit help/version. Keep terminal presentation outside
 the layer manifest and filesystem logic, and use supported cliclack theme hooks
 rather than replace its interaction handling.
+
+Give guided init/add one leading blank line on stderr before the operation
+introduction, separating the shell command from the session. Do not add repeated
+gaps between prompts or leading blank lines to compact results, errors, help or
+version output. Preserve native session layout and output-failure handling.
 
 Apply the foundations' responsiveness principle when preparing later CLI steps.
 Start safe, useful read-only preparation during earlier interaction when its
@@ -558,11 +602,86 @@ waits and child-process cleanup.
 
 ### Local dependency addition
 
-Keep `hydragen add <source> [<source> ...]` argument-only in every environment,
-without prompts, piped answers, branded openings, or session frames. Accept global
-`--non-interactive` before or after the subcommand without changing required
-arguments or eligible compact styling. Add declares relationships only: no fetch,
-copy, rendering, contribution capture, network access, Git mutation, or lockfile.
+Require explicit source arguments for `hydragen add <source> [<source> ...]`.
+After complete verification, collect missing answers for explicitly requested
+direct layers through native cliclack prompts when interaction is available.
+Questionless or fully answered additions retain compact feedback without a
+guided session. Accept global `--non-interactive` before or after the subcommand
+without changing required sources or eligible compact styling.
+
+Keep `--answers <VALUE>` a distinct, prompt-free alternative in every environment:
+validate the strict-JSON answer map and combined completeness, and fail without
+writes for missing required answers or invalid, unknown, or conflicting supplied
+answers rather than ask follow-ups. Missing optional answers do not block
+unattended execution; provided optional values still require validation.
+For a losslessly UTF-8 argument, a leading `{` after JSON whitespace selects inline
+JSON; parse the original string unchanged. Everything else is an unchanged native
+file path, including non-UTF-8 paths. Do not probe existence to select a route or
+fall back to a file after an inline JSON error. Literal brace-prefixed paths use
+`./` or an absolute prefix. Arrays may be individual answers, not the top-level
+inline map. Keep inline source attribution distinct from file and prompt input.
+Do not add per-question flags, positional answers, or piped-answer handling.
+Without `--answers`, disabled interaction also fails for missing required answers.
+Reuse valid recorded values; do not silently replace them or insert defaults.
+Invalid saved values for requested questions, including optional ones, fail
+rather than being ignored or replaced.
+Gather questions only from requested direct sources, not transitive dependencies.
+
+Required text rejects empty submission in place with field-specific correction
+before parsing.
+Optional text, including numeric and JSON text controls, uses empty Enter as
+omission before parsing; label it optional and explain clear-and-Enter locally.
+Explicit JSON `""` remains an intentional optional value where the source schema
+allows it, not a skip sentinel. Optional enum/boolean controls use a distinct typed
+Skip action, initially selected, without changing required native control paths
+or treating boolean false as cancellation. Remove the session-wide empty-string
+instruction; use local feedback instead. An optional enum with no admissible
+values offers only Skip; definition/setup/reference/resource/evaluation failures
+remain fatal, not reasons to skip.
+
+Keep add's question experience consistent with init's `optional_input`,
+`metadata_input`, `collect_ready_input`, and author/contact selectors in
+`src/interaction.rs`. Reuse small presentation/helper pieces where suitable:
+the same cliclack theme/control layout, dim `(optional)` annotation, in-place
+required feedback, native Skip row, dimmed italic `Skipped` for accepted omission,
+cancellation, and single stderr completion. Optional text correction uses
+`or clear the field and press Enter to skip.` after the useful schema correction;
+avoid repeating a verbose add-only explanation at every question. Init and add
+must proceed from their concise operation introduction to the first prompt without a generic
+instruction line. Prefer understandable controls and concise help at the point
+of need, such as optional-field placeholders and validation recovery. Apply this
+quiet-interaction principle across the CLI without hiding necessary safety warnings.
+Keep source/question attribution readable within this shared style. Do not import
+init's non-blank metadata rules, name defaults, or discovery into dynamic questions:
+whitespace and value constraints remain source-owned and schema defaults remain
+annotations, not automatic prefills. Optional enum/boolean initial Skip applies
+only to these controls, not init's existing selections. Review actual init/add
+frames together, including `NO_COLOR`, without redesigning init.
+
+For dynamic question headers, lead with the question title and show quiet
+layer and question-ID context on a separate row underneath as `layer-name · question_id`.
+Use dim regular-weight text for the entire context line, including layer, separator and ID,
+not filled badges or a different palette per layer. If the title is absent or
+identical to the ID, use the ID as the main label and show only the layer beneath it,
+without a separator or duplicate ID.
+Keep the optional annotation in init's style and avoid em dashes in these labels.
+Use typed context and supported cliclack header/theme hooks, not parsing labels
+or replacing native input/cursor handling. Escape metadata before styling and
+preserve answer payloads. Review active/error/completed and narrow/plain frames.
+
+Do not persist a skip marker, substitute value, or empty answer group solely for
+a skip. Skipped optionals may be offered again when the source is explicitly
+re-added; no remembered-skip, reset command, or per-question flags are introduced.
+Hold accepted values and optional omission decisions in memory until collection
+is complete, and save new answers and dependency references together; deliberate
+cancellation reports once and saves neither. A skip is not an answer insertion:
+an existing dependency with no new values is a semantic repeat, but successful
+collection can still lead to a formatting-only update of a noncanonical
+destination. Only an already-canonical result is a true no-op.
+
+Add declares relationships, records answers and canonicalizes its destination:
+no fetch, copy, rendering,
+contribution capture, network access, Git mutation, or lockfile.
 
 Use add-specific ancestor search around shared single-directory discovery: inspect
 the invocation directory and parents through the filesystem root, crossing Git
@@ -593,14 +712,18 @@ independent failures in source order, and append new references in argument orde
 without reordering existing entries. These reusable checks do not limit the broader
 validate proposal's eventual scope or settle its traversal policy.
 
-Retain loaded source for insertion-only, format-specific edits. Preserve comments,
-their attachment to existing fields, unrelated source bytes, and decoded data;
-do not use broad reserialisation as a fallback. Support ordinary arrays and
-comments rather than blanket-refusing them. Reparse the prepared candidate with
+Prepare the complete expected configuration and serialize it canonically in the
+selected destination format, including on semantic repeats. Reparse the candidate with
 the established decoder, validate it with the maintained schema, and prove that
-only the intended dependency append changed decoded data. Refuse genuinely unsafe
-constructs with a specific explanation before staging. All-repeat plans bypass
-editing and staging entirely.
+only the intended dependency append and missing-answer insertions changed decoded
+data. Use serializer-owned escaping/value grammar; preserve format
+representability limits and refuse lossy or unrepresentable output before
+staging. Compare complete candidate bytes with the original. Only an identical
+canonical candidate bypasses staging; a semantic repeat may need a formatting-only
+update. Recording missing answers is also a real update for an existing
+dependency. Help/version, usage failures, failed validation and cancellation do
+not format or write files. Read-only loading has no formatting side effects;
+only the selected destination is rewritten, not source layers or answer files.
 
 For actual updates, write a hidden sibling staging file, preserve original file
 permissions, synchronise and close it, then atomically replace the selected file.
@@ -612,19 +735,25 @@ no files changed. Do not add locks, stale-content checks, or automatic merges;
 document possible abrupt-termination leftovers and concurrent lost updates without
 promising unconditional power-loss durability or preservation of all metadata.
 
-Report one compact stdout result naming the destination layer, not its layer
-manifest path by default. One effective requested dependency uses `Added <dependency>
-to <destination>.` or `No changes needed: <dependency> is already a dependency of
-<destination>.`, ending with one newline and no list or count. Choose from verified
-outcomes after deduplication, not argument count or unrequested declarations.
-All-repeat results use shared blue informational styling, including grouped
-no-ops; actual additions and mixed results retain green-check success styling.
+For unguided execution, report one compact stdout result naming the destination
+layer, not its layer manifest path by default. One effective requested dependency
+uses `Added <dependency> to <destination>.` or `No changes needed: <dependency> is
+already a dependency of <destination>.`, ending with one newline and no list or
+count. Choose from verified outcomes after deduplication, not argument count or
+unrequested declarations. Unchanged canonical all-repeat results use shared blue
+informational styling, including grouped no-ops; actual additions and mixed
+results retain green-check success styling.
 Single-result validated names use consistent bold emphasis in the status colour;
 plain output has no decoration or extra `Info:` label. Multiple or mixed results
 retain the destination headline and separate counted `Added` and `Already present` name
 lists, omitting empty groups and unrequested dependencies. `Already present` means
 present before invocation; repeated new sources belong only under `Added`.
-All-repeat success reports no changes needed. Keep per-group first-appearance
+Only byte-identical canonical all-repeat success reports no changes needed.
+Formatting-only updates use green success and explicitly report that the layer
+manifest was formatted, without claiming a new dependency or answer. Keep this
+typed actual outcome separate from semantic dependency/answer counts.
+Answer-only updates must report recorded answers, not a no-op. Guided completion uses the cliclack
+session on stderr without a duplicate stdout result. Keep per-group first-appearance
 order, shared plain/styled status rules, and stderr warnings/errors. Present
 failures through the diagnostic reference's direct-single or ordered-source-group
 structure, preserving actionable path context and deduplicated warnings before

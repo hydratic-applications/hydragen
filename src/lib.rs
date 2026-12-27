@@ -10,6 +10,7 @@ pub mod dependencies;
 pub use author::{Author, AuthorObject};
 pub mod diagnostic_text;
 pub mod layer_manifest;
+pub mod questions;
 pub mod replacement;
 pub use layer_manifest::{
     EncodeError, LayerManifestCandidate, LayerManifestDiscovery, LayerManifestError,

@@ -47,13 +47,91 @@ impl Drop for AuthorThemeScope<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AnswerAction {
+    Value(usize),
+    Skip,
+}
+
+struct QuestionDisplay {
+    label: String,
+    layer: String,
+    id: Option<String>,
+    optional: bool,
+    rows: Vec<(String, String, AnswerAction)>,
+}
+
+type QuestionThemeState = Arc<Mutex<Option<QuestionDisplay>>>;
+
+pub(crate) struct QuestionThemeScope<'a>(&'a QuestionThemeState);
+
+impl Drop for QuestionThemeScope<'_> {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap() = None;
+    }
+}
+
+fn optional_label(label: &str, style: console::Style) -> String {
+    format!("{label} {}", style.dim().apply_to("(optional)"))
+}
+
+fn skipped(style: console::Style) -> String {
+    style.dim().italic().apply_to("Skipped").to_string()
+}
+
 struct InitTheme {
     presentation: Presentation,
     cancelled: Arc<AtomicBool>,
     author: AuthorThemeState,
+    answers: bool,
+    question: QuestionThemeState,
 }
 
 impl cliclack::Theme for InitTheme {
+    fn error_symbol(&self) -> String {
+        self.presentation.style().red().apply_to("✕").to_string()
+    }
+
+    fn format_log(&self, text: &str, symbol: &str) -> String {
+        if self.answers && symbol == self.error_symbol() {
+            let state = cliclack::ThemeState::Error(format!("Answer rejected: {text}"));
+            return self.format_header(&state, "Answer rejected")
+                + &self.format_footer_with_message(&state, "");
+        }
+        self.format_log_with_spacing(text, symbol, true)
+    }
+
+    fn format_input(
+        &self,
+        state: &cliclack::ThemeState,
+        cursor: &cliclack::StringCursor,
+    ) -> String {
+        if self.answers {
+            return self.answer_input(state, cursor);
+        }
+        // Retain cliclack's input layout for init, including multiline values.
+        let style = self.input_style(state);
+        let mut input = match state {
+            cliclack::ThemeState::Active | cliclack::ThemeState::Error(_) => {
+                self.cursor_with_style(cursor, &style)
+            }
+            _ => cursor.to_string(),
+        };
+        if input.ends_with('\n') {
+            input.push('\n');
+        }
+        input
+            .lines()
+            .map(|line| {
+                format!(
+                    "{}  {}\n",
+                    self.bar_color(state).apply_to("│"),
+                    style.apply_to(line)
+                )
+            })
+            .collect()
+    }
+
     fn bar_color(&self, state: &cliclack::ThemeState) -> console::Style {
         let style = self.presentation.style();
         match state {
@@ -87,6 +165,27 @@ impl cliclack::Theme for InitTheme {
             }
             _ => self.presentation.style(),
         };
+        if let Some(context) = self.question.lock().unwrap().as_ref() {
+            let label = label_style.apply_to(&context.label).to_string();
+            let label = if context.optional {
+                optional_label(&label, self.presentation.style())
+            } else {
+                label
+            };
+            let layer = self.presentation.style().dim().apply_to(&context.layer);
+            let id = context.id.as_ref().map_or(String::new(), |id| {
+                self.presentation
+                    .style()
+                    .dim()
+                    .apply_to(format!(" · {id}"))
+                    .to_string()
+            });
+            return format!(
+                "{}  {label}\n{}  {layer}{id}\n",
+                self.state_symbol(state),
+                self.bar_color(state).apply_to("│")
+            );
+        }
         prompt
             .lines()
             .enumerate()
@@ -189,15 +288,22 @@ impl cliclack::Theme for InitTheme {
         };
         let author_action = author_row.as_ref().map(|(action, _)| *action);
         if matches!(state, cliclack::ThemeState::Submit) {
+            let answer_skip = self
+                .question
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|context| {
+                    context.rows.iter().any(|(row_label, row_hint, action)| {
+                        label == row_label && hint == row_hint && *action == AnswerAction::Skip
+                    })
+                });
+            if answer_skip {
+                return skipped(self.presentation.style());
+            }
             match author_action {
                 Some(AuthorAction::Skip) => {
-                    return self
-                        .presentation
-                        .style()
-                        .dim()
-                        .italic()
-                        .apply_to("Skipped")
-                        .to_string();
+                    return skipped(self.presentation.style());
                 }
                 Some(AuthorAction::EnterAnother) => return String::new(),
                 _ => {}
@@ -259,14 +365,19 @@ impl cliclack::Theme for InitTheme {
         state: &cliclack::ThemeState,
         cursor: &cliclack::StringCursor,
     ) -> String {
-        if matches!(state, cliclack::ThemeState::Submit) && cursor.is_empty() {
-            let skipped = self
-                .presentation
-                .style()
-                .dim()
-                .italic()
-                .apply_to("Skipped")
-                .to_string();
+        // Cliclack passes the placeholder cursor here, not the actual empty
+        // input. Optional blank submission must not complete with its hint text.
+        let optional_answer = self
+            .question
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|context| context.optional);
+        if self.answers && !optional_answer {
+            return self.answer_input(state, cursor);
+        }
+        if matches!(state, cliclack::ThemeState::Submit) && (optional_answer || cursor.is_empty()) {
+            let skipped = skipped(self.presentation.style());
             format!("{}  {skipped}\n", self.bar_color(state).apply_to("│"))
         } else {
             let style = self.placeholder_style(state);
@@ -292,6 +403,48 @@ impl cliclack::Theme for InitTheme {
 }
 
 impl InitTheme {
+    fn answer_input(
+        &self,
+        state: &cliclack::ThemeState,
+        cursor: &cliclack::StringCursor,
+    ) -> String {
+        let style = self.presentation.style();
+        let value = match state {
+            cliclack::ThemeState::Active | cliclack::ThemeState::Error(_) => {
+                let (left, current, right) = cursor.split();
+                format!(
+                    "{}{}{}",
+                    style.apply_to(display(left)),
+                    style.clone().reverse().apply_to(display(current)),
+                    style.apply_to(display(right))
+                )
+            }
+            cliclack::ThemeState::Submit if cursor.is_empty() => {
+                if self
+                    .question
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .is_some_and(|context| context.optional)
+                {
+                    skipped(style)
+                } else {
+                    style.dim().apply_to("\"\"").to_string()
+                }
+            }
+            cliclack::ThemeState::Submit => style.dim().apply_to(display(cursor)).to_string(),
+            cliclack::ThemeState::Cancel => style
+                .dim()
+                .strikethrough()
+                .apply_to(display(cursor))
+                .to_string(),
+        };
+        format!(
+            "{}  {value}\n",
+            cliclack::Theme::bar_color(self, state).apply_to("│")
+        )
+    }
+
     fn hide_author_transition(&self, state: &cliclack::ThemeState) -> bool {
         matches!(state, cliclack::ThemeState::Submit)
             && self
@@ -307,22 +460,69 @@ pub struct GuidedSession {
     presentation: Presentation,
     cancelled: Arc<AtomicBool>,
     author: AuthorThemeState,
+    question: QuestionThemeState,
 }
 
 impl GuidedSession {
     pub fn install(presentation: Presentation) -> Self {
+        Self::install_for(presentation, false)
+    }
+
+    pub fn install_answers(presentation: Presentation) -> Self {
+        Self::install_for(presentation, true)
+    }
+
+    fn install_for(presentation: Presentation, answers: bool) -> Self {
         let cancelled = Arc::new(AtomicBool::new(false));
         let author = Arc::new(Mutex::new(None));
+        let question = Arc::new(Mutex::new(None));
         cliclack::set_theme(InitTheme {
             presentation,
             cancelled: cancelled.clone(),
             author: author.clone(),
+            answers,
+            question: question.clone(),
         });
         Self {
             presentation,
             cancelled,
             author,
+            question,
         }
+    }
+
+    pub(crate) fn question<'a>(
+        &'a self,
+        question: &hydragen::questions::PendingQuestion,
+        label: String,
+    ) -> QuestionThemeScope<'a> {
+        *self.question.lock().unwrap() = Some(QuestionDisplay {
+            label,
+            layer: display(&question.layer_name).to_string(),
+            id: (question.title() != question.id).then(|| display(&question.id).to_string()),
+            optional: question.optional(),
+            rows: vec![],
+        });
+        QuestionThemeScope(&self.question)
+    }
+
+    pub(crate) fn answer_rows(&self, rows: Vec<(String, String, AnswerAction)>) {
+        if let Some(context) = self.question.lock().unwrap().as_mut() {
+            context.rows = rows;
+        }
+    }
+
+    pub fn open_add(&self, plan: &hydragen::dependencies::AddPlan) -> io::Result<()> {
+        open_guided(&self.presentation.add_introduction(plan))
+    }
+
+    pub fn finish_add_input<T>(&self, result: io::Result<T>) -> io::Result<T> {
+        finish_operation_input(
+            result,
+            self.cancelled.load(Ordering::Relaxed),
+            InputOperation::Add,
+            || cliclack::outro_cancel(InputOperation::Add.cancellation()),
+        )
     }
 }
 
@@ -397,11 +597,8 @@ fn answer_error_message(error: InitError, optional: bool) -> String {
 }
 
 fn optional_input(field: &'static str, label: &str) -> io::Result<Option<String>> {
-    let hint = console::Style::new()
-        .for_stderr()
-        .dim()
-        .apply_to("(optional)");
-    let value = metadata_input(field, &format!("{label} {hint}"), None, true)?;
+    let label = optional_label(label, console::Style::new().for_stderr());
+    let value = metadata_input(field, &label, None, true)?;
     Ok(if value.is_empty() { None } else { Some(value) })
 }
 
@@ -500,23 +697,20 @@ fn collect_init_input_ready(
     collect()
 }
 
+/// Separate a guided session from the shell command without changing native
+/// prompt/log layout or adding spacing to compact command output.
+fn open_guided(introduction: &str) -> io::Result<()> {
+    io::stderr().write_all(b"\n")?;
+    cliclack::log::info(introduction)
+}
+
 fn collect_ready_input(
     default_name: Option<&str>,
     session: &GuidedSession,
     preparation: &Preparation,
 ) -> io::Result<InitInput> {
     let result = (|| {
-        let width = console::Term::stderr()
-            .size_checked()
-            .map(|(_, width)| usize::from(width));
-        cliclack::intro(
-            session
-                .presentation
-                .init_header(width, env!("CARGO_PKG_VERSION")),
-        )?;
-        cliclack::log::info(console::Style::new().for_stderr().dim().apply_to(
-            "Enter accepts the current selection or default; empty optional text skips.",
-        ))?;
+        open_guided("Initialise a layer")?;
         let name = metadata_input("name", "Name", default_name, false)?;
         let choices =
             author_wait::snapshot(preparation, &session.cancelled, session.presentation.basic)?;
@@ -696,17 +890,22 @@ fn collect_contact(
 }
 
 #[derive(Debug)]
-struct ReportedCancellation;
+struct ReportedCancellation(&'static str);
 
 impl std::fmt::Display for ReportedCancellation {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("Layer initialisation cancelled. No files were changed.")
+        formatter.write_str(self.0)
     }
 }
 
 impl std::error::Error for ReportedCancellation {}
 
 pub fn is_reported_cancellation(error: &(dyn std::error::Error + 'static)) -> bool {
+    if let Some(crate::diagnostics::AddCommandError::Input(source)) =
+        error.downcast_ref::<crate::diagnostics::AddCommandError>()
+    {
+        return is_reported_cancellation(source);
+    }
     error
         .downcast_ref::<io::Error>()
         .and_then(io::Error::get_ref)
@@ -716,6 +915,30 @@ pub fn is_reported_cancellation(error: &(dyn std::error::Error + 'static)) -> bo
 fn finish_input<T>(
     result: io::Result<T>,
     cancelled: bool,
+    report: impl FnOnce() -> io::Result<()>,
+) -> io::Result<T> {
+    finish_operation_input(result, cancelled, InputOperation::Init, report)
+}
+
+#[derive(Clone, Copy)]
+enum InputOperation {
+    Init,
+    Add,
+}
+
+impl InputOperation {
+    fn cancellation(self) -> &'static str {
+        match self {
+            Self::Init => "Layer initialisation cancelled. No files were changed.",
+            Self::Add => "Layer addition cancelled. No files were changed.",
+        }
+    }
+}
+
+fn finish_operation_input<T>(
+    result: io::Result<T>,
+    cancelled: bool,
+    operation: InputOperation,
     report: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<T> {
     result.map_err(|error| {
@@ -728,11 +951,22 @@ fn finish_input<T>(
             && error.get_ref().is_none()
         {
             return match report() {
-                Ok(()) => io::Error::new(io::ErrorKind::Interrupted, ReportedCancellation),
-                Err(source) => CliIoError::CancellationFeedback { source }.into_io(),
+                Ok(()) => io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    ReportedCancellation(operation.cancellation()),
+                ),
+                Err(source) => match operation {
+                    InputOperation::Init => CliIoError::CancellationFeedback { source },
+                    InputOperation::Add => CliIoError::AddCancellationFeedback { source },
+                }
+                .into_io(),
             };
         }
-        CliIoError::Input { source: error }.into_io()
+        match operation {
+            InputOperation::Init => CliIoError::Input { source: error },
+            InputOperation::Add => CliIoError::AddInput { source: error },
+        }
+        .into_io()
     })
 }
 
@@ -795,6 +1029,8 @@ mod tests {
             },
             cancelled: Arc::new(AtomicBool::new(false)),
             author: Arc::new(Mutex::new(None)),
+            answers: false,
+            question: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -945,6 +1181,214 @@ mod tests {
         let rendered = theme().format_placeholder(&ThemeState::Submit, &cursor);
         assert!(console::strip_ansi_codes(&rendered).contains("Skipped"));
         assert!(cursor.is_empty());
+    }
+
+    #[test]
+    fn answer_theme_preserves_empty_values_and_escapes_cursor_display_without_editing_it() {
+        let mut answer_theme = theme();
+        answer_theme.answers = true;
+        let cursor = StringCursor::default();
+        let submitted = answer_theme.format_placeholder(&ThemeState::Submit, &cursor);
+        assert!(submitted.contains("\"\""));
+        assert!(!submitted.contains("Skipped"));
+        for raw in ["a\x1b[2J\n\u{202e}", "\\literal", "配置 🦀"] {
+            let mut cursor = StringCursor::default();
+            cursor.extend(raw);
+            for state in [
+                ThemeState::Active,
+                ThemeState::Submit,
+                ThemeState::Cancel,
+                ThemeState::Error("Correct value".into()),
+            ] {
+                let rendered = answer_theme.format_input(&state, &cursor);
+                assert!(!rendered.contains(['\x1b', '\u{202e}']));
+                assert!(rendered.contains(&display(raw).to_string()), "{rendered:?}");
+                assert_eq!(cursor.to_string(), raw);
+            }
+        }
+        let mut init = theme();
+        init.answers = false;
+        assert!(
+            init.format_placeholder(&ThemeState::Submit, &StringCursor::default())
+                .contains("Skipped")
+        );
+    }
+
+    #[test]
+    fn question_context_is_dim_not_question_bold_or_active_selection_cyan() {
+        let mut theme = theme();
+        theme.answers = true;
+        theme.presentation.decorated = true;
+        *theme.question.lock().unwrap() = Some(QuestionDisplay {
+            label: "Which variant?".into(),
+            layer: "rules".into(),
+            id: Some("variant".into()),
+            optional: false,
+            rows: vec![],
+        });
+        for state in [
+            ThemeState::Active,
+            ThemeState::Error("Correct answer".into()),
+            ThemeState::Submit,
+            ThemeState::Cancel,
+        ] {
+            let header = theme.format_header(&state, "not parsed");
+            assert!(header.contains("\x1b[2mrules\x1b[0m"), "{header:?}");
+            assert!(header.contains("\x1b[2m · variant\x1b[0m"), "{header:?}");
+            assert!(!header.contains("\x1b[1mrules"), "{header:?}");
+            assert!(!header.contains("\x1b[36mrules"), "{header:?}");
+        }
+        let active = theme.format_header(&ThemeState::Active, "not parsed");
+        assert!(
+            active.contains("\x1b[1mWhich variant?\x1b[0m"),
+            "{active:?}"
+        );
+        let selected = theme.radio_item(&ThemeState::Active, true, "primary", "");
+        assert!(selected.contains("\x1b[36m"), "{selected:?}");
+        theme.question.lock().unwrap().as_mut().unwrap().id = None;
+        let header = theme.format_header(&ThemeState::Active, "not parsed");
+        let plain = console::strip_ansi_codes(&header);
+        assert!(plain.ends_with("\n│  rules\n"), "{plain}");
+        assert!(!plain.contains(['[', ']', '·']), "{plain}");
+    }
+
+    #[test]
+    fn question_headers_keep_title_context_and_optional_omission_scoped() {
+        let mut theme = theme();
+        theme.answers = true;
+        *theme.question.lock().unwrap() = Some(QuestionDisplay {
+            label: display("Which variant?\x1b[2J").to_string(),
+            layer: display("rules\n").to_string(),
+            id: Some(display("variant\u{202e}").to_string()),
+            optional: true,
+            rows: vec![
+                ("Skip".into(), String::new(), AnswerAction::Value(0)),
+                ("Skip".into(), "Leave unanswered".into(), AnswerAction::Skip),
+            ],
+        });
+        {
+            let _scope = QuestionThemeScope(&theme.question);
+            for state in [
+                ThemeState::Active,
+                ThemeState::Error("Correct answer".into()),
+                ThemeState::Submit,
+                ThemeState::Cancel,
+            ] {
+                let header = theme.format_header(&state, "not parsed");
+                assert!(
+                    header.contains("Which variant?\\x1b[2J (optional)"),
+                    "{header}"
+                );
+                assert!(
+                    header.contains("│  rules\\n · variant\\u{202e}"),
+                    "{header}"
+                );
+                assert!(!header.contains(['\x1b', '\u{202e}', '—']));
+            }
+            let mut hint = StringCursor::default();
+            hint.extend("Clear the field and press Enter to skip.");
+            assert!(
+                theme
+                    .format_placeholder(&ThemeState::Submit, &hint)
+                    .contains("Skipped")
+            );
+            for state in [
+                ThemeState::Active,
+                ThemeState::Error("Correct".into()),
+                ThemeState::Cancel,
+            ] {
+                assert!(!theme.format_placeholder(&state, &hint).contains("Skipped"));
+            }
+            let mut explicit = StringCursor::default();
+            explicit.extend("\"\"");
+            let completed = theme.format_input(&ThemeState::Submit, &explicit);
+            assert!(completed.contains("\"\""));
+            assert!(!completed.contains("Skipped"));
+            assert_eq!(
+                theme.radio_item(&ThemeState::Submit, true, "Skip", ""),
+                "Skip"
+            );
+            assert_eq!(
+                theme.radio_item(&ThemeState::Submit, true, "Skip", "Leave unanswered"),
+                "Skipped"
+            );
+        }
+        assert!(theme.question.lock().unwrap().is_none());
+        assert!(
+            !theme
+                .format_header(&ThemeState::Active, "Name")
+                .contains("rules")
+        );
+    }
+
+    #[test]
+    fn boolean_retry_feedback_uses_the_shared_red_error_frame_not_warning_or_command_error() {
+        let mut theme = theme();
+        theme.answers = true;
+        theme.presentation.decorated = true;
+        let message = "rules / enabled: the value must be true";
+        let rendered = theme.format_log(message, &theme.error_symbol());
+        assert!(rendered.contains("\x1b[31m✕"));
+        assert!(rendered.contains("\x1b[31m└"));
+        assert!(rendered.contains("Answer rejected"));
+        assert!(rendered.contains(message));
+        assert!(!rendered.contains("Error:"));
+        assert!(!rendered.contains('▲'));
+    }
+
+    #[test]
+    fn add_cancellation_is_reported_only_after_observed_bare_interruption_and_delivered_outro() {
+        let error = finish_operation_input::<()>(
+            Err(io::ErrorKind::Interrupted.into()),
+            true,
+            InputOperation::Add,
+            || Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Layer addition cancelled. No files were changed."
+        );
+        let wrapped = crate::diagnostics::AddCommandError::Input(error);
+        assert!(is_reported_cancellation(&wrapped));
+        for cancelled in [false, true] {
+            for error in [
+                io::Error::new(io::ErrorKind::Interrupted, "custom interruption"),
+                io::Error::from_raw_os_error(4),
+                io::ErrorKind::UnexpectedEof.into(),
+                io::ErrorKind::BrokenPipe.into(),
+            ] {
+                let error = finish_operation_input::<()>(
+                    Err(error),
+                    cancelled,
+                    InputOperation::Add,
+                    || panic!("not deliberate cancellation"),
+                )
+                .unwrap_err();
+                assert!(!is_reported_cancellation(&error));
+                let text = crate::diagnostics::error_message(&error);
+                assert!(text.contains("Could not collect layer answers"), "{text}");
+                assert!(!text.contains("initialisation"));
+                assert_eq!(text.matches("No files were changed.").count(), 1);
+            }
+        }
+        let error = finish_operation_input::<()>(
+            Err(io::ErrorKind::Interrupted.into()),
+            true,
+            InputOperation::Add,
+            || {
+                Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "cancel outro failed",
+                ))
+            },
+        )
+        .unwrap_err();
+        assert!(!is_reported_cancellation(&error));
+        let text = crate::diagnostics::error_message(&error);
+        assert!(text.contains("Layer addition was cancelled, but cancellation feedback failed."));
+        assert!(text.contains("cancel outro failed"));
+        assert_eq!(text.matches("No files were changed.").count(), 1);
     }
 
     #[test]

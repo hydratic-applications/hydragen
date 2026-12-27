@@ -102,14 +102,31 @@ useful choice over existing approaches.
    results, and errors—not only guided flows. The experience should feel
    intentionally designed, including when plain output is appropriate, without
    requiring a particular visual style.
+
+   Keep routine interaction quiet. Do not front-load generic instructions for
+   every developer to read before the first useful prompt. Make labels, defaults
+   and controls understandable on their own, and offer concise help where it is
+   needed—for example, beside an unfamiliar choice or when correcting invalid
+   input. Keep necessary safety warnings visible; reducing noise must not hide
+   meaningful consequences.
+
+   Developers should not need to manage layer manifest formatting. When a
+   successful operation creates or updates that file, Hydragen should give the
+   whole configuration one consistent, readable layout in its chosen format.
+   Existing hand-edited layout and comments are not a preservation requirement;
+   configuration values are. Formatting must not silently change an answer or
+   discard extra configuration.
+
    Errors should explain the actual known problem and a useful next action, with
    relevant context rather than unrelated rule lists. Preserve uncertainty when
    the cause is unknown, and retain useful locations, independent failures, and
    an accurate account of any work already completed.
 
-   Scale presentation to the interaction: richer openings can orient developers
-   in guided or long-running terminal sessions, while routine one-shot actions
-   should stay concise so branding does not crowd out useful results.
+   Introduce guided work with one concise sentence describing the operation,
+   such as “Add layer-a to layer-b”, rather than a logo, product/version banner or
+   generic instructions. Do not show branded openings for any command. Routine
+   one-shot actions should report their result without an extra introduction;
+   help and version remain available when explicitly requested.
 
    Keep developers moving rather than making them wait between every step. When
    preparation cannot finish before it is needed, show clear progress and keep
@@ -136,6 +153,15 @@ useful choice over existing approaches.
    dependencies and extending their content through contributions must be supported
    directly, without developers inventing their own layering rules or templates
    that generate templates.
+
+   Keep each layer's shared responsibility clear. Support expected variation
+   through deliberate choices and extension interfaces—defined ways for a consumer
+   to supply its own behaviour—rather than require repeated changes to shared
+   internals. Layers can provide these interfaces just as packages can; neither
+   approach has a blanket preference. Extensive local modification is a reason to
+   reconsider the layer's design or suitability, not a ban on intentional changes.
+   Seeing and editing the complete configuration in place can itself be a useful
+   reason to use a layer, even where native overrides are available.
 
 4. **Reuse beyond setup — Keep benefiting from improvements.** Reuse must remain
    useful as projects evolve. Keep the
@@ -257,6 +283,32 @@ relationship. Dependencies and local contributions must remain available to
 inspect during work, without requiring constant attention to how contributions
 are stored.
 
+### Questions and answers
+
+A layer can define **[questions](GLOSSARY.md#layer-question)** for supported
+variation. A consumer supplies and persists **[answers](GLOSSARY.md#layer-answer)**
+as inputs to applying that layer. Answers configure what the dependency supplies;
+they are distinct from contributions that add, modify, or delete content beyond
+that configured result. For example, an answer could select a button variant
+without requiring a local modification to the shared button definition.
+
+The prototype supports declaring questions and recording answers in layer
+manifests. When adding explicitly requested direct local dependencies, the CLI
+reuses valid saved answers and collects missing values through terminal prompts
+or the separate prompt-free `--answers` route, using inline JSON or an answer
+file. References and new answers are saved together; cancelling collection saves
+neither.
+
+Questions are required by default; source authors can explicitly make a question
+optional. Skipping an optional question records no answer, while every supplied
+value still needs to be valid. Required answers cannot be empty strings.
+
+Applying those answers to dependency content remains a future capability.
+Collection across transitive dependencies and handling later question or answer
+changes remain [open design questions](openspec/design-questions.md).
+See the [question reference](docs/layer-questions.md) for the supported formats
+and collection behaviour.
+
 ## Existing approaches
 
 Each entry states a useful case, its main tradeoff, and Hydragen's intended
@@ -289,7 +341,10 @@ abandonment; mature tools can remain useful with few changes.
     [3.9.10, 2026-10-10][prettier-reviewed-release].
 - **Hydragen's goal:** Render layer results as files and structures in the form
   their tools need, while keeping inherited content tied to its source layers.
-  Keep ordinary packages and configuration inheritance where they already work well.
+  Packages, native configuration inheritance, and layers are alternatives that can
+  also work together. Choose based on clear responsibilities, supported variation,
+  and the experience of understanding, editing, and maintaining the content—not
+  an automatic preference for one mechanism.
 
 ### Monorepos and workspaces: pnpm, Turborepo, and Nx
 
@@ -605,9 +660,17 @@ The same attention cost can arise within Hydragen itself. In an earlier CLI
 version, the project author ran `hydragen init`, then `hydragen add ../shared`,
 and found the YAML layer manifest's `name` below the newly added `dependencies`
 section. Having to look past dependencies to identify the layer disrupted the
-familiar layout created by init. Tool-written changes should make layer manifests
-consistently easy to scan across projects, without imposing one layout on
-hand-written files or rearranging a developer's existing choices.
+familiar layout created by init. More recently, after choosing YAML for `layer-b`
+and adding `../layer-a`, the developer found the saved answer written as compact
+JSON-shaped text: `"answers": {"layer-a":{"button_variant":"primary"}}`.
+Although valid YAML, this made the file less readable and did not feel like the
+chosen format.
+
+Hydragen should keep the whole layer manifest consistently easy to scan, using
+native pretty formatting rather than preserving hand-edited layout or older
+generated styles. A successful operation can correct presentation even when a
+dependency is already present. Existing answers and extra configuration retain
+their values; developers do not have to format the file themselves.
 
 Shared approaches should make matching parts familiar across projects, reducing
 time spent rediscovering setup and rebuilding that understanding. When adding a
@@ -616,6 +679,20 @@ consider whether it belongs in a layer reused as a dependency by several project
 or only in the current layer's contributions. Improvements made in the dependency
 can benefit the others. Project-specific needs must remain clear and supported;
 consistency should make work easier rather than impose unnecessary uniformity.
+
+### Supported variation without rewriting a layer
+
+An authentication layer could supply shared login behaviour while exposing an
+interface for a consumer's session store or post-login action. A supported setup
+choice could instead be a question whose answer configures the applied content.
+Both preserve a coherent shared implementation without requiring consumers to
+rewrite it for expected differences. A package can provide useful interfaces
+too; separation of concerns is not exclusive to either distribution mechanism.
+
+For a smaller example, a button layer could ask which variant to use. Consumers
+would persist different answers and receive different configured content from
+the same source. If consumers repeatedly replace most of the result, reconsider
+the supported choices, extension interfaces, or whether they share the same need.
 
 ### Intentional local changes and partially shared files
 
@@ -630,6 +707,11 @@ file produces an addition, while removing an inherited file produces a deletion
 represented by an empty deletion marker. The CLI renders the layer result into
 the workspace; the repository records the layer's contributions instead of
 committing that result again. An agent uses the same editing model.
+
+ESLint's [native composition and overrides][eslint-overrides] are another valid
+approach. The layer scenario values seeing existing settings and editing the
+complete configuration in place while keeping local differences distinguishable;
+the existence of a native override mechanism does not rule it out.
 
 A related case is adopting a layer that adds an npm package dependency and script
 to an existing `package.json`, or settings to `.gitignore` or `tsconfig.json`.
@@ -663,6 +745,7 @@ in the layer result.
 [projen-reviewed-commit]: https://github.com/projen/projen/commit/c638770dcffca28039ae7d52cba16e2f438e80d2
 [projen-reviewed-release]: https://github.com/projen/projen/releases/tag/v0.104.5
 [eslint-config]: https://eslint.org/docs/latest/extend/shareable-configs
+[eslint-overrides]: https://eslint.org/docs/latest/use/configure/configuration-files#extending-configurations
 [typescript-extends]: https://www.typescriptlang.org/tsconfig/extends.html
 [prettier-config]: https://prettier.io/docs/sharing-configurations
 [pnpm-workspaces]: https://pnpm.io/workspaces

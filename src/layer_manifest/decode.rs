@@ -9,11 +9,16 @@ use super::LayerManifestFormat;
 
 mod yaml;
 
+/// The same strict, duplicate-checking JSON decoder used for layer manifests.
+pub(crate) fn strict_json(text: &str) -> Result<Value, String> {
+    serde_json::from_str::<CheckedValue>(text)
+        .map(|value| value.0)
+        .map_err(|error| error.to_string())
+}
+
 pub(super) fn document(text: &str, format: LayerManifestFormat) -> Result<Value, String> {
     match format {
-        LayerManifestFormat::Json => serde_json::from_str::<CheckedValue>(text)
-            .map(|value| value.0)
-            .map_err(|error| error.to_string()),
+        LayerManifestFormat::Json => strict_json(text),
         LayerManifestFormat::Jsonc => jsonc(text),
         LayerManifestFormat::Yaml | LayerManifestFormat::Yml => {
             let options = serde_saphyr::options! {

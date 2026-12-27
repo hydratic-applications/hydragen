@@ -22,6 +22,12 @@ pub(crate) enum CliIoError {
     Input {
         source: io::Error,
     },
+    AddInput {
+        source: io::Error,
+    },
+    AddCancellationFeedback {
+        source: io::Error,
+    },
     CancellationFeedback {
         source: io::Error,
     },
@@ -38,6 +44,8 @@ impl CliIoError {
             Self::DirectoryName { .. } => io::ErrorKind::InvalidInput,
             Self::CurrentDirectory { source }
             | Self::Input { source }
+            | Self::AddInput { source }
+            | Self::AddCancellationFeedback { source }
             | Self::CancellationFeedback { source }
             | Self::InitCompletion { source, .. } => source.kind(),
         };
@@ -61,6 +69,8 @@ impl std::error::Error for CliIoError {
             Self::DirectoryName { .. } => None,
             Self::CurrentDirectory { source }
             | Self::Input { source }
+            | Self::AddInput { source }
+            | Self::AddCancellationFeedback { source }
             | Self::CancellationFeedback { source }
             | Self::InitCompletion { source, .. } => Some(source),
         }

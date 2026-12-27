@@ -3,18 +3,6 @@ use std::io::{self, IsTerminal};
 
 use console::Style;
 
-// The blank braille cells, including the two-cell visible inset, are intentional.
-const MOTIF: [&str; 8] = [
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⢠⣶⣿⣿⣶⡄⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⣿⣿⡁⠈⠻⣿⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠘⠿⣿⣦⢀⣴⣄⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠙⠟⠁⠻⣿⣶⡄⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⣿⣦⡀⢈⣿⣿⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠘⠿⣿⣿⠿⠃⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-];
-
 pub fn ci_enabled(value: Option<&OsStr>) -> bool {
     value.is_some_and(|value| {
         let value = value.to_string_lossy();
@@ -73,39 +61,26 @@ impl Presentation {
         Style::new().force_styling(self.decorated)
     }
 
-    pub fn init_header(self, width: Option<usize>, version: &str) -> String {
-        let identity = format!(
-            "{}  {}",
-            self.style().bold().apply_to("Hydragen"),
-            self.style().dim().apply_to(format!("v{version}"))
-        );
-        let operation = self.style().cyan().bold().apply_to("INIT").to_string();
-        let description = "Initialise a layer";
-        let text = [identity, operation, description.to_owned()];
-        let needed = 17
-            + text
-                .iter()
-                .map(|line| console::measure_text_width(line))
-                .max()
-                .unwrap_or(0);
-        if self.basic || width.is_none_or(|width| width < needed) {
-            return format!("{}\n\n{}\n{}\n", text[0], text[1], text[2]);
-        }
-        let mut header = String::new();
-        for (row, motif) in MOTIF.iter().enumerate() {
-            header.push_str(&self.style().cyan().apply_to(motif).to_string());
-            if let Some(line) = match row {
-                2 => Some(&text[0]),
-                4 => Some(&text[1]),
-                5 => Some(&text[2]),
-                _ => None,
-            } {
-                header.push(' ');
-                header.push_str(line);
-            }
-            header.push('\n');
-        }
-        header
+    pub fn add_introduction(self, plan: &hydragen::dependencies::AddPlan) -> String {
+        let names: Vec<_> = plan
+            .requested_sources()
+            .iter()
+            .map(|source| {
+                self.style()
+                    .bold()
+                    .apply_to(hydragen::diagnostic_text::display(&source.dependency.name))
+                    .to_string()
+            })
+            .collect();
+        format!(
+            "Add {} to {}",
+            names.join(", "),
+            self.style()
+                .bold()
+                .apply_to(hydragen::diagnostic_text::display(
+                    &plan.current().metadata.name
+                ))
+        )
     }
 
     pub fn success(self, filename: &str) -> String {
@@ -148,7 +123,93 @@ impl Presentation {
         output
     }
 
-    /// A successfully completed add can have a neutral, informational no-op result.
+    /// Completion reflects committed bytes separately from semantic additions.
+    pub fn add_completion(
+        self,
+        plan: &hydragen::dependencies::AddPlan,
+        answers: &hydragen::questions::AnswerAdditions,
+        state: crate::diagnostics::AddCompletionState,
+    ) -> String {
+        use hydragen::questions::ChangeKind;
+        let changes = answers.changes(plan);
+        if state == crate::diagnostics::AddCompletionState::Updated
+            && changes.kind == ChangeKind::Unchanged
+        {
+            let green = self.style().green();
+            return format!(
+                "{}{}{}\n",
+                green.apply_to(if self.decorated {
+                    "✓ Formatted layer manifest for "
+                } else {
+                    "Formatted layer manifest for "
+                }),
+                green.clone().bold().apply_to(&plan.current().metadata.name),
+                green.apply_to(".")
+            );
+        }
+        if changes.new_answers == 0 {
+            return self.add_success(plan);
+        }
+        let destination = &plan.current().metadata.name;
+        let saved = answers.saved_layers();
+        let green = self.style().green();
+        if changes.kind == ChangeKind::AnswersOnly && plan.requested_sources().len() == 1 {
+            return format!(
+                "{}{}{}{}{}\n",
+                green.apply_to(if self.decorated {
+                    "✓ Saved answers for "
+                } else {
+                    "Saved answers for "
+                }),
+                green.clone().bold().apply_to(saved[0]),
+                green.apply_to(" in "),
+                green.clone().bold().apply_to(destination),
+                green.apply_to(".")
+            );
+        }
+        let mut output = if changes.kind == ChangeKind::AnswersOnly {
+            let prefix = if self.decorated {
+                "✓ Dependencies updated for "
+            } else {
+                "Dependencies updated for "
+            };
+            let mut output = format!(
+                "{}{}{}",
+                green.apply_to(prefix),
+                green.clone().bold().apply_to(destination),
+                green.apply_to(".")
+            );
+            let names: Vec<_> = plan
+                .already_present()
+                .iter()
+                .map(|entry| entry.name.as_str())
+                .collect();
+            self.add_group(&mut output, "Already present", &names);
+            output
+        } else {
+            // Actual dependency additions already use the green legacy layout.
+            self.add_success(plan).trim_end_matches('\n').to_owned()
+        };
+        self.add_group(&mut output, "Answers saved", &saved);
+        output.push('\n');
+        output
+    }
+
+    fn add_group(self, output: &mut String, label: &str, names: &[&str]) {
+        if names.is_empty() {
+            return;
+        }
+        output.push_str(&format!(
+            "\n\n{} {}",
+            self.style().bold().apply_to(label),
+            self.style().dim().apply_to(format!("({})", names.len()))
+        ));
+        for name in names {
+            output.push_str("\n  ");
+            output.push_str(name);
+        }
+    }
+
     pub fn add_success(self, plan: &hydragen::dependencies::AddPlan) -> String {
         let name = &plan.current().metadata.name;
         let (symbol, headline_style) = if plan.is_noop() {
@@ -297,6 +358,34 @@ mod tests {
     }
 
     #[test]
+    fn add_introductions_use_verified_deduplicated_requests_not_paths_or_unrequested_layers() {
+        for decorated in [false, true] {
+            for (requested, expected) in [
+                (
+                    vec!["../rules", "../rules/./"],
+                    "Add @example/rules to @example/app",
+                ),
+                (
+                    vec!["../tooling", "../rules"],
+                    "Add @example/tooling, @example/rules to @example/app",
+                ),
+            ] {
+                let plan = add_plan(&["../other"], &requested);
+                let introduction = presentation(decorated).add_introduction(&plan);
+                assert_eq!(console::strip_ansi_codes(&introduction), expected);
+                assert!(!introduction.contains("Hydragen"));
+                assert!(!introduction.contains("../"));
+                assert!(!introduction.contains("other"));
+            }
+            let repeat = add_plan(&["../rules"], &["../rules"]);
+            assert_eq!(
+                console::strip_ansi_codes(&presentation(decorated).add_introduction(&repeat)),
+                "Add @example/rules to @example/app"
+            );
+        }
+    }
+
+    #[test]
     fn single_add_results_use_verified_names_and_effective_outcome_cardinality() {
         for existing in [&[][..], &["../other"][..]] {
             for requested in [
@@ -404,6 +493,124 @@ mod tests {
     }
 
     #[test]
+    fn actual_write_state_distinguishes_formatting_from_semantically_identical_noop() {
+        use crate::diagnostics::AddCompletionState;
+        let plan = add_plan(&["../rules"], &["../rules", "../rules/./"]);
+        let questions = hydragen::questions::prepare_questions(&plan).unwrap();
+        let answers = questions
+            .complete(&hydragen::questions::SuppliedAnswers::empty())
+            .unwrap();
+        assert_eq!(
+            answers.changes(&plan).kind,
+            hydragen::questions::ChangeKind::Unchanged
+        );
+        for (state, expected, symbol) in [
+            (
+                AddCompletionState::Updated,
+                "Formatted layer manifest for @example/app.\n",
+                "✓",
+            ),
+            (
+                AddCompletionState::Unchanged,
+                "No changes needed: @example/rules is already a dependency of @example/app.\n",
+                "ℹ",
+            ),
+        ] {
+            assert_eq!(
+                presentation(false).add_completion(&plan, &answers, state),
+                expected
+            );
+            let styled = presentation(true).add_completion(&plan, &answers, state);
+            assert_eq!(
+                console::strip_ansi_codes(&styled),
+                format!("{symbol} {expected}")
+            );
+            let style = presentation(true).style();
+            let style = match state {
+                AddCompletionState::Updated => style.green(),
+                AddCompletionState::Unchanged => style.blue(),
+            };
+            assert!(styled.contains(&style.bold().apply_to("@example/app").to_string()));
+        }
+    }
+
+    #[test]
+    fn answer_only_and_combined_completions_are_green_without_exposing_payloads() {
+        for repeat in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let app = root.path().join("app");
+            let rules = root.path().join("rules");
+            std::fs::create_dir(&app).unwrap();
+            std::fs::create_dir(&rules).unwrap();
+            std::fs::write(
+                rules.join("layer.json"),
+                r#"{"name":"rules","questions":{"q":true}}"#,
+            )
+            .unwrap();
+            std::fs::write(
+                app.join("layer.json"),
+                if repeat {
+                    r#"{"name":"app","dependencies":["../rules"]}"#
+                } else {
+                    r#"{"name":"app"}"#
+                },
+            )
+            .unwrap();
+            let plan = hydragen::dependencies::prepare_add(&app, &["../rules".into()]).unwrap();
+            let questions = hydragen::questions::prepare_questions(&plan).unwrap();
+            let supplied = hydragen::questions::SuppliedAnswers::from_value(
+                serde_json::json!({"rules":{"q":"payload-not-in-completion"}}),
+                None,
+            )
+            .unwrap();
+            let answers = questions.complete(&supplied).unwrap();
+            let expected = if repeat {
+                "Saved answers for rules in app.\n"
+            } else {
+                "Added rules to app.\n\nAnswers saved (1)\n  rules\n"
+            };
+            assert_eq!(
+                presentation(false).add_completion(
+                    &plan,
+                    &answers,
+                    crate::diagnostics::AddCompletionState::Updated,
+                ),
+                expected
+            );
+            let styled = presentation(true).add_completion(
+                &plan,
+                &answers,
+                crate::diagnostics::AddCompletionState::Updated,
+            );
+            assert_eq!(console::strip_ansi_codes(&styled), format!("✓ {expected}"));
+            assert!(!styled.contains("\x1b[34m"));
+            assert!(!styled.contains("payload"));
+            assert!(
+                styled.contains(
+                    &presentation(true)
+                        .style()
+                        .green()
+                        .bold()
+                        .apply_to("app")
+                        .to_string()
+                )
+            );
+            if repeat {
+                assert!(
+                    styled.contains(
+                        &presentation(true)
+                            .style()
+                            .green()
+                            .bold()
+                            .apply_to("rules")
+                            .to_string()
+                    )
+                );
+            }
+        }
+    }
+
+    #[test]
     fn decoration_requires_every_terminal_and_respects_explicit_disables() {
         for mask in 0..8 {
             for (ci, ci_on) in [
@@ -437,78 +644,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn motif_and_text_preserve_the_selected_grid() {
-        assert!(MOTIF.iter().all(|row| row.chars().count() == 16));
-        let header = presentation(false).init_header(Some(80), "12.34.56");
-        let rows = header.lines().collect::<Vec<_>>();
-        assert_eq!(rows.len(), 8);
-        for (index, row) in rows.iter().enumerate() {
-            assert!(row.starts_with(MOTIF[index]));
-        }
-        assert_eq!(rows[2], format!("{} Hydragen  v12.34.56", MOTIF[2]));
-        assert_eq!(rows[4], format!("{} INIT", MOTIF[4]));
-        assert_eq!(rows[5], format!("{} Initialise a layer", MOTIF[5]));
-    }
-
-    #[test]
-    fn motif_preserves_visible_bounds_and_rotational_symmetry() {
-        let offsets = [
-            (0, 0),
-            (0, 1),
-            (0, 2),
-            (1, 0),
-            (1, 1),
-            (1, 2),
-            (0, 3),
-            (1, 3),
-        ];
-        let mut dots = Vec::new();
-        for (row, cells) in MOTIF.iter().enumerate() {
-            for (column, cell) in cells.chars().enumerate() {
-                let bits = cell as u32 - 0x2800;
-                for (bit, (x, y)) in offsets.iter().enumerate() {
-                    if bits & (1 << bit) != 0 {
-                        dots.push((column * 2 + x, row * 4 + y));
-                    }
-                }
-            }
-        }
-        assert_eq!(dots.iter().map(|(x, _)| *x).min(), Some(4));
-        assert_eq!(dots.iter().map(|(x, _)| *x).max(), Some(27));
-        assert_eq!(dots.iter().map(|(_, y)| *y).min(), Some(4));
-        assert_eq!(dots.iter().map(|(_, y)| *y).max(), Some(27));
-        for (x, y) in &dots {
-            assert!(dots.contains(&(31 - x, 31 - y)));
-        }
-    }
-
-    #[test]
-    fn header_fit_uses_actual_visible_version_and_conservative_fallbacks() {
-        let policy = presentation(true);
-        let version = "1.2.3-a-very-long-version";
-        let full = policy.init_header(Some(100), version);
-        let needed = full.lines().map(console::measure_text_width).max().unwrap();
-        assert!(policy.init_header(Some(needed), version).contains(MOTIF[1]));
-        for width in [None, Some(needed - 1)] {
-            let fallback = policy.init_header(width, version);
-            assert!(!fallback.contains('⠀'));
-            assert!(
-                console::strip_ansi_codes(&fallback).contains(&format!("Hydragen  v{version}"))
-            );
-        }
-        assert!(
-            !Presentation {
-                basic: true,
-                ..policy
-            }
-            .init_header(Some(100), version)
-            .contains('⠀')
-        );
-        let description = full.lines().nth(5).unwrap().split_once(' ').unwrap().1;
-        assert_eq!(description, "Initialise a layer");
     }
 
     #[test]

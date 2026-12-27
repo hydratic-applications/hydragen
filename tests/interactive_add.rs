@@ -82,7 +82,7 @@ fn terminal_alias_noop_preserves_stored_reference_inode_mtime_and_symlink_target
     symlink(&target, rules.join("layer.yaml")).unwrap();
     symlink(&rules, fixture.root.path().join("rules-link")).unwrap();
     let path = fixture.app.join("layer.yaml");
-    let original = "name: app\ndependencies: [../rules-link]\n";
+    let original = "name: app\ndependencies:\n  - ../rules-link\n";
     fs::write(&path, original).unwrap();
     let before = fs::metadata(&path).unwrap();
     let target_before = fs::metadata(&target).unwrap();
@@ -133,6 +133,79 @@ fn terminal_alias_noop_preserves_stored_reference_inode_mtime_and_symlink_target
 struct Fixture {
     root: tempfile::TempDir,
     app: PathBuf,
+}
+
+#[test]
+fn formatting_only_terminal_result_is_green_then_canonical_repeat_is_blue() {
+    use std::os::unix::fs::MetadataExt;
+    for width in [40, 80] {
+        for no_color in [false, true] {
+            let fixture = Fixture::new();
+            fixture.layer("rules", "rules");
+            let path = fixture.app.join("layer.yaml");
+            fs::write(
+                &path,
+                "# authored\r\nname: app\r\ndependencies: [../rules]\r\n",
+            )
+            .unwrap();
+            for formatted in [true, false] {
+                let before = fs::metadata(&path).unwrap();
+                let output = fixture.run(
+                    &["add", "../rules", "--answers", "{}"],
+                    Settings {
+                        width,
+                        environment: if no_color { &[("NO_COLOR", "1")] } else { &[] },
+                        ..Settings::default()
+                    },
+                );
+                assert!(output.status.success(), "{}", output.plain());
+                let message = if formatted {
+                    "Formatted layer manifest for app.\n"
+                } else {
+                    "No changes needed: rules is already a dependency of app.\n"
+                };
+                assert_eq!(
+                    output.plain(),
+                    if no_color {
+                        message.to_owned()
+                    } else {
+                        format!("{} {message}", if formatted { "✓" } else { "ℹ" })
+                    }
+                );
+                if no_color {
+                    assert!(!output.raw.contains('\x1b'));
+                } else {
+                    let style = console::Style::new().force_styling(true);
+                    let style = if formatted {
+                        style.green()
+                    } else {
+                        style.blue()
+                    };
+                    assert!(
+                        output
+                            .raw
+                            .contains(&style.bold().apply_to("app").to_string())
+                    );
+                }
+                assert_eq!(
+                    fs::read_to_string(&path).unwrap(),
+                    "name: app\ndependencies:\n  - ../rules\n"
+                );
+                let after = fs::metadata(&path).unwrap();
+                if formatted {
+                    assert_ne!(after.ino(), before.ino());
+                } else {
+                    assert_eq!(after.ino(), before.ino());
+                    assert_eq!(after.modified().unwrap(), before.modified().unwrap());
+                }
+                assert_eq!(
+                    fs::read_to_string(fixture.root.path().join("rules/layer.yaml")).unwrap(),
+                    "name: \"rules\"\n"
+                );
+                assert_eq!(fs::read_dir(&fixture.app).unwrap().count(), 1);
+            }
+        }
+    }
 }
 
 impl Fixture {
@@ -308,7 +381,7 @@ fn two_effective_results_at_review_widths_keep_grouping_including_one_added_one_
                 ),
                 (
                     "present",
-                    "[../rules, ../tooling, ../unrequested]",
+                    "\n  - ../rules\n  - ../tooling\n  - ../unrequested",
                     "No changes needed for app.\n\nAlready present (2)\n  tooling\n  rules\n",
                 ),
                 (
@@ -323,7 +396,10 @@ fn two_effective_results_at_review_widths_keep_grouping_including_one_added_one_
                 }
                 fs::write(
                     fixture.app.join("layer.yaml"),
-                    format!("name: app\ndependencies: {existing}\n"),
+                    format!(
+                        "name: app\ndependencies:{}{existing}\n",
+                        if existing.starts_with('\n') { "" } else { " " }
+                    ),
                 )
                 .unwrap();
                 let output = fixture.run(
@@ -446,7 +522,7 @@ fn grouped_noop_info_obeys_plain_controls_without_writes_or_stderr_output() {
     fixture.layer("rules", "rules");
     fixture.layer("tooling", "tooling");
     let path = fixture.app.join("layer.yaml");
-    let original = "name: app\ndependencies: [../rules, ../tooling]\n";
+    let original = "name: app\ndependencies:\n  - ../rules\n  - ../tooling\n";
     fs::write(&path, original).unwrap();
     let before = fs::metadata(&path).unwrap();
     let expected = "No changes needed for app.\n\nAlready present (2)\n  tooling\n  rules\n";

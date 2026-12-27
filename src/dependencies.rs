@@ -76,9 +76,21 @@ pub struct AddPlan {
     added: Vec<DeclaredDependency>,
     already_present: Vec<DeclaredDependency>,
     discoveries: Vec<LayerManifestDiscovery>,
+    requested_sources: Vec<RequestedSource>,
+}
+
+/// Frozen, deduplicated explicit requests, independently of completion groups.
+#[derive(Debug)]
+pub struct RequestedSource {
+    pub dependency: DeclaredDependency,
+    pub argument_origin: SourceOrigin,
+    pub layer: Arc<LoadedLayerManifest>,
 }
 
 impl AddPlan {
+    pub fn requested_sources(&self) -> &[RequestedSource] {
+        &self.requested_sources
+    }
     pub fn current(&self) -> &LoadedLayerManifest {
         &self.current
     }
@@ -525,6 +537,8 @@ pub fn prepare_add(invocation: &Path, sources: &[String]) -> Result<AddPlan, Add
     let mut added = Vec::new();
     let mut already_present = Vec::new();
     let mut reported_present = HashSet::new();
+    let mut requested_sources = Vec::new();
+    let mut requested_names = HashSet::new();
     for (index, reference) in sources.iter().enumerate() {
         let origin = SourceOrigin::Argument {
             index,
@@ -547,6 +561,21 @@ pub fn prepare_add(invocation: &Path, sources: &[String]) -> Result<AddPlan, Add
                 continue;
             }
         };
+        if requested_names.insert(entry.name.clone()) {
+            let DependencySource::Local { directory: target } = &entry.source else {
+                unreachable!("published additions are refused above");
+            };
+            // `local` loaded this identity successfully. Reuse its exact Arc,
+            // not a second filesystem read after verification.
+            let loaded = cache
+                .load(target)
+                .expect("successful local request is cached");
+            requested_sources.push(RequestedSource {
+                dependency: entry.clone(),
+                argument_origin: origin.clone(),
+                layer: loaded,
+            });
+        }
         if let Some(previous) = claims.get(&entry.name) {
             let incoming = NameClaim::dependency(&entry);
             if previous.origin != SourceOrigin::Current && previous.directory == incoming.directory
@@ -590,6 +619,7 @@ pub fn prepare_add(invocation: &Path, sources: &[String]) -> Result<AddPlan, Add
         added,
         already_present,
         discoveries: cache.discoveries,
+        requested_sources,
     })
 }
 
