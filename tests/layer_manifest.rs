@@ -14,7 +14,21 @@ fn read(format: Format, text: impl AsRef<[u8]>) -> Result<LoadedLayerManifest, L
 }
 
 fn reject(format: Format, text: impl AsRef<[u8]>) -> String {
-    let error = read(format, text.as_ref()).unwrap_err().to_string();
+    rejection_message(format, read(format, text.as_ref()).unwrap_err())
+}
+
+fn reject_decode(format: Format, text: impl AsRef<[u8]>) -> String {
+    let error = read(format, text.as_ref()).unwrap_err();
+    assert!(
+        matches!(&error, LayerManifestError::Decode { format: actual, message, .. }
+            if *actual == format && !message.is_empty()),
+        "expected a {format} decoder failure, got {error:?}"
+    );
+    rejection_message(format, error)
+}
+
+fn rejection_message(format: Format, error: LayerManifestError) -> String {
+    let error = error.to_string();
     assert!(error.contains(format.filename()), "{error}");
     assert!(error.contains("layer manifest"), "{error}");
     error
@@ -170,13 +184,29 @@ fn missing_layer_manifest_error_names_directory_and_every_supported_file() {
 
 #[test]
 fn selection_errors_never_fall_back_and_leave_discovery_available() {
-    for invalid in ["name: [", "name: null", "name: '  '"] {
+    for (invalid, decoder_failure) in [
+        ("hydragen: =0.1.0\nname: [", true),
+        ("name: null\nhydragen: =0.1.0", false),
+        ("name: '  '\nhydragen: =0.1.0", false),
+    ] {
         let directory = tempfile::tempdir().unwrap();
         fs::write(directory.path().join("layer.yaml"), invalid).unwrap();
-        fs::write(directory.path().join("layer.json"), r#"{"name":"lower"}"#).unwrap();
+        fs::write(
+            directory.path().join("layer.json"),
+            r#"{"name":"lower","hydragen":"=0.1.0"}"#,
+        )
+        .unwrap();
         let discovery = discover(directory.path()).unwrap();
-        let error = discovery.load().unwrap_err().to_string();
-        assert!(error.contains("layer.yaml"));
+        let error = discovery.load().unwrap_err();
+        assert!(
+            if decoder_failure {
+                matches!(error, LayerManifestError::Decode { .. })
+            } else {
+                matches!(error, LayerManifestError::Metadata { .. })
+            },
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("layer.yaml"));
         assert_eq!(discovery.candidates.len(), 2);
         assert_eq!(discovery.selected().unwrap().format, Format::Yaml);
         assert_eq!(
@@ -190,8 +220,12 @@ fn selection_errors_never_fall_back_and_leave_discovery_available() {
 fn selected_disappearance_is_an_error_not_new_selection() {
     let directory = tempfile::tempdir().unwrap();
     let selected = directory.path().join("layer.yaml");
-    fs::write(&selected, "name: selected").unwrap();
-    fs::write(directory.path().join("layer.json"), r#"{"name":"lower"}"#).unwrap();
+    fs::write(&selected, "name: selected\nhydragen: =0.1.0").unwrap();
+    fs::write(
+        directory.path().join("layer.json"),
+        r#"{"name":"lower","hydragen":"=0.1.0"}"#,
+    )
+    .unwrap();
     let discovery = discover(directory.path()).unwrap();
     fs::remove_file(&selected).unwrap();
     assert!(
@@ -243,7 +277,11 @@ fn nonregular_selected_and_lower_priority_paths_are_never_read() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("layer.yaml");
     let _socket = UnixListener::bind(&path).unwrap();
-    fs::write(directory.path().join("layer.json"), r#"{"name":"lower"}"#).unwrap();
+    fs::write(
+        directory.path().join("layer.json"),
+        r#"{"name":"lower","hydragen":"=0.1.0"}"#,
+    )
+    .unwrap();
     let discovery = discover(directory.path()).unwrap();
     assert!(
         matches!(discovery.load(), Err(LayerManifestError::NotRegular { path: rejected }) if rejected == path)
@@ -252,7 +290,11 @@ fn nonregular_selected_and_lower_priority_paths_are_never_read() {
 
     // Conversely, a lower-priority socket cannot affect selected-only loading.
     let other = tempfile::tempdir().unwrap();
-    fs::write(other.path().join("layer.yaml"), "name: selected").unwrap();
+    fs::write(
+        other.path().join("layer.yaml"),
+        "name: selected\nhydragen: =0.1.0",
+    )
+    .unwrap();
     let _lower = UnixListener::bind(other.path().join("layer.json")).unwrap();
     assert_eq!(
         discover(other.path())
@@ -322,7 +364,11 @@ fn unreadable_or_nonfile_selected_paths_do_not_fall_back() {
             "loop" => symlink("layer.yaml", &path).unwrap(),
             _ => unreachable!(),
         }
-        fs::write(directory.path().join("layer.json"), r#"{"name":"lower"}"#).unwrap();
+        fs::write(
+            directory.path().join("layer.json"),
+            r#"{"name":"lower","hydragen":"=0.1.0"}"#,
+        )
+        .unwrap();
         let discovery = discover(directory.path()).unwrap();
         assert!(discovery.has_duplicates());
         assert!(
@@ -339,11 +385,11 @@ fn unreadable_or_nonfile_selected_paths_do_not_fall_back() {
 #[test]
 fn common_metadata_validation_distinguishes_absent_null_and_wrong_types() {
     assert_eq!(
-        validate_document(&json!({"name": "example"})).unwrap(),
+        validate_document(&json!({"name": "example", "hydragen":"=0.1.0"})).unwrap(),
         metadata()
     );
     assert!(matches!(
-        validate_document(&json!({})),
+        validate_document(&json!({"hydragen":"=0.1.0"})),
         Err(MetadataError::MissingField { field: "name" })
     ));
     for value in [
@@ -356,7 +402,7 @@ fn common_metadata_validation_distinguishes_absent_null_and_wrong_types() {
         json!(" \t\n\u{a0}\u{2003}"),
     ] {
         for field in ["name", "author", "description"] {
-            let mut document = json!({"name":"example"});
+            let mut document = json!({"name":"example", "hydragen":"=0.1.0"});
             document[field] = value.clone();
             assert!(validate_document(&document).is_err(), "{document}");
         }
@@ -379,31 +425,31 @@ fn common_metadata_validation_distinguishes_absent_null_and_wrong_types() {
 fn file_metadata_rules_are_the_same_for_every_format() {
     for format in Format::ALL {
         let valid = if format == Format::Toml {
-            "name = 'example'"
+            "name = 'example'\nhydragen = '=0.1.0'"
         } else {
-            r#"{"name":"example"}"#
+            r#"{"name":"example","hydragen":"=0.1.0"}"#
         };
         assert_eq!(read(format, valid).unwrap().metadata, metadata());
         for field in ["name", "author", "description"] {
             for value in ["true", "123", "[]", "{}", "''", "'  '"] {
                 let text = if format == Format::Toml {
                     if field == "name" {
-                        format!("name = {value}")
+                        format!("hydragen = '=0.1.0'\nname = {value}")
                     } else {
-                        format!("name = 'example'\n{field} = {value}")
+                        format!("name = 'example'\nhydragen = '=0.1.0'\n{field} = {value}")
                     }
                 } else if matches!(format, Format::Yaml | Format::Yml) {
                     if field == "name" {
-                        format!("name: {value}")
+                        format!("hydragen: =0.1.0\nname: {value}")
                     } else {
-                        format!("name: example\n{field}: {value}")
+                        format!("name: example\nhydragen: =0.1.0\n{field}: {value}")
                     }
                 } else {
                     let value = value.replace('\'', "\"");
                     if field == "name" {
-                        format!(r#"{{"name":{value}}}"#)
+                        format!(r#"{{"hydragen":"=0.1.0","name":{value}}}"#)
                     } else {
-                        format!(r#"{{"name":"example","{field}":{value}}}"#)
+                        format!(r#"{{"name":"example","hydragen":"=0.1.0","{field}":{value}}}"#)
                     }
                 };
                 reject(format, text);
@@ -411,7 +457,7 @@ fn file_metadata_rules_are_the_same_for_every_format() {
         }
         if format != Format::Toml {
             for field in ["name", "author", "description"] {
-                let mut document = json!({"name":"example"});
+                let mut document = json!({"name":"example","hydragen":"=0.1.0"});
                 document[field] = Value::Null;
                 if field == "author" {
                     let Err(LayerManifestError::Metadata {
@@ -446,21 +492,21 @@ fn file_metadata_rules_are_the_same_for_every_format() {
 #[test]
 fn jsonc_accepts_only_comments_and_trailing_commas_beyond_json() {
     let text = r#"// before
-    {"name": "example", "description": "https://example.test/*literal*/", /* middle */ "extra": [1, true, null,],} // after"#;
+    {"name": "example", "hydragen":"=0.1.0", "description": "https://example.test/*literal*/", /* middle */ "extra": [1, true, null,],} // after"#;
     let loaded = read(Format::Jsonc, text).unwrap();
     assert_eq!(
         loaded.metadata.description.as_deref(),
         Some("https://example.test/*literal*/")
     );
     assert_eq!(loaded.document["extra"], json!([1, true, null]));
-    reject(Format::Json, text);
+    reject_decode(Format::Json, text);
     for text in [
-        r#"{"name":"x",}"#,
-        "// comment\n{\"name\":\"x\"}",
-        r#"{"name":"x","x":[1,]}"#,
+        r#"{"name":"x","hydragen":"=0.1.0",}"#,
+        "// comment\n{\"name\":\"x\",\"hydragen\":\"=0.1.0\"}",
+        r#"{"name":"x","hydragen":"=0.1.0","x":[1,]}"#,
     ] {
         assert!(read(Format::Jsonc, text).is_ok());
-        reject(Format::Json, text);
+        reject_decode(Format::Json, text);
     }
 }
 
@@ -468,33 +514,33 @@ fn jsonc_accepts_only_comments_and_trailing_commas_beyond_json() {
 fn json_and_jsonc_reject_disabled_json5_syntax_and_invalid_numbers() {
     for format in [Format::Json, Format::Jsonc] {
         for text in [
-            "{name: \"x\"}",
-            "{'name':'x'}",
-            r#"{"name":"x" "extra":1}"#,
-            r#"{"name":"x","extra":[1 2]}"#,
-            r#"{"name":"x","extra":0x10}"#,
-            r#"{"name":"x","extra":+1}"#,
-            r#"{"name":"x","extra":.5}"#,
-            r#"{"name":"x","extra":5.}"#,
-            r#"{"name":"x","extra":Infinity}"#,
-            r#"{"name":"x","extra":-Infinity}"#,
-            r#"{"name":"x","extra":NaN}"#,
-            r#"{"name":"\x41"}"#,
-            r#"{"name":"\v"}"#,
-            "{\"name\":\"line\\\ncontinuation\"}",
-            r#"{"name":"x","extra":01}"#,
-            r#"{"name":"x","extra":1e999}"#,
-            r#"{"name":"x","extra":1e}"#,
-            "{\"name\":\"raw\nnewline\"}",
-            "{\"name\":\"raw\ttab\"}",
-            "{\"name\":\"raw\u{0000}control\"}",
-            "{\"name\":\"raw\u{001f}control\"}",
-            "{\"name\":\"x\",\"raw\nkey\":1}",
-            "\u{000b}{\"name\":\"x\"}",
-            "{\"name\":\u{00a0}\"x\"}",
-            "{\"name\":\"x\"}\u{000c}",
+            r#"{"hydragen":"=0.1.0",name: "x"}"#,
+            r#"{"hydragen":"=0.1.0",'name':'x'}"#,
+            r#"{"hydragen":"=0.1.0","name":"x" "extra":1}"#,
+            r#"{"hydragen":"=0.1.0","name":"x","extra":[1 2]}"#,
+            r#"{"hydragen":"=0.1.0","name":"x","extra":0x10}"#,
+            r#"{"hydragen":"=0.1.0","name":"x","extra":+1}"#,
+            r#"{"hydragen":"=0.1.0","name":"x","extra":.5}"#,
+            r#"{"hydragen":"=0.1.0","name":"x","extra":5.}"#,
+            r#"{"hydragen":"=0.1.0","name":"x","extra":Infinity}"#,
+            r#"{"hydragen":"=0.1.0","name":"x","extra":-Infinity}"#,
+            r#"{"hydragen":"=0.1.0","name":"x","extra":NaN}"#,
+            r#"{"hydragen":"=0.1.0","name":"\x41"}"#,
+            r#"{"hydragen":"=0.1.0","name":"\v"}"#,
+            "{\"hydragen\":\"=0.1.0\",\"name\":\"line\\\ncontinuation\"}",
+            r#"{"hydragen":"=0.1.0","name":"x","extra":01}"#,
+            r#"{"hydragen":"=0.1.0","name":"x","extra":1e999}"#,
+            r#"{"hydragen":"=0.1.0","name":"x","extra":1e}"#,
+            "{\"hydragen\":\"=0.1.0\",\"name\":\"raw\nnewline\"}",
+            "{\"hydragen\":\"=0.1.0\",\"name\":\"raw\ttab\"}",
+            "{\"hydragen\":\"=0.1.0\",\"name\":\"raw\u{0000}control\"}",
+            "{\"hydragen\":\"=0.1.0\",\"name\":\"raw\u{001f}control\"}",
+            "{\"hydragen\":\"=0.1.0\",\"name\":\"x\",\"raw\nkey\":1}",
+            "\u{000b}{\"hydragen\":\"=0.1.0\",\"name\":\"x\"}",
+            "{\"hydragen\":\"=0.1.0\",\"name\":\u{00a0}\"x\"}",
+            "{\"hydragen\":\"=0.1.0\",\"name\":\"x\"}\u{000c}",
         ] {
-            reject(format, text);
+            reject_decode(format, text);
         }
     }
 }
@@ -502,7 +548,7 @@ fn json_and_jsonc_reject_disabled_json5_syntax_and_invalid_numbers() {
 #[test]
 fn json_numbers_preserve_integer_precision_and_finite_values() {
     for format in [Format::Json, Format::Jsonc] {
-        let loaded = read(format, r#"{"name":"x","values":[9007199254740993,18446744073709551615,-9223372036854775808,1.5,1e10]}"#).unwrap();
+        let loaded = read(format, r#"{"name":"x","hydragen":"=0.1.0","values":[9007199254740993,18446744073709551615,-9223372036854775808,1.5,1e10]}"#).unwrap();
         assert_eq!(
             loaded.document["values"][0].as_u64(),
             Some(9_007_199_254_740_993)
@@ -518,14 +564,14 @@ fn json_numbers_preserve_integer_precision_and_finite_values() {
 fn json_decoded_duplicates_are_rejected_at_every_depth() {
     for format in [Format::Json, Format::Jsonc] {
         for text in [
-            r#"{"name":"a","name":"b"}"#,
-            r#"{"name":"x","other":1,"other":2}"#,
-            r#"{"name":"x","other":{"x":1,"x":2}}"#,
-            r#"{"name":"x","other":[{"x":1,"\u0078":2}]}"#,
-            r#"{"name":"x","\u006eame":"y"}"#,
-            r#"{"name":"x","😀":1,"\ud83d\ude00":2}"#,
+            r#"{"hydragen":"=0.1.0","name":"a","name":"b"}"#,
+            r#"{"hydragen":"=0.1.0","name":"x","other":1,"other":2}"#,
+            r#"{"hydragen":"=0.1.0","name":"x","other":{"x":1,"x":2}}"#,
+            r#"{"hydragen":"=0.1.0","name":"x","other":[{"x":1,"\u0078":2}]}"#,
+            r#"{"hydragen":"=0.1.0","name":"x","\u006eame":"y"}"#,
+            r#"{"hydragen":"=0.1.0","name":"x","😀":1,"\ud83d\ude00":2}"#,
         ] {
-            assert!(reject(format, text).contains("duplicate"));
+            assert!(reject_decode(format, text).contains("duplicate"));
         }
     }
 }
@@ -533,37 +579,32 @@ fn json_decoded_duplicates_are_rejected_at_every_depth() {
 #[test]
 fn empty_nonobjects_and_trailing_input_fail() {
     for format in [Format::Yaml, Format::Yml, Format::Json, Format::Jsonc] {
-        for text in [
-            "",
-            " ",
-            "null",
-            "true",
-            "123",
-            "\"name\"",
-            "[]",
-            "{}",
-            "{} {}",
-            "{}\n[]",
-            r#"{"name":"x"} {}"#,
-            "{\"name\":\"x\"}\n[]",
-        ] {
+        for text in ["", " ", "null", "true", "123", "\"name\"", "[]", "{}"] {
             reject(format, text);
         }
+        for text in [
+            r#"{"hydragen":"=0.1.0"} {}"#,
+            "{\"hydragen\":\"=0.1.0\"}\n[]",
+            r#"{"name":"x","hydragen":"=0.1.0"} {}"#,
+            "{\"name\":\"x\",\"hydragen\":\"=0.1.0\"}\n[]",
+        ] {
+            reject_decode(format, text);
+        }
     }
-    reject(Format::Jsonc, "// comments only\n/* no document */");
+    reject_decode(Format::Jsonc, "// comments only\n/* no document */");
     for text in [
         "",
         "# comments",
-        "name = 'x'\n42",
-        "[layer]\nname = 'nested'",
+        "hydragen = '=0.1.0'\n[layer]\nname = 'nested'",
     ] {
         reject(Format::Toml, text);
     }
+    reject_decode(Format::Toml, "hydragen = '=0.1.0'\nname = 'x'\n42");
 }
 
 #[test]
 fn ordinary_yaml_strings_tags_aliases_comments_and_additional_data() {
-    let text = "# layer manifest\nname: example\nauthor: &label '  配置 🦀  '\ncopy: *label\ndescription: |\n  first line\n  second line\nextra:\n  values: [true, 123, null]\n  literal: ${UNCHANGED}\n  tagged: !!str 123\n";
+    let text = "# layer manifest\nname: example\nhydragen: =0.1.0\nauthor: &label '  配置 🦀  '\ncopy: *label\ndescription: |\n  first line\n  second line\nextra:\n  values: [true, 123, null]\n  literal: ${UNCHANGED}\n  tagged: !!str 123\n";
     for format in [Format::Yaml, Format::Yml] {
         let loaded = read(format, text).unwrap();
         assert_eq!(loaded.metadata.name, "example");
@@ -581,19 +622,25 @@ fn ordinary_yaml_strings_tags_aliases_comments_and_additional_data() {
             json!({"values":[true,123,null],"literal":"${UNCHANGED}","tagged":"123"})
         );
         assert_eq!(
-            read(format, "name: !!str true").unwrap().metadata.name,
+            read(format, "name: !!str true\nhydragen: =0.1.0")
+                .unwrap()
+                .metadata
+                .name,
             "true"
         );
         for text in ["yes", "no", "on", "off"] {
             assert_eq!(
-                read(format, format!("name: {text}")).unwrap().metadata.name,
+                read(format, format!("name: {text}\nhydragen: =0.1.0"))
+                    .unwrap()
+                    .metadata
+                    .name,
                 text
             );
         }
         assert_eq!(
             read(
                 format,
-                "name: example\nextra: {\"123\": number-key-as-text, \"true\": bool-key-as-text}"
+                "name: example\nhydragen: =0.1.0\nextra: {\"123\": number-key-as-text, \"true\": bool-key-as-text}"
             )
             .unwrap()
             .document["extra"]["123"],
@@ -606,9 +653,15 @@ fn ordinary_yaml_strings_tags_aliases_comments_and_additional_data() {
 fn yaml_never_coerces_scalar_metadata_or_nonstring_keys() {
     for format in [Format::Yaml, Format::Yml] {
         for value in ["true", "false", "123", "1.5", "null", "~", "", "[]", "{}"] {
-            reject(format, format!("name: {value}"));
-            reject(format, format!("name: example\nauthor: {value}"));
-            reject(format, format!("name: example\ndescription: {value}"));
+            reject(format, format!("hydragen: =0.1.0\nname: {value}"));
+            reject(
+                format,
+                format!("hydragen: =0.1.0\nname: example\nauthor: {value}"),
+            );
+            reject(
+                format,
+                format!("hydragen: =0.1.0\nname: example\ndescription: {value}"),
+            );
         }
         for text in [
             "name: example\n123: invalid",
@@ -619,7 +672,7 @@ fn yaml_never_coerces_scalar_metadata_or_nonstring_keys() {
             "name: example\nextra: {123: invalid}",
             "name: example\nextra: [{false: invalid}]",
         ] {
-            assert!(reject(format, text).contains("string object key"));
+            assert!(reject_decode(format, text).contains("string object key"));
         }
     }
 }
@@ -628,35 +681,40 @@ fn yaml_never_coerces_scalar_metadata_or_nonstring_keys() {
 fn yaml_rejects_duplicates_composition_tags_nonfinite_and_document_streams() {
     for format in [Format::Yaml, Format::Yml] {
         for text in [
-            "name: a\nname: b",
-            "name: x\nextra: 1\nextra: 2",
-            "name: x\nextra: {x: 1, x: 2}",
-            "name: x\nextra: [{x: 1, \"\\u0078\": 2}]",
+            "hydragen: =0.1.0\nname: a\nname: b",
+            "hydragen: =0.1.0\nname: x\nextra: 1\nextra: 2",
+            "hydragen: =0.1.0\nname: x\nextra: {x: 1, x: 2}",
+            "hydragen: =0.1.0\nname: x\nextra: [{x: 1, \"\\u0078\": 2}]",
         ] {
-            let error = reject(format, text).to_lowercase();
+            let error = reject_decode(format, text).to_lowercase();
             assert!(error.contains("duplicate"), "{error}");
         }
         for text in [
-            "name: x\n<<: {extra: 1}",
-            "name: x\nextra: {<<: {a: b}}",
-            "name: x\n!!merge <<: {extra: 1}",
-            "name: !custom x",
-            "name: x\nextra: !custom [a]",
-            "name: !include /etc/passwd",
-            "name: !degrees 42",
-            "name: x\nextra: .inf",
-            "name: x\nextra: -.inf",
-            "name: x\nextra: .nan",
-            "name: x\nextra: 1e999",
-            "name: x\n---\nname: y",
-            "name: x\n---",
-            "name: x\n...\nname: y",
-            "name: x\nextra: &recursive [*recursive]",
+            "hydragen: =0.1.0\nname: x\n<<: {extra: 1}",
+            "hydragen: =0.1.0\nname: x\nextra: {<<: {a: b}}",
+            "hydragen: =0.1.0\nname: x\n!!merge <<: {extra: 1}",
+            "hydragen: =0.1.0\nname: !custom x",
+            "hydragen: =0.1.0\nname: x\nextra: !custom [a]",
+            "hydragen: =0.1.0\nname: !include /etc/passwd",
+            "hydragen: =0.1.0\nname: !degrees 42",
+            "hydragen: =0.1.0\nname: x\nextra: .inf",
+            "hydragen: =0.1.0\nname: x\nextra: -.inf",
+            "hydragen: =0.1.0\nname: x\nextra: .nan",
+            "hydragen: =0.1.0\nname: x\nextra: 1e999",
+            "hydragen: =0.1.0\nname: x\n---\nname: y",
+            "hydragen: =0.1.0\nname: x\n---",
+            "hydragen: =0.1.0\nname: x\n...\nname: y",
+            "hydragen: =0.1.0\nname: x\nextra: &recursive [*recursive]",
         ] {
-            reject(format, text);
+            reject_decode(format, text);
         }
-        let deeply_nested = format!("name: x\nextra: {}0{}", "[".repeat(70), "]".repeat(70));
-        reject(format, deeply_nested);
+        let deeply_nested = format!(
+            "hydragen: =0.1.0\nname: x\nextra: {}0{}",
+            "[".repeat(70),
+            "]".repeat(70)
+        );
+        let error = reject_decode(format, deeply_nested);
+        assert!(error.contains("depth"), "{error}");
     }
 }
 
@@ -664,6 +722,7 @@ fn yaml_rejects_duplicates_composition_tags_nonfinite_and_document_streams() {
 fn toml_supports_ordinary_strings_tables_dotted_keys_and_arrays_of_tables() {
     let text = r#"# top-level metadata
 name = 'example'
+hydragen = '=0.1.0'
 author = "quoted \"author\""
 description = """
 first line
@@ -700,27 +759,31 @@ id = 2
 #[test]
 fn toml_rejects_duplicates_redefinitions_and_nonstring_metadata() {
     for text in [
-        "name = 'x'\nname = 'y'",
-        "name = 'x'\nextra = {a = 1, a = 2}",
-        "name = 'x'\nextra.a = 1\n[extra]\na = 2",
-        "name = 'x'\n[extra]\n[extra]",
-        "name = 'x'\nextra = 1\n[extra]",
-        "name = true",
-        "name = 123",
-        "name = []",
-        "name = {}",
-        "name = 'x'\nauthor = false",
-        "name = 'x'\ndescription = 123",
-        "name = null",
-        "name = 'x'\n[author]\ntext = 'not a string'",
-        "[layer]\nname = 'not top-level'",
+        "hydragen = '=0.1.0'\nname = 'x'\nname = 'y'",
+        "hydragen = '=0.1.0'\nname = 'x'\nextra = {a = 1, a = 2}",
+        "hydragen = '=0.1.0'\nname = 'x'\nextra.a = 1\n[extra]\na = 2",
+        "hydragen = '=0.1.0'\nname = 'x'\n[extra]\n[extra]",
+        "hydragen = '=0.1.0'\nname = 'x'\nextra = 1\n[extra]",
+        "hydragen = '=0.1.0'\nname = null",
+    ] {
+        reject_decode(Format::Toml, text);
+    }
+    for text in [
+        "hydragen = '=0.1.0'\nname = true",
+        "hydragen = '=0.1.0'\nname = 123",
+        "hydragen = '=0.1.0'\nname = []",
+        "hydragen = '=0.1.0'\nname = {}",
+        "hydragen = '=0.1.0'\nname = 'x'\nauthor = false",
+        "hydragen = '=0.1.0'\nname = 'x'\ndescription = 123",
+        "hydragen = '=0.1.0'\nname = 'x'\n[author]\ntext = 'not a string'",
+        "hydragen = '=0.1.0'\n[layer]\nname = 'not top-level'",
     ] {
         reject(Format::Toml, text);
     }
     assert!(
-        reject(
+        reject_decode(
             Format::Toml,
-            "name = 'x'\n\"extra\" = 1\n\"\\u0065xtra\" = 2"
+            "hydragen = '=0.1.0'\nname = 'x'\n\"extra\" = 1\n\"\\u0065xtra\" = 2"
         )
         .contains("duplicate")
     );
@@ -736,23 +799,23 @@ fn toml_rejects_native_datetime_and_nonfinite_at_any_depth_with_guidance() {
         "2026-10-17T12:30:00+02:00",
     ] {
         for prefix in [
-            "name = ",
-            "name = 'x'\nextra = ",
-            "name = 'x'\nextra = [{when = ",
+            "hydragen = '=0.1.0'\nname = ",
+            "hydragen = '=0.1.0'\nname = 'x'\nextra = ",
+            "hydragen = '=0.1.0'\nname = 'x'\nextra = [{when = ",
         ] {
             let suffix = if prefix.ends_with("{when = ") {
                 "}]"
             } else {
                 ""
             };
-            let error = reject(Format::Toml, format!("{prefix}{value}{suffix}"));
+            let error = reject_decode(Format::Toml, format!("{prefix}{value}{suffix}"));
             assert!(error.contains("date/time"), "{error}");
             assert!(error.contains("quoted string"), "{error}");
         }
         assert_eq!(
             read(
                 Format::Toml,
-                format!("name = 'example'\nauthor = '{value}'")
+                format!("name = 'example'\nhydragen = '=0.1.0'\nauthor = '{value}'")
             )
             .unwrap()
             .metadata
@@ -763,18 +826,21 @@ fn toml_rejects_native_datetime_and_nonfinite_at_any_depth_with_guidance() {
         );
     }
     for value in ["inf", "+inf", "-inf", "nan", "+nan", "-nan"] {
-        let error = reject(Format::Toml, format!("name = 'x'\nextra = [{value}]"));
+        let error = reject_decode(
+            Format::Toml,
+            format!("hydragen = '=0.1.0'\nname = 'x'\nextra = [{value}]"),
+        );
         assert!(error.contains("non-finite"), "{error}");
     }
 }
 
 #[test]
 fn equivalent_metadata_and_additional_data_across_all_five_formats() {
-    let expected = json!({"name":"@example/.config","author":"  配置 🦀 a \"quote\" \\path  ","description":"line one\nline two","extra":{"enabled":true,"values":[1,2.5,"text"]}});
+    let expected = json!({"name":"@example/.config","hydragen":"=0.1.0","author":"  配置 🦀 a \"quote\" \\path  ","description":"line one\nline two","extra":{"enabled":true,"values":[1,2.5,"text"]}});
     for format in Format::ALL {
         let text = match format {
-            Format::Yaml | Format::Yml => "name: '@example/.config'\nauthor: '  配置 🦀 a \"quote\" \\path  '\ndescription: |-\n  line one\n  line two\nextra: {enabled: true, values: [1, 2.5, text]}\n".into(),
-            Format::Toml => "name = '@example/.config'\nauthor = '  配置 🦀 a \"quote\" \\path  '\ndescription = \"line one\\nline two\"\nextra = {enabled = true, values = [1, 2.5, 'text']}\n".into(),
+            Format::Yaml | Format::Yml => "name: '@example/.config'\nhydragen: =0.1.0\nauthor: '  配置 🦀 a \"quote\" \\path  '\ndescription: |-\n  line one\n  line two\nextra: {enabled: true, values: [1, 2.5, text]}\n".into(),
+            Format::Toml => "name = '@example/.config'\nhydragen = '=0.1.0'\nauthor = '  配置 🦀 a \"quote\" \\path  '\ndescription = \"line one\\nline two\"\nextra = {enabled = true, values = [1, 2.5, 'text']}\n".into(),
             Format::Json | Format::Jsonc => expected.to_string(),
         };
         let loaded = read(format, text).unwrap();
@@ -788,14 +854,16 @@ fn exact_minimal_output_fixtures_and_independent_parser_expectations() {
     for format in Format::ALL {
         let bytes = encode_metadata(&metadata(), format).unwrap();
         let expected = match format {
-            Format::Yaml | Format::Yml => "name: example\n",
-            Format::Toml => "name = \"example\"\n",
-            Format::Json | Format::Jsonc => "{\n  \"name\": \"example\"\n}\n",
+            Format::Yaml | Format::Yml => "name: example\nhydragen: =0.1.0\n",
+            Format::Toml => "name = \"example\"\nhydragen = \"=0.1.0\"\n",
+            Format::Json | Format::Jsonc => {
+                "{\n  \"name\": \"example\",\n  \"hydragen\": \"=0.1.0\"\n}\n"
+            }
         };
         assert_eq!(bytes, expected.as_bytes());
         assert_eq!(
             independent_decode(&bytes, format),
-            json!({"name":"example"})
+            json!({"name":"example","hydragen":"=0.1.0"})
         );
         let complete = Metadata {
             author: Some("Example team".into()),
@@ -804,13 +872,13 @@ fn exact_minimal_output_fixtures_and_independent_parser_expectations() {
         };
         let expected = match format {
             Format::Yaml | Format::Yml => {
-                "name: example\nauthor: Example team\ndescription: Shared rules\n"
+                "name: example\nauthor: Example team\ndescription: Shared rules\nhydragen: =0.1.0\n"
             }
             Format::Toml => {
-                "name = \"example\"\nauthor = \"Example team\"\ndescription = \"Shared rules\"\n"
+                "name = \"example\"\nauthor = \"Example team\"\ndescription = \"Shared rules\"\nhydragen = \"=0.1.0\"\n"
             }
             Format::Json | Format::Jsonc => {
-                "{\n  \"name\": \"example\",\n  \"author\": \"Example team\",\n  \"description\": \"Shared rules\"\n}\n"
+                "{\n  \"name\": \"example\",\n  \"author\": \"Example team\",\n  \"description\": \"Shared rules\",\n  \"hydragen\": \"=0.1.0\"\n}\n"
             }
         };
         assert_eq!(
@@ -846,12 +914,13 @@ fn every_codec_optional_combination_is_minimal_ordered_and_round_trips() {
                 let bytes = encode_metadata(&metadata, format).unwrap();
                 assert_eq!(bytes.last(), Some(&b'\n'));
                 let text = std::str::from_utf8(&bytes).unwrap();
-                let expected = serde_json::to_value(&metadata).unwrap();
+                let mut expected = serde_json::to_value(&metadata).unwrap();
+                expected["hydragen"] = json!("=0.1.0");
                 assert_eq!(independent_decode(&bytes, format), expected);
                 assert_eq!(read(format, &bytes).unwrap().metadata, metadata);
                 assert_eq!(
                     expected.as_object().unwrap().len(),
-                    1 + usize::from(author.is_some()) + usize::from(description.is_some())
+                    2 + usize::from(author.is_some()) + usize::from(description.is_some())
                 );
                 let name_position = text.find("name").unwrap();
                 if author.is_some() {
@@ -905,7 +974,11 @@ fn every_codec_preserves_ambiguous_multiline_escaped_and_unicode_strings() {
             let bytes = encode_metadata(&metadata, format).unwrap();
             assert_eq!(
                 independent_decode(&bytes, format),
-                serde_json::to_value(&metadata).unwrap(),
+                {
+                    let mut expected = serde_json::to_value(&metadata).unwrap();
+                    expected["hydragen"] = json!("=0.1.0");
+                    expected
+                },
                 "{format}: {value:?}"
             );
             assert_eq!(
@@ -940,7 +1013,10 @@ fn every_codec_preserves_schema_valid_scalar_looking_names_and_rejects_invalid_n
                 ..metadata()
             };
             let bytes = encode_metadata(&candidate, format).unwrap();
-            assert_eq!(independent_decode(&bytes, format), json!({"name": name}));
+            assert_eq!(
+                independent_decode(&bytes, format),
+                json!({"name": name,"hydragen":"=0.1.0"})
+            );
             assert_eq!(read(format, bytes).unwrap().metadata, candidate);
         }
         for name in [

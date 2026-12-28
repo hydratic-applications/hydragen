@@ -48,8 +48,7 @@ fn maintained_valid_author_fixtures_retain_representation_and_all_data_in_every_
     let authors: Vec<Value> =
         serde_json::from_str(include_str!("fixtures/layer-manifest/authors/valid.json")).unwrap();
     for author in authors {
-        let expected =
-            json!({"name": "example", "author": author, "description": "  exact description  "});
+        let expected = json!({"hydragen":"=0.1.0", "name": "example", "author": author, "description": "  exact description  "});
         schema::validate_value("author", &author).unwrap();
         let metadata = validate_document(&expected).unwrap();
         assert_eq!(
@@ -81,7 +80,7 @@ fn maintained_invalid_author_fixtures_fail_the_same_rule_through_fields_and_all_
         serde_json::from_str(include_str!("fixtures/layer-manifest/authors/invalid.json")).unwrap();
     for fixture in fixtures {
         let author = fixture["author"].clone();
-        let expected = json!({"name": "example", "author": author});
+        let expected = json!({"hydragen":"=0.1.0", "name": "example", "author": author});
         let failure = violation(schema::validate_value("author", &author).unwrap_err());
         assert_eq!(
             failure.instance_path,
@@ -123,11 +122,11 @@ fn maintained_invalid_author_fixtures_fail_the_same_rule_through_fields_and_all_
 
 #[test]
 fn toml_inline_table_explicit_table_and_dotted_author_forms_are_equivalent_and_read_only() {
-    let expected = json!({"name": "example", "description": "root description", "author": {"name": "  配置 🦀  ", "email": "Alex@example.invalid", "url": "https://example.invalid", "extra": {"array": [true, 7]}}});
+    let expected = json!({"hydragen":"=0.1.0", "name": "example", "description": "root description", "author": {"name": "  配置 🦀  ", "email": "Alex@example.invalid", "url": "https://example.invalid", "extra": {"array": [true, 7]}}});
     for text in [
-        "name = 'example'\nauthor = { url = 'https://example.invalid', extra = { array = [true, 7] }, name = '  配置 🦀  ', email = 'Alex@example.invalid' } # inline author\ndescription = 'root description'\n",
-        "name = 'example'\ndescription = 'root description'\n\n# author table\n[author]\nurl = 'https://example.invalid'\nname = '  配置 🦀  '\nemail = 'Alex@example.invalid' # email\n[author.extra]\narray = [true, 7]\n",
-        "author.url = 'https://example.invalid'\nname = 'example'\nauthor.name = '  配置 🦀  '\nauthor.extra.array = [true, 7]\ndescription = 'root description'\nauthor.email = 'Alex@example.invalid' # email\n",
+        "name = 'example'\nhydragen = '=0.1.0'\nauthor = { url = 'https://example.invalid', extra = { array = [true, 7] }, name = '  配置 🦀  ', email = 'Alex@example.invalid' } # inline author\ndescription = 'root description'\n",
+        "name = 'example'\ndescription = 'root description'\nhydragen = '=0.1.0'\n\n# author table\n[author]\nurl = 'https://example.invalid'\nname = '  配置 🦀  '\nemail = 'Alex@example.invalid' # email\n[author.extra]\narray = [true, 7]\n",
+        "author.url = 'https://example.invalid'\nname = 'example'\nhydragen = '=0.1.0'\nauthor.name = '  配置 🦀  '\nauthor.extra.array = [true, 7]\ndescription = 'root description'\nauthor.email = 'Alex@example.invalid' # email\n",
     ] {
         let loaded = parsed(Format::Toml, text).unwrap();
         assert_eq!(loaded.document, expected);
@@ -175,7 +174,10 @@ fn nested_duplicate_known_and_unknown_author_keys_remain_decoder_errors() {
             Format::Toml,
             "name = 'example'\nauthor.name = 'Alex'\n[author]\nname = 'Other'",
         ),
-        (Format::Toml, "name = 'example'\n[[author]]\nname = 'Alex'"),
+        (
+            Format::Toml,
+            "name = 'example'\nhydragen = '=0.1.0'\n[[author]]\nname = 'Alex'",
+        ),
     ] {
         let error = parsed(format, text).unwrap_err();
         if text.contains("[[author]]") {
@@ -214,7 +216,8 @@ fn object_encoding_has_stable_root_and_nested_order_independent_contacts_and_exa
                     author: Some(author.into()),
                     description: description.map(str::to_owned),
                 };
-                let expected = serde_json::to_value(&metadata).unwrap();
+                let mut expected = serde_json::to_value(&metadata).unwrap();
+                expected["hydragen"] = json!("=0.1.0");
                 for format in Format::ALL {
                     let bytes = encode_metadata(&metadata, format).unwrap();
                     let text = std::str::from_utf8(&bytes).unwrap();
@@ -258,7 +261,7 @@ fn object_encoding_has_stable_root_and_nested_order_independent_contacts_and_exa
                     }
                     assert_eq!(
                         independently_decoded.as_object().unwrap().len(),
-                        2 + usize::from(description.is_some())
+                        3 + usize::from(description.is_some())
                     );
                     assert_eq!(
                         independently_decoded["author"].as_object().unwrap().len(),
@@ -295,7 +298,7 @@ fn object_name_escaping_and_additional_null_data_are_not_normalized_or_lost() {
             );
         }
     }
-    let document = json!({"name": "example", "author": {"name": "Alex", "extra": {"null": null, "array": [null, {"name": false}]}}});
+    let document = json!({"hydragen":"=0.1.0", "name": "example", "author": {"name": "Alex", "extra": {"null": null, "array": [null, {"name": false}]}}});
     for format in [Format::Yaml, Format::Yml, Format::Json, Format::Jsonc] {
         let loaded = parsed(format, &source(format, &document)).unwrap();
         assert_eq!(
@@ -357,7 +360,7 @@ fn every_known_author_field_rejects_all_non_string_types_without_coercion() {
             assert_eq!(field_error.instance_path, format!("/author/{field}"));
             assert_eq!(field_error.kind, schema::ViolationKind::Type);
             assert_eq!(field_error.keyword, "type");
-            let expected = json!({"name": "example", "author": author});
+            let expected = json!({"hydragen":"=0.1.0", "name": "example", "author": author});
             assert_eq!(
                 field_error,
                 violation(schema::validate(&expected).unwrap_err())
@@ -393,11 +396,14 @@ fn verified_add_and_atomic_replacement_keep_existing_author_representation() {
             std::fs::create_dir(&app).unwrap();
             std::fs::create_dir(&shared).unwrap();
             let path = app.join(format.filename());
-            let document =
-                json!({"name": "app", "author": author, "description": "root description"});
+            let document = json!({"hydragen":"=0.1.0", "name": "app", "author": author, "description": "root description"});
             let original = source(format, &document);
             std::fs::write(&path, &original).unwrap();
-            std::fs::write(shared.join("layer.yaml"), "name: shared\n").unwrap();
+            std::fs::write(
+                shared.join("layer.yaml"),
+                "name: shared\nhydragen: '=0.1.0'\n",
+            )
+            .unwrap();
             let plan = hydragen::dependencies::prepare_add(&app, &["../shared".into()]).unwrap();
             assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
             assert_eq!(plan.current().document, document);

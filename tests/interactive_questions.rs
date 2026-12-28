@@ -21,7 +21,11 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let app = root.path().join("app");
         fs::create_dir(&app).unwrap();
-        fs::write(app.join("layer.json"), r#"{"name":"app"}"#).unwrap();
+        fs::write(
+            app.join("layer.json"),
+            r#"{"name":"app","hydragen":"=0.1.0"}"#,
+        )
+        .unwrap();
         fs::set_permissions(app.join("layer.json"), fs::Permissions::from_mode(0o640)).unwrap();
         Self {
             root,
@@ -35,7 +39,7 @@ impl Fixture {
         fs::create_dir(&directory).unwrap();
         let path = directory.join("layer.json");
         let bytes = json!({
-            "name": name, "questions": questions,
+            "name": name, "hydragen":"=0.1.0", "questions": questions,
             // Direct collection must not traverse an unavailable transitive path.
             "dependencies": ["../not-a-transitive-questionnaire"]
         })
@@ -124,7 +128,7 @@ fn eligible_terminal_answer_files_never_open_sessions_for_complete_or_rejected_i
             "optional": {"optional":true,"type":"integer"}
         }),
     );
-    let original = br#"{"name":"app","answers":{"rules":{"saved":false}}}"#;
+    let original = br#"{"name":"app","hydragen":"=0.1.0","answers":{"rules":{"saved":false}}}"#;
     let input = fixture.root.path().join("answers.json");
     for (label, contents, succeeds, cause) in [
         (
@@ -692,11 +696,11 @@ fn guided_optional_skips_format_noncanonical_destination_then_repeat_without_wri
         );
         fs::write(
             fixture.path(),
-            "{ \"dependencies\": [\"../rules\"], \"name\": \"app\" }\r\n",
+            "{ \"dependencies\": [\"../rules\"], \"name\": \"app\", \"hydragen\": \"=0.1.0\" }\r\n",
         )
         .unwrap();
         let canonical =
-            b"{\n  \"name\": \"app\",\n  \"dependencies\": [\n    \"../rules\"\n  ]\n}\n";
+            b"{\n  \"name\": \"app\",\n  \"hydragen\": \"=0.1.0\",\n  \"dependencies\": [\n    \"../rules\"\n  ]\n}\n";
         for formatting in [true, false] {
             let original = fs::read(fixture.path()).unwrap();
             let before = fs::metadata(fixture.path()).unwrap();
@@ -743,7 +747,7 @@ fn guided_optional_skips_format_noncanonical_destination_then_repeat_without_wri
             assert_eq!(fs::read(fixture.path()).unwrap(), canonical);
             assert_eq!(
                 fixture.stored(),
-                json!({"name":"app","dependencies":["../rules"]}),
+                json!({"name":"app","hydragen":"=0.1.0","dependencies":["../rules"]}),
                 "Skipping must not persist an answer group or skip marker"
             );
             let after = fs::metadata(fixture.path()).unwrap();

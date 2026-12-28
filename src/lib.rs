@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 pub mod author;
+pub mod compatibility;
 pub mod dependencies;
 pub use author::{Author, AuthorObject};
 pub mod diagnostic_text;
@@ -36,7 +37,7 @@ impl Metadata {
         &self,
         validate: impl FnOnce(&serde_json::Value) -> Result<(), layer_manifest::schema::Error>,
     ) -> Result<(), InitError> {
-        let candidate = serde_json::to_value(self).map_err(InitError::Serialization)?;
+        let candidate = layer_manifest::init_document(self).map_err(InitError::Encoding)?;
         validate(&candidate).map_err(InitError::from)
     }
 }
@@ -338,6 +339,7 @@ pub fn preflight(directory: &Path) -> Result<PathBuf, InitError> {
 
 /// Canonicalise and check repository boundaries once, then discover all supported names.
 pub fn inspect_init(directory: &Path) -> Result<InitInspection, InitError> {
+    compatibility::ensure_ready().map_err(InitError::from)?;
     let directory = fs::canonicalize(directory).map_err(|source| InitError::Io {
         action: "resolve initialisation directory",
         path: directory.to_owned(),
@@ -526,7 +528,7 @@ mod tests {
                 );
                 assert_eq!(
                     value.as_object().unwrap().len(),
-                    1 + usize::from(author.is_some()) + usize::from(description.is_some())
+                    2 + usize::from(author.is_some()) + usize::from(description.is_some())
                 );
                 let text = std::str::from_utf8(&bytes).unwrap();
                 assert!(text.starts_with("{\n  \""));
@@ -604,7 +606,10 @@ mod tests {
             .build(&schema)
             .unwrap();
         let error = initialize_validating(&missing, &metadata, |candidate| {
-            assert_eq!(candidate, &json!({"name": "example"}));
+            assert_eq!(
+                candidate,
+                &json!({"name": "example", "hydragen": compatibility::init_requirement().unwrap()})
+            );
             let error = validator.validate(candidate).unwrap_err();
             Err(layer_manifest::schema::Error::Content(Box::new(
                 layer_manifest::schema::Violation {
@@ -685,7 +690,7 @@ mod tests {
                 // This seam runs only after the file has been completely written.
                 assert_eq!(
                     fs::read(root.join("layer.jsonc")).unwrap(),
-                    b"{\n  \"name\": \"example\"\n}\n"
+                    encode_metadata(&metadata(), LayerManifestFormat::Jsonc).unwrap()
                 );
                 Err(LayerManifestError::Io {
                     action: "inspect layer manifest path",

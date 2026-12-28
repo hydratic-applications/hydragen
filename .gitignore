@@ -1,3 +1,4 @@
 /target/
 __pycache__/
+.venv-compatibility/
 .slim/deepwork/

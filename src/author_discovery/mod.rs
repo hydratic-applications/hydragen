@@ -20,11 +20,51 @@ pub use preparation::{Preparation, Status};
 pub(crate) mod testing {
     use super::*;
     use std::io;
+    use std::path::Path;
     use std::sync::Arc;
     use std::time::Instant;
 
+    pub(crate) type Clock = Arc<dyn Fn() -> Instant + Send + Sync>;
     pub(crate) struct Publisher<'a>(&'a Context);
     pub(crate) type Lane = Box<dyn FnOnce(&Publisher<'_>) -> Result<(), schema::Error> + Send>;
+
+    /// Observe logical cleanup after the owning Preparation has been dropped.
+    /// Holding this handle neither keeps publication open nor joins workers.
+    pub(crate) struct CompletionProbe {
+        context: Context,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) struct CompletionState {
+        pub(crate) completed_lanes: usize,
+        pub(crate) reserved_processes: usize,
+        pub(crate) closed: bool,
+        pub(crate) fatal: bool,
+    }
+
+    impl CompletionProbe {
+        pub(crate) fn state(&self) -> CompletionState {
+            self.context.completion_state_for_tests()
+        }
+    }
+
+    /// Run the actual source assembly with fixture-controlled policy time.
+    /// The caller owns environment isolation, readiness checks and cancellation.
+    pub(crate) fn start_real(directory: &Path, clock: Clock) -> io::Result<Preparation> {
+        Preparation::start_with_clock(directory, clock)
+    }
+
+    /// Inspect grouped evidence without freezing it. Ready does not imply that
+    /// optional sources succeeded; callers must assert their required evidence.
+    pub(crate) fn ready_choices(preparation: &Preparation) -> io::Result<Vec<Choice>> {
+        preparation.ready_choices_for_tests()
+    }
+
+    pub(crate) fn completion_probe(preparation: &Preparation) -> CompletionProbe {
+        CompletionProbe {
+            context: preparation.context_for_tests(),
+        }
+    }
 
     impl Publisher<'_> {
         pub(crate) fn corroborate_origin(&self, host: &str, login: &str) -> bool {
@@ -81,10 +121,7 @@ pub(crate) mod testing {
         }
     }
 
-    pub(crate) fn start(
-        clock: Arc<dyn Fn() -> Instant + Send + Sync>,
-        lanes: [Lane; 2],
-    ) -> io::Result<Preparation> {
+    pub(crate) fn start(clock: Clock, lanes: [Lane; 2]) -> io::Result<Preparation> {
         Preparation::start_lanes(
             clock,
             lanes.map(|lane| -> preparation::Lane {

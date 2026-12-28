@@ -42,34 +42,52 @@ fn read(format: Format, text: &str) -> Result<Value, LayerManifestError> {
 
 fn positions(scalar: &str) -> [(&'static str, bool, String); 9] {
     [
-        ("/name", false, format!("name: {scalar}")),
-        ("/author", false, format!("name: root\nauthor: {scalar}")),
+        (
+            "/name",
+            false,
+            format!("hydragen: '=0.1.0'\nname: {scalar}"),
+        ),
+        (
+            "/author",
+            false,
+            format!("hydragen: '=0.1.0'\nname: root\nauthor: {scalar}"),
+        ),
         (
             "/description",
             false,
-            format!("name: root\ndescription: {scalar}"),
+            format!("hydragen: '=0.1.0'\nname: root\ndescription: {scalar}"),
         ),
-        ("/extra", false, format!("name: root\nextra: {scalar}")),
+        (
+            "/extra",
+            false,
+            format!("hydragen: '=0.1.0'\nname: root\nextra: {scalar}"),
+        ),
         (
             "/extra/nested",
             false,
-            format!("name: root\nextra: {{nested: {scalar}}}"),
+            format!("hydragen: '=0.1.0'\nname: root\nextra: {{nested: {scalar}}}"),
         ),
         (
             "/extra/nested/0",
             false,
-            format!("name: root\nextra: {{nested: [{scalar}]}}"),
+            format!("hydragen: '=0.1.0'\nname: root\nextra: {{nested: [{scalar}]}}"),
         ),
-        ("", true, format!("name: root\n? {scalar}\n: value")),
+        (
+            "",
+            true,
+            format!("hydragen: '=0.1.0'\nname: root\n? {scalar}\n: value"),
+        ),
         (
             "/extra",
             true,
-            format!("name: root\nextra:\n  ? {scalar}\n  : value"),
+            format!("hydragen: '=0.1.0'\nname: root\nextra:\n  ? {scalar}\n  : value"),
         ),
         (
             "/extra/nested/0",
             true,
-            format!("name: root\nextra:\n  nested:\n  - ? {scalar}\n    : value"),
+            format!(
+                "hydragen: '=0.1.0'\nname: root\nextra:\n  nested:\n  - ? {scalar}\n    : value"
+            ),
         ),
     ]
 }
@@ -237,12 +255,12 @@ fn yaml_binary_tag_rejection_does_not_change_ordinary_or_explicit_strings() {
             }
         }
         let prefix = "%TAG !b! tag:yaml.org,2002:s\n---\n";
-        let document = read(format, &format!("{prefix}name: root\nauthor: &data !b!tr SGVsbG8=\ndescription: *data\nextra:\n  ? *data\n  : /w==")).unwrap();
+        let document = read(format, &format!("{prefix}hydragen: '=0.1.0'\nname: root\nauthor: &data !b!tr SGVsbG8=\ndescription: *data\nextra:\n  ? *data\n  : /w==")).unwrap();
         assert_eq!(
             document,
-            json!({"name":"root", "author":"SGVsbG8=", "description":"SGVsbG8=", "extra":{"SGVsbG8=":"/w=="}})
+            json!({"hydragen":"=0.1.0", "name":"root", "author":"SGVsbG8=", "description":"SGVsbG8=", "extra":{"SGVsbG8=":"/w=="}})
         );
-        let document = read(format, "# !!binary SGVsbG8=\nname: root\nauthor: |-\n  !!binary SGVsbG8=\nextra: >-\n  !<tag:yaml.org,2002:binary> /w==\n").unwrap();
+        let document = read(format, "# !!binary SGVsbG8=\nhydragen: '=0.1.0'\nname: root\nauthor: |-\n  !!binary SGVsbG8=\nextra: >-\n  !<tag:yaml.org,2002:binary> /w==\n").unwrap();
         assert_eq!(document["author"], "!!binary SGVsbG8=");
         assert_eq!(document["extra"], "!<tag:yaml.org,2002:binary> /w==");
     }
@@ -260,8 +278,11 @@ fn yaml_local_and_legacy_integer_tags_retain_explicit_numeric_semantics() {
     ];
     for format in YAML_FORMATS {
         for (prefix, tag) in tags {
-            let document =
-                read(format, &format!("{prefix}name: root\nextra: {tag} '0X2A'")).unwrap();
+            let document = read(
+                format,
+                &format!("{prefix}hydragen: '=0.1.0'\nname: root\nextra: {tag} '0X2A'"),
+            )
+            .unwrap();
             assert_eq!(document["extra"], 42);
             for scalar in [
                 "18_446_744_073_709_551_616",
@@ -303,7 +324,9 @@ fn yaml_scalar_checks_preserve_deep_data_and_parser_limits() {
         let closing = "}]".repeat(20);
         let document = read(
             format,
-            &format!("name: root\nextra: {opening}!!str 0X10000000000000000{closing}"),
+            &format!(
+                "hydragen: '=0.1.0'\nname: root\nextra: {opening}!!str 0X10000000000000000{closing}"
+            ),
         )
         .unwrap();
         let pointer = format!("/extra{}", "/0/nested".repeat(20));
@@ -333,11 +356,20 @@ fn yaml_scalar_checks_preserve_deep_data_and_parser_limits() {
         )
         .unwrap_err();
         assert!(error.to_string().contains("depth"), "{error}");
-        assert!(read(format, "name: root\nextra: &cycle [*cycle]").is_err());
+        assert!(matches!(
+            read(
+                format,
+                "hydragen: '=0.1.0'\nname: root\nextra: &cycle [*cycle]"
+            ),
+            Err(LayerManifestError::Decode { .. })
+        ));
         let excessive_aliases = format!(
-            "name: root\ntext: &text quoted\nextra: [{}]",
+            "hydragen: '=0.1.0'\nname: root\ntext: &text quoted\nextra: [{}]",
             vec!["*text"; 101].join(", ")
         );
-        assert!(read(format, &excessive_aliases).is_err());
+        assert!(matches!(
+            read(format, &excessive_aliases),
+            Err(LayerManifestError::Decode { .. })
+        ));
     }
 }

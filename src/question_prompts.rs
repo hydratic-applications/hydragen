@@ -309,10 +309,14 @@ mod tests {
         let rules = root.path().join("rules");
         std::fs::create_dir(&app).unwrap();
         std::fs::create_dir(&rules).unwrap();
-        std::fs::write(app.join("layer.json"), r#"{"name":"app"}"#).unwrap();
+        std::fs::write(
+            app.join("layer.json"),
+            r#"{"name":"app","hydragen":"=0.1.0"}"#,
+        )
+        .unwrap();
         std::fs::write(
             rules.join("layer.json"),
-            json!({"name":"rules","questions":{"q":schema}}).to_string(),
+            json!({"name":"rules","hydragen":"=0.1.0","questions":{"q":schema}}).to_string(),
         )
         .unwrap();
         let plan = hydragen::dependencies::prepare_add(&app, &["../rules".into()]).unwrap();

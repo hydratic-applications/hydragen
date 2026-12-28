@@ -97,7 +97,7 @@ use std::time::Duration;
 fn synthetic_unsupported_probe_is_visible_and_restores_original_permissions() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("layer.yaml");
-    fs::write(&path, "name: app\n").unwrap();
+    fs::write(&path, "name: app\nhydragen: =0.1.0\n").unwrap();
     let before = fs::metadata(&path).unwrap().permissions().mode();
     match permission_support::deny_read_with_probe(&path, || Ok(())).unwrap() {
         Setup::Unsupported(reason) => eprintln!(
@@ -106,7 +106,10 @@ fn synthetic_unsupported_probe_is_visible_and_restores_original_permissions() {
         Setup::Ready(_) => panic!("successful probe incorrectly established denial"),
     }
     assert_eq!(fs::metadata(&path).unwrap().permissions().mode(), before);
-    assert_eq!(fs::read_to_string(&path).unwrap(), "name: app\n");
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        "name: app\nhydragen: =0.1.0\n"
+    );
     assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
 }
 
@@ -114,7 +117,7 @@ fn synthetic_unsupported_probe_is_visible_and_restores_original_permissions() {
 fn permission_setup_errors_are_not_skips_and_cleanup_runs_on_unwind() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("layer.yaml");
-    fs::write(&path, "name: app\n").unwrap();
+    fs::write(&path, "name: app\nhydragen: =0.1.0\n").unwrap();
     let mode = fs::metadata(&path).unwrap().permissions().mode();
     let error =
         permission_support::deny_read_with_probe(&path, || Err(io::ErrorKind::NotFound.into()))
@@ -133,7 +136,7 @@ fn permission_setup_errors_are_not_skips_and_cleanup_runs_on_unwind() {
 fn native_read_and_create_denial_probes_restore_and_leave_no_probe_artifacts() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("layer.yaml");
-    fs::write(&path, "name: app\n").unwrap();
+    fs::write(&path, "name: app\nhydragen: =0.1.0\n").unwrap();
     let file_mode = fs::metadata(&path).unwrap().permissions().mode();
     let directory_mode = fs::metadata(root.path()).unwrap().permissions().mode();
     for (label, result) in [

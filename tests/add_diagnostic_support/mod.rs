@@ -98,7 +98,7 @@ impl Case {
         let root = tempfile::tempdir().unwrap();
         let app = root.path().join("app");
         fs::create_dir(&app).unwrap();
-        fs::write(app.join("layer.yaml"), "name: app\n").unwrap();
+        fs::write(app.join("layer.yaml"), "name: app\nhydragen: =0.1.0\n").unwrap();
         let mut case = Self {
             label,
             #[cfg(unix)]
@@ -304,7 +304,7 @@ impl Case {
                 let (source, facts) = match label {
                     "metadata-object" => ("[]", strings(&["one object/mapping document"])),
                     "metadata-required" => (
-                        "{}",
+                        "{\"hydragen\":\"=0.1.0\"}",
                         strings(&[
                             "Missing required metadata field 'name'",
                             "Add the required 'name' field",
@@ -312,9 +312,9 @@ impl Case {
                     ),
                     "metadata-type" | "metadata-type-number" => (
                         if label == "metadata-type" {
-                            "name: rules\nauthor: null\n"
+                            "name: rules\nhydragen: =0.1.0\nauthor: null\n"
                         } else {
-                            "name: rules\nauthor: 42\n"
+                            "name: rules\nhydragen: =0.1.0\nauthor: 42\n"
                         },
                         strings(&[
                             "/author (type):",
@@ -324,7 +324,7 @@ impl Case {
                         ]),
                     ),
                     "metadata-blank" => (
-                        "name: rules\ndescription: '  '\n",
+                        "name: rules\nhydragen: =0.1.0\ndescription: '  '\n",
                         strings(&[
                             "Metadata field 'description'",
                             "non-whitespace",
@@ -332,11 +332,11 @@ impl Case {
                         ]),
                     ),
                     "metadata-name" => (
-                        "name: Invalid-Name\n",
+                        "name: Invalid-Name\nhydragen: =0.1.0\n",
                         strings(&["Metadata field 'name' is invalid", "lowercase"]),
                     ),
                     _ => (
-                        "name: rules\ndependencies: [7]\n",
+                        "name: rules\nhydragen: =0.1.0\ndependencies: [7]\n",
                         strings(&["/dependencies/0", "string", "Schema rule:"]),
                     ),
                 };
@@ -395,7 +395,7 @@ impl Case {
                 case.absent.push("is a symlink".into());
             }
             "existing-missing-directory" | "existing-missing-manifest" | "existing-decode" => {
-                case.current("name: app\ndependencies: [../stored]\n");
+                case.current("name: app\nhydragen: =0.1.0\ndependencies: [../stored]\n");
                 if label != "existing-missing-directory" {
                     case.layer("stored", "stored");
                 }
@@ -421,7 +421,7 @@ impl Case {
                     .extend(strings(&["Source '../rules'", "(declaration", "(argument"]));
             }
             "existing-published-syntax" => {
-                case.current("name: app\ndependencies: ['rules@latest']\n");
+                case.current("name: app\nhydragen: =0.1.0\ndependencies: ['rules@latest']\n");
                 case.facts.extend(strings(&[
                     "Invalid dependency reference in layer manifest",
                     "Field: /dependencies/0",
@@ -436,13 +436,13 @@ impl Case {
             | "existing-local-conflict"
             | "nested-conflict-previous-base" => {
                 if label == "existing-published-conflict" {
-                    case.current("name: app\ndependencies: ['rules@1.2.3']\n");
+                    case.current("name: app\nhydragen: =0.1.0\ndependencies: ['rules@1.2.3']\n");
                     case.facts
                         .push("Conflicting source: Existing dependency 'rules@1.2.3'".into());
                     case.absent.push("Existing source path:".into());
                 } else {
                     case.layer("stored", "rules");
-                    case.current("name: app\ndependencies: [../stored]\n");
+                    case.current("name: app\nhydragen: =0.1.0\ndependencies: [../stored]\n");
                     case.facts
                         .push("Conflicting source: Existing dependency '../stored'".into());
                     case.facts.push(format!(
@@ -479,7 +479,7 @@ impl Case {
             "dependency-published-syntax" => {
                 fs::write(
                     case.root.path().join("rules/layer.yaml"),
-                    "name: rules\ndependencies: ['shared@latest']\n",
+                    "name: rules\nhydragen: =0.1.0\ndependencies: ['shared@latest']\n",
                 )
                 .unwrap();
                 case.facts.extend(strings(&[
@@ -492,7 +492,9 @@ impl Case {
                 case.absent.push(case.root.path().display().to_string());
             }
             "existing-duplicates" => {
-                case.current("name: app\ndependencies: ['rules@1.2.3', 'rules@2.0.0']\n");
+                case.current(
+                    "name: app\nhydragen: =0.1.0\ndependencies: ['rules@1.2.3', 'rules@2.0.0']\n",
+                );
                 case.arguments[1] = "../other".into();
                 case.layer("other", "other");
                 case.facts.extend(strings(&[
@@ -509,7 +511,7 @@ impl Case {
                     "../rules/."
                 };
                 case.current(&format!(
-                    "name: app\ndependencies: [../rules, '{second}']\n"
+                    "name: app\nhydragen: =0.1.0\ndependencies: [../rules, '{second}']\n"
                 ));
                 case.layer("other", "other");
                 case.arguments[1] = "../other".into();
@@ -539,7 +541,7 @@ impl Case {
                 ]));
             }
             "existing-self-conflict" => {
-                case.current("name: app\ndependencies: [app@1.2.3]\n");
+                case.current("name: app\nhydragen: =0.1.0\ndependencies: [app@1.2.3]\n");
                 case.facts.extend(strings(&["Existing dependency 'app@1.2.3'", "Conflicting source: Current layer", "Remove or correct the existing dependency declaration that uses the current layer's reserved name"]));
                 case.facts.push(format!(
                     "Current layer path: {}",
@@ -553,7 +555,7 @@ impl Case {
             }
             "existing-distinct-directory-conflict" => {
                 case.layer("stored", "rules");
-                case.current("name: app\ndependencies: [../stored, ../rules]\n");
+                case.current("name: app\nhydragen: =0.1.0\ndependencies: [../stored, ../rules]\n");
                 case.layer("other", "other");
                 case.arguments[1] = "../other".into();
                 case.facts.extend(strings(&[
@@ -602,7 +604,9 @@ impl Case {
                 ));
             }
             "mixed-existing-and-arguments" => {
-                case.current("name: app\ndependencies: [../missing, 'reserved@1.2.3']\n");
+                case.current(
+                    "name: app\nhydragen: =0.1.0\ndependencies: [../missing, 'reserved@1.2.3']\n",
+                );
                 case.layer("reserved", "reserved");
                 case.arguments =
                     strings(&["add", "../rules", "../reserved", "bare-name", "../gone"]);
@@ -618,7 +622,9 @@ impl Case {
                 ]));
             }
             "repeated-ambiguous" => {
-                case.current("name: app\ndependencies: [../missing, ../missing]\n");
+                case.current(
+                    "name: app\nhydragen: =0.1.0\ndependencies: [../missing, ../missing]\n",
+                );
                 case.arguments = strings(&["add", "../missing", "bare-name", "../missing"]);
                 case.labels = strings(&[
                     "Existing dependency '../missing' (declaration 1)",
@@ -658,7 +664,10 @@ impl Case {
         fs::create_dir_all(&path).unwrap();
         fs::write(
             path.join("layer.yaml"),
-            format!("name: {}\n", serde_json::to_string(name).unwrap()),
+            format!(
+                "name: {}\nhydragen: =0.1.0\n",
+                serde_json::to_string(name).unwrap()
+            ),
         )
         .unwrap();
     }

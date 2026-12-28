@@ -28,7 +28,10 @@ impl Fixture {
         fs::create_dir_all(&path).unwrap();
         fs::write(
             path.join("layer.yaml"),
-            format!("name: {}\n", serde_json::to_string(name).unwrap()),
+            format!(
+                "name: {}\nhydragen: =0.1.0\n",
+                serde_json::to_string(name).unwrap()
+            ),
         )
         .unwrap();
         path
@@ -133,20 +136,20 @@ fn actual_batch_edits_canonicalize_every_format_and_report_mixed_outcomes_once()
         fixture.layer("tooling", "tooling");
         let (source, expected_source) = match format {
             LayerManifestFormat::Yaml | LayerManifestFormat::Yml => (
-                "# app metadata\nname: app\ndependencies:\n  - ../old # keep dependency comment\n  - ../unrequested\n# keep custom attached\ncustom: {greeting: 'héllo', count: 7}\n",
-                "name: app\ndependencies:\n  - ../old\n  - ../unrequested\n  - ../Shared Rules @team\n  - ../tooling\ncustom:\n  count: 7\n  greeting: héllo\n",
+                "# app metadata\nname: app\nhydragen: =0.1.0\ndependencies:\n  - ../old # keep dependency comment\n  - ../unrequested\n# keep custom attached\ncustom: {greeting: 'héllo', count: 7}\n",
+                "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../old\n  - ../unrequested\n  - ../Shared Rules @team\n  - ../tooling\ncustom:\n  count: 7\n  greeting: héllo\n",
             ),
             LayerManifestFormat::Toml => (
-                "# app metadata\nname = 'app'\ndependencies = [\n  '../old', # keep dependency comment\n  '../unrequested',\n]\n# keep custom attached\n[custom]\ngreeting = 'héllo'\ncount = 7\n",
-                "name = \"app\"\ndependencies = [\n    \"../old\",\n    \"../unrequested\",\n    \"../Shared Rules @team\",\n    \"../tooling\",\n]\n\n[custom]\ncount = 7\ngreeting = \"héllo\"\n",
+                "# app metadata\nname = 'app'\nhydragen = \"=0.1.0\"\ndependencies = [\n  '../old', # keep dependency comment\n  '../unrequested',\n]\n# keep custom attached\n[custom]\ngreeting = 'héllo'\ncount = 7\n",
+                "name = \"app\"\nhydragen = \"=0.1.0\"\ndependencies = [\n    \"../old\",\n    \"../unrequested\",\n    \"../Shared Rules @team\",\n    \"../tooling\",\n]\n\n[custom]\ncount = 7\ngreeting = \"héllo\"\n",
             ),
             LayerManifestFormat::Json => (
-                "{\n  \"name\": \"app\",\n  \"dependencies\": [\"../old\", \"../unrequested\"],\n  \"custom\": {\"greeting\": \"héllo\", \"count\": 7}\n}\n",
-                "{\n  \"name\": \"app\",\n  \"dependencies\": [\n    \"../old\",\n    \"../unrequested\",\n    \"../Shared Rules @team\",\n    \"../tooling\"\n  ],\n  \"custom\": {\n    \"count\": 7,\n    \"greeting\": \"héllo\"\n  }\n}\n",
+                "{\n  \"name\": \"app\",\n  \"hydragen\": \"=0.1.0\",\n  \"dependencies\": [\"../old\", \"../unrequested\"],\n  \"custom\": {\"greeting\": \"héllo\", \"count\": 7}\n}\n",
+                "{\n  \"name\": \"app\",\n  \"hydragen\": \"=0.1.0\",\n  \"dependencies\": [\n    \"../old\",\n    \"../unrequested\",\n    \"../Shared Rules @team\",\n    \"../tooling\"\n  ],\n  \"custom\": {\n    \"count\": 7,\n    \"greeting\": \"héllo\"\n  }\n}\n",
             ),
             LayerManifestFormat::Jsonc => (
-                "{\n  // app metadata\n  \"name\": \"app\",\n  \"dependencies\": [\"../old\", /* keep dependency comment */ \"../unrequested\",],\n  // keep custom attached\n  \"custom\": {\"greeting\": \"héllo\", \"count\": 7},\n}\n",
-                "{\n  \"name\": \"app\",\n  \"dependencies\": [\n    \"../old\",\n    \"../unrequested\",\n    \"../Shared Rules @team\",\n    \"../tooling\"\n  ],\n  \"custom\": {\n    \"count\": 7,\n    \"greeting\": \"héllo\"\n  }\n}\n",
+                "{\n  // app metadata\n  \"name\": \"app\",\n  \"hydragen\": \"=0.1.0\",\n  \"dependencies\": [\"../old\", /* keep dependency comment */ \"../unrequested\",],\n  // keep custom attached\n  \"custom\": {\"greeting\": \"héllo\", \"count\": 7},\n}\n",
+                "{\n  \"name\": \"app\",\n  \"hydragen\": \"=0.1.0\",\n  \"dependencies\": [\n    \"../old\",\n    \"../unrequested\",\n    \"../Shared Rules @team\",\n    \"../tooling\"\n  ],\n  \"custom\": {\n    \"count\": 7,\n    \"greeting\": \"héllo\"\n  }\n}\n",
             ),
         };
         let path = fixture.current(format, source);
@@ -171,7 +174,7 @@ fn actual_batch_edits_canonicalize_every_format_and_report_mixed_outcomes_once()
         let loaded = hydragen::discover(&fixture.app).unwrap().load().unwrap();
         assert_eq!(
             loaded.document,
-            json!({"name":"app", "dependencies":["../old","../unrequested","../Shared Rules @team","../tooling"], "custom":{"greeting":"héllo","count":7}})
+            json!({"name":"app", "hydragen":"=0.1.0", "dependencies":["../old","../unrequested","../Shared Rules @team","../tooling"], "custom":{"greeting":"héllo","count":7}})
         );
         assert_eq!(
             fs::read_to_string(fixture.app.join("content.txt")).unwrap(),
@@ -180,7 +183,7 @@ fn actual_batch_edits_canonicalize_every_format_and_report_mixed_outcomes_once()
         assert_eq!(fs::read_dir(&fixture.app).unwrap().count(), 2);
         assert_eq!(
             fs::read_to_string(fixture._root.path().join("tooling/layer.yaml")).unwrap(),
-            "name: \"tooling\"\n"
+            "name: \"tooling\"\nhydragen: =0.1.0\n"
         );
     }
 }
@@ -209,7 +212,7 @@ fn single_results_cover_scoped_names_repeats_aliases_and_unrequested_declaration
         let fixture = Fixture::new();
         let rules = fixture.layer("Shared Rules @team", name);
         fixture.layer("unrequested", "unrequested");
-        let mut document = json!({"name": destination});
+        let mut document = json!({"name": destination, "hydragen":"=0.1.0"});
         if unrelated {
             document["dependencies"] = json!(["../unrequested", "unrequested-published@1.2.3"]);
         }
@@ -269,7 +272,10 @@ fn single_results_cover_scoped_names_repeats_aliases_and_unrequested_declaration
         assert_eq!(fs::read_dir(&fixture.app).unwrap().count(), 1);
         assert_eq!(
             fs::read_to_string(rules.join("layer.yaml")).unwrap(),
-            format!("name: {}\n", serde_json::to_string(name).unwrap())
+            format!(
+                "name: {}\nhydragen: =0.1.0\n",
+                serde_json::to_string(name).unwrap()
+            )
         );
     }
 }
@@ -297,7 +303,7 @@ fn two_effective_results_keep_grouped_output_even_with_one_name_in_each_group() 
         fixture.current(
             LayerManifestFormat::Yaml,
             &format!(
-                "name: app\ndependencies:{}{existing}\n",
+                "name: app\nhydragen: =0.1.0\ndependencies:{}{existing}\n",
                 if existing.starts_with('\n') { "" } else { " " }
             ),
         );
@@ -316,19 +322,19 @@ fn absent_and_empty_arrays_are_editable_in_every_format() {
         for empty in [false, true] {
             let fixture = Fixture::new();
             fixture.layer("rules", "rules");
-            let mut document = json!({"name":"app", "custom":{"keep":true}});
+            let mut document = json!({"name":"app", "hydragen":"=0.1.0", "custom":{"keep":true}});
             if empty {
                 document["dependencies"] = json!([]);
             }
             let source = match format {
                 LayerManifestFormat::Yaml | LayerManifestFormat::Yml => {
                     format!(
-                        "name: app\n{}custom: {{keep: true}}\n",
+                        "name: app\nhydragen: =0.1.0\n{}custom: {{keep: true}}\n",
                         if empty { "dependencies: []\n" } else { "" }
                     )
                 }
                 LayerManifestFormat::Toml => format!(
-                    "name = 'app'\n{}[custom]\nkeep = true\n",
+                    "name = 'app'\nhydragen = \"=0.1.0\"\n{}[custom]\nkeep = true\n",
                     if empty { "dependencies = []\n" } else { "" }
                 ),
                 _ => serde_json::to_string_pretty(&document).unwrap(),
@@ -357,14 +363,14 @@ fn formatting_only_expands_alias_values_then_canonical_repeat_keeps_inode_and_mt
     let fixture = Fixture::new();
     let rules = fixture.layer("rules", "rules");
     fixture.layer("other", "other");
-    let source = "name: app\ndependencies: &deps [../rules, ../other] # keep\ncustom: *deps\n";
+    let source = "name: app\nhydragen: =0.1.0\ndependencies: &deps [../rules, ../other] # keep\ncustom: *deps\n";
     let path = fixture.current(LayerManifestFormat::Yaml, source);
     let before = fs::metadata(&path).unwrap();
     let absolute = rules.to_str().unwrap();
     let output = fixture.run(&["add", absolute, "../rules", absolute]);
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert_eq!(text(&output.stdout), "Formatted layer manifest for app.\n");
-    let canonical = "name: app\ndependencies:\n  - ../rules\n  - ../other\ncustom:\n  - ../rules\n  - ../other\n";
+    let canonical = "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../rules\n  - ../other\ncustom:\n  - ../rules\n  - ../other\n";
     assert_eq!(fs::read_to_string(&path).unwrap(), canonical);
     #[cfg(unix)]
     {
@@ -395,7 +401,7 @@ fn formatting_only_expands_alias_values_then_canonical_repeat_keeps_inode_and_mt
 fn nested_invocation_crosses_git_boundary_but_uses_layer_directory_as_base() {
     let fixture = Fixture::new();
     fixture.layer("rules", "rules");
-    fixture.current(LayerManifestFormat::Yaml, "name: app\n");
+    fixture.current(LayerManifestFormat::Yaml, "name: app\nhydragen: =0.1.0\n");
     let nested = fixture.app.join("src/deep");
     fs::create_dir_all(nested.join(".git")).unwrap();
     let output = run(&nested, &["--non-interactive", "add", "../rules"], &[]);
@@ -420,7 +426,7 @@ fn independent_failures_are_grouped_in_source_order_with_base_and_no_partial_upd
     fixture.layer("valid", "valid");
     let invalid = fixture.layer("invalid", "invalid");
     fs::write(invalid.join("layer.yaml"), "name: [\n").unwrap();
-    let original = "name: app\n";
+    let original = "name: app\nhydragen: =0.1.0\n";
     let path = fixture.current(LayerManifestFormat::Yaml, original);
     let output = fixture.run(&[
         "add",
@@ -484,7 +490,7 @@ fn existing_failures_and_conflicts_identify_their_sources_without_upgrade_advice
         let fixture = Fixture::new();
         fixture.layer("rules", "rules");
         fixture.layer("conflict", "app");
-        let original = format!("name: app\ndependencies: ['{existing}']\n");
+        let original = format!("name: app\nhydragen: =0.1.0\ndependencies: ['{existing}']\n");
         let path = fixture.current(LayerManifestFormat::Yaml, &original);
         let output = fixture.run(&["add", "../rules", "../conflict"]);
         assert!(!output.status.success());
@@ -513,14 +519,25 @@ fn existing_failures_and_conflicts_identify_their_sources_without_upgrade_advice
 #[test]
 fn discovery_warnings_are_once_per_directory_before_selected_failure_without_fallback() {
     let fixture = Fixture::new();
-    fixture.current(LayerManifestFormat::Yaml, "name: app\n");
-    fixture.current(LayerManifestFormat::Json, "{\"name\":\"ignored-current\"}");
+    fixture.current(LayerManifestFormat::Yaml, "name: app\nhydragen: =0.1.0\n");
+    fixture.current(
+        LayerManifestFormat::Json,
+        "{\"name\":\"ignored-current\",\"hydragen\":\"=0.1.0\"}",
+    );
     let rules = fixture.layer("rules", "rules");
-    fs::write(rules.join("layer.json"), "{\"name\":\"ignored\"}").unwrap();
+    fs::write(
+        rules.join("layer.json"),
+        "{\"name\":\"ignored\",\"hydragen\":\"=0.1.0\"}",
+    )
+    .unwrap();
     for malformed in [false, true] {
         fs::write(
             rules.join("layer.yaml"),
-            if malformed { "[" } else { "name: rules\n" },
+            if malformed {
+                "["
+            } else {
+                "name: rules\nhydragen: =0.1.0\n"
+            },
         )
         .unwrap();
         let output = fixture.run(&["add", "../rules", rules.to_str().unwrap(), "../rules"]);
@@ -555,10 +572,14 @@ fn discovery_warnings_are_once_per_directory_before_selected_failure_without_fal
 fn nearest_occupied_selection_is_not_skipped_for_valid_parent_or_lower_priority() {
     for occupied_directory in [false, true] {
         let fixture = Fixture::new();
-        let parent = fixture.current(LayerManifestFormat::Yaml, "name: app\n");
+        let parent = fixture.current(LayerManifestFormat::Yaml, "name: app\nhydragen: =0.1.0\n");
         let nested = fixture.app.join("nested");
         fs::create_dir(&nested).unwrap();
-        fs::write(nested.join("layer.json"), "{\"name\":\"valid-lower\"}").unwrap();
+        fs::write(
+            nested.join("layer.json"),
+            "{\"name\":\"valid-lower\",\"hydragen\":\"=0.1.0\"}",
+        )
+        .unwrap();
         if occupied_directory {
             fs::create_dir(nested.join("layer.yaml")).unwrap();
         } else {
@@ -573,7 +594,10 @@ fn nearest_occupied_selection_is_not_skipped_for_valid_parent_or_lower_priority(
             "prerequisite must fail alone: {error}"
         );
         assert_eq!(error.matches("Warning:").count(), 1);
-        assert_eq!(fs::read_to_string(parent).unwrap(), "name: app\n");
+        assert_eq!(
+            fs::read_to_string(parent).unwrap(),
+            "name: app\nhydragen: =0.1.0\n"
+        );
     }
 }
 
@@ -613,7 +637,7 @@ fn captured_output_stays_plain_even_with_force_and_interaction_controls() {
     ] {
         let fixture = Fixture::new();
         fixture.layer("rules", "rules");
-        fixture.current(LayerManifestFormat::Yaml, "name: app\n");
+        fixture.current(LayerManifestFormat::Yaml, "name: app\nhydragen: =0.1.0\n");
         let output = run(
             &fixture.app,
             &["add", "../rules", "--non-interactive"],
@@ -646,7 +670,7 @@ fn canonical_update_expands_shared_alias_without_changing_its_other_value() {
     let fixture = Fixture::new();
     fixture.layer("rules", "rules");
     fixture.layer("new", "new");
-    let original = "name: app\ndependencies: &deps [../rules]\ncustom: *deps\n";
+    let original = "name: app\nhydragen: =0.1.0\ndependencies: &deps [../rules]\ncustom: *deps\n";
     let path = fixture.current(LayerManifestFormat::Yaml, original);
     let output = fixture.run(&["add", "../new"]);
     assert!(output.status.success(), "{}", text(&output.stderr));
@@ -654,7 +678,7 @@ fn canonical_update_expands_shared_alias_without_changing_its_other_value() {
     assert_eq!(text(&output.stdout), "Added new to app.\n");
     assert_eq!(
         fs::read_to_string(path).unwrap(),
-        "name: app\ndependencies:\n  - ../rules\n  - ../new\ncustom:\n  - ../rules\n"
+        "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../rules\n  - ../new\ncustom:\n  - ../rules\n"
     );
     assert_eq!(fs::read_dir(&fixture.app).unwrap().count(), 1);
 }
@@ -665,9 +689,9 @@ fn invalid_layer_names_are_content_errors_without_init_flag_guidance() {
         let fixture = Fixture::new();
         fixture.layer("rules", if current { "rules" } else { "Invalid-Name" });
         let original = if current {
-            "name: Invalid-Name\n"
+            "name: Invalid-Name\nhydragen: =0.1.0\n"
         } else {
-            "name: app\n"
+            "name: app\nhydragen: =0.1.0\n"
         };
         let path = fixture.current(LayerManifestFormat::Yaml, original);
         let output = fixture.run(&["add", "../rules"]);
@@ -696,7 +720,7 @@ fn warning_delivery_is_best_effort_and_cannot_turn_completed_add_into_failure() 
         let rules = fixture.layer("rules", "rules");
         let dependency_before = fs::read(rules.join("layer.yaml")).unwrap();
         fs::write(rules.join("layer.json"), "{}").unwrap();
-        fixture.current(LayerManifestFormat::Yaml, "name: app\n");
+        fixture.current(LayerManifestFormat::Yaml, "name: app\nhydragen: =0.1.0\n");
         fs::write(fixture.app.join("keep.txt"), "unrelated content").unwrap();
         let capture = output_failure_support::run(
             &fixture.app,
@@ -739,7 +763,7 @@ fn warning_delivery_is_best_effort_and_cannot_turn_completed_add_into_failure() 
         );
         assert_eq!(
             fs::read_to_string(fixture.app.join("layer.yaml")).unwrap(),
-            "name: app\ndependencies:\n  - ../rules\n"
+            "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../rules\n"
         );
         assert_eq!(
             fs::read(rules.join("layer.yaml")).unwrap(),
@@ -755,7 +779,7 @@ fn symlinked_current_is_refused_but_dependency_links_and_directory_aliases_are_r
     use std::os::unix::fs::symlink;
     let fixture = Fixture::new();
     let external = fixture._root.path().join("external.yaml");
-    fs::write(&external, "name: app\n").unwrap();
+    fs::write(&external, "name: app\nhydragen: =0.1.0\n").unwrap();
     symlink(&external, fixture.app.join("layer.yaml")).unwrap();
     let output = fixture.run(&["add", "../rules"]);
     assert!(!output.status.success());
@@ -766,9 +790,12 @@ fn symlinked_current_is_refused_but_dependency_links_and_directory_aliases_are_r
             .file_type()
             .is_symlink()
     );
-    assert_eq!(fs::read_to_string(&external).unwrap(), "name: app\n");
+    assert_eq!(
+        fs::read_to_string(&external).unwrap(),
+        "name: app\nhydragen: =0.1.0\n"
+    );
     fs::remove_file(fixture.app.join("layer.yaml")).unwrap();
-    fixture.current(LayerManifestFormat::Yaml, "name: app\n");
+    fixture.current(LayerManifestFormat::Yaml, "name: app\nhydragen: =0.1.0\n");
     let rules = fixture.layer("rules", "rules");
     let source = fixture._root.path().join("rules-source.yaml");
     fs::rename(rules.join("layer.yaml"), &source).unwrap();
@@ -841,9 +868,9 @@ fn completion_case(
     let path = fixture.current(
         LayerManifestFormat::Yaml,
         if noop {
-            "name: app\ndependencies:\n  - ../rules\n"
+            "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../rules\n"
         } else {
-            "name: app\n"
+            "name: app\nhydragen: =0.1.0\n"
         },
     );
     fs::write(fixture.app.join("keep.txt"), "unrelated content").unwrap();
@@ -874,7 +901,7 @@ fn completion_case(
     } else {
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            "name: app\ndependencies:\n  - ../rules\n"
+            "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../rules\n"
         );
         assert_ne!(fs::metadata(&path).unwrap().ino(), before.ino());
     }
@@ -931,7 +958,7 @@ fn question_source(fixture: &Fixture, name: &str, questions: serde_json::Value) 
     let directory = fixture.layer(name, name);
     fs::write(
         directory.join("layer.yaml"),
-        serde_json::json!({"name":name,"questions":questions}).to_string(),
+        serde_json::json!({"name":name,"hydragen":"=0.1.0","questions":questions}).to_string(),
     )
     .unwrap();
     directory.join("layer.yaml")
@@ -969,7 +996,7 @@ fn answer_file_combines_typed_values_with_saved_answers_and_uses_invocation_base
     let saved = json!({"rules":{"saved":1.5,"stale":{"preserve":true}},"unrequested":{"keep":42}});
     let path = fixture.current(
         LayerManifestFormat::Json,
-        &json!({"name":"app","answers":saved}).to_string(),
+        &json!({"name":"app","hydragen":"=0.1.0","answers":saved}).to_string(),
     );
     // This misleading file must not be read; input is relative to nested cwd.
     fs::write(fixture.app.join("answers.json"), "bad parent file").unwrap();
@@ -1021,7 +1048,7 @@ fn answer_only_update_is_success_then_saved_falsy_answers_are_a_true_noop() {
     question_source(&fixture, "rules", json!({"q":true}));
     let path = fixture.current(
         LayerManifestFormat::Yaml,
-        "name: app\ndependencies: [../rules]\n",
+        "name: app\nhydragen: =0.1.0\ndependencies: [../rules]\n",
     );
     let input = fixture._root.path().join("answers.json");
     fs::write(&input, r#"{"rules":{"q":null}}"#).unwrap();
@@ -1073,7 +1100,8 @@ fn strict_invalid_incomplete_unknown_and_conflicting_files_never_update() {
             "q":{"choices":["old","new"]}, "saved":{"type":"boolean"}
         }),
     );
-    let original = r#"{"name":"app","answers":{"rules":{"saved":false,"stale":9}}}"#;
+    let original =
+        r#"{"name":"app","hydragen":"=0.1.0","answers":{"rules":{"saved":false,"stale":9}}}"#;
     let path = fixture.current(LayerManifestFormat::Json, original);
     let input = fixture._root.path().join("answers.json");
     for (contents, expected) in [
@@ -1128,7 +1156,7 @@ fn strict_invalid_incomplete_unknown_and_conflicting_files_never_update() {
 fn missing_answers_without_file_fail_and_full_batch_and_saved_checks_precede_file_reads() {
     let fixture = Fixture::new();
     question_source(&fixture, "rules", json!({"q":{"type":"boolean"}}));
-    let original = b"name: app\n";
+    let original = b"name: app\nhydragen: =0.1.0\n";
     let path = fixture.current(
         LayerManifestFormat::Yaml,
         std::str::from_utf8(original).unwrap(),
@@ -1149,7 +1177,7 @@ fn missing_answers_without_file_fail_and_full_batch_and_saved_checks_precede_fil
     assert!(error.contains("Could not resolve local directory '../missing'"));
     assert!(!error.contains("answer file"));
     // Invalid recorded values cannot be replaced by a file, even a valid one.
-    let original = b"name: app\nanswers: {rules: {q: invalid}}\n";
+    let original = b"name: app\nhydragen: =0.1.0\nanswers: {rules: {q: invalid}}\n";
     fs::write(&path, original).unwrap();
     let output = fixture.run(&["add", "../rules", "--answers", "missing-file.json"]);
     let error = assert_answer_refusal(&output, &path, original);
@@ -1162,11 +1190,11 @@ fn missing_answers_without_file_fail_and_full_batch_and_saved_checks_precede_fil
 fn incomplete_file_guidance_never_suggests_falling_back_to_guided_input() {
     let fixture = Fixture::new();
     question_source(&fixture, "rules", json!({"q":{"type":"string"}}));
-    let path = fixture.current(LayerManifestFormat::Yaml, "name: app\n");
+    let path = fixture.current(LayerManifestFormat::Yaml, "name: app\nhydragen: =0.1.0\n");
     let input = fixture._root.path().join("answers.json");
     fs::write(&input, "{}").unwrap();
     let output = fixture.run(&["add", "../rules", "--answers", input.to_str().unwrap()]);
-    let error = assert_answer_refusal(&output, &path, b"name: app\n");
+    let error = assert_answer_refusal(&output, &path, b"name: app\nhydragen: =0.1.0\n");
     assert!(
         error.contains("File input never falls back to questions"),
         "{error}"
@@ -1201,7 +1229,11 @@ fn questionless_file_and_parser_boundaries_remain_compact_and_source_required() 
         assert_plain(&output);
     }
     fs::remove_file(fixture.app.join("layer.json")).unwrap();
-    fs::write(fixture.app.join("layer.yaml"), "name: app\n").unwrap();
+    fs::write(
+        fixture.app.join("layer.yaml"),
+        "name: app\nhydragen: =0.1.0\n",
+    )
+    .unwrap();
     let input = fixture._root.path().join("answers.json");
     fs::write(&input, "{}").unwrap();
     let output = fixture.run(&["add", "../rules", "--answers", input.to_str().unwrap()]);
@@ -1219,12 +1251,12 @@ fn answer_groups_follow_explicit_requests_and_do_not_collect_unrequested_or_tran
     // The unavailable transitive source is not traversed.
     fs::write(
         fixture._root.path().join("a/layer.yaml"),
-        r#"{"name":"a","questions":{"q":true},"dependencies":["../absent-transitive"]}"#,
+        r#"{"name":"a","hydragen":"=0.1.0","questions":{"q":true},"dependencies":["../absent-transitive"]}"#,
     )
     .unwrap();
     fixture.current(
         LayerManifestFormat::Yaml,
-        "name: app\ndependencies: [../unrequested]\nquestions: {own: false}\n",
+        "name: app\nhydragen: =0.1.0\ndependencies: [../unrequested]\nquestions: {own: false}\n",
     );
     let input = fixture._root.path().join("answers.json");
     fs::write(&input, r#"{"a":{"q":false},"b":{"z":0,"a":""}}"#).unwrap();
@@ -1268,8 +1300,8 @@ fn answer_groups_follow_explicit_requests_and_do_not_collect_unrequested_or_tran
 fn source_definition_profile_alias_and_resource_failures_have_attributed_diagnostics() {
     let fixture = Fixture::new();
     let source = question_source(&fixture, "rules", json!({}));
-    let original = b"name: app\n";
-    let path = fixture.current(LayerManifestFormat::Yaml, "name: app\n");
+    let original = b"name: app\nhydragen: =0.1.0\n";
+    let path = fixture.current(LayerManifestFormat::Yaml, "name: app\nhydragen: =0.1.0\n");
     for (schema, summary, fact) in [
         (
             json!({"prompt":"one","title":"two"}),
@@ -1294,7 +1326,7 @@ fn source_definition_profile_alias_and_resource_failures_have_attributed_diagnos
     ] {
         fs::write(
             &source,
-            json!({"name":"rules","questions":{"q":schema}}).to_string(),
+            json!({"name":"rules","hydragen":"=0.1.0","questions":{"q":schema}}).to_string(),
         )
         .unwrap();
         let output = fixture.run(&["add", "../rules", "--answers", "missing-input.json"]);
@@ -1314,8 +1346,11 @@ fn source_definition_profile_alias_and_resource_failures_have_attributed_diagnos
 fn file_answer_resource_and_toml_representation_refusals_do_not_write() {
     let fixture = Fixture::new();
     question_source(&fixture, "rules", json!({"q":true}));
-    let original = b"name = 'app'\n";
-    let path = fixture.current(LayerManifestFormat::Toml, "name = 'app'\n");
+    let original = b"name = 'app'\nhydragen = \"=0.1.0\"\n";
+    let path = fixture.current(
+        LayerManifestFormat::Toml,
+        "name = 'app'\nhydragen = \"=0.1.0\"\n",
+    );
     let input = fixture._root.path().join("answers.json");
     for (value, fact) in [
         (
@@ -1341,7 +1376,7 @@ fn inline_answers_save_typed_values_then_reuse_saved_answers_without_rewriting()
     );
     let path = fixture.current(
         LayerManifestFormat::Json,
-        r#"{"name":"app","answers":{"rules":{"saved":false,"extra":9}}}"#,
+        r#"{"name":"app","hydragen":"=0.1.0","answers":{"rules":{"saved":false,"extra":9}}}"#,
     );
     let input = " \t\r\n {\"rules\":{\"q\":[null,false,0,\"\",{\"nested\":[\" exact \",{}]}]}}\r\n";
     let output = fixture.run(&["add", "../rules", "--answers", input]);
@@ -1388,7 +1423,7 @@ fn inline_failures_have_argument_attribution_and_never_read_a_same_spelled_file(
         "rules",
         json!({"q":{"choices":["old","new"]},"saved":{"type":"boolean"}}),
     );
-    let original = br#"{"name":"app","answers":{"rules":{"saved":false}}}"#;
+    let original = br#"{"name":"app","hydragen":"=0.1.0","answers":{"rules":{"saved":false}}}"#;
     let path = fixture.current(
         LayerManifestFormat::Json,
         std::str::from_utf8(original).unwrap(),
@@ -1441,7 +1476,10 @@ fn inline_failures_have_argument_attribution_and_never_read_a_same_spelled_file(
 fn native_answer_paths_keep_braces_whitespace_non_object_tokens_and_invocation_base() {
     let fixture = Fixture::new();
     question_source(&fixture, "rules", json!({"q":{"type":"boolean"}}));
-    let path = fixture.current(LayerManifestFormat::Json, r#"{"name":"app"}"#);
+    let path = fixture.current(
+        LayerManifestFormat::Json,
+        r#"{"name":"app","hydragen":"=0.1.0"}"#,
+    );
     let nested = fixture.app.join("src");
     fs::create_dir(&nested).unwrap();
     for spelling in [
@@ -1452,7 +1490,7 @@ fn native_answer_paths_keep_braces_whitespace_non_object_tokens_and_invocation_b
         "false",
         "\u{a0}{literal}",
     ] {
-        fs::write(&path, r#"{"name":"app"}"#).unwrap();
+        fs::write(&path, r#"{"name":"app","hydragen":"=0.1.0"}"#).unwrap();
         let answer_path = nested.join(spelling);
         fs::write(&answer_path, r#"{"rules":{"q":false}}"#).unwrap();
         // A different parent file would fail if the wrong resolution base were used.
@@ -1477,7 +1515,7 @@ fn native_answer_paths_keep_braces_whitespace_non_object_tokens_and_invocation_b
         );
     }
     let absolute = nested.join("{literal}");
-    fs::write(&path, r#"{"name":"app"}"#).unwrap();
+    fs::write(&path, r#"{"name":"app","hydragen":"=0.1.0"}"#).unwrap();
     let output = run(
         &nested,
         &["add", "../rules", "--answers", absolute.to_str().unwrap()],
@@ -1494,7 +1532,7 @@ fn cli_accepts_non_utf8_answer_path_even_when_its_first_native_byte_is_a_brace()
     use std::os::unix::ffi::OsStringExt;
     let fixture = Fixture::new();
     question_source(&fixture, "rules", json!({"q":{"type":"boolean"}}));
-    let original = r#"{"name":"app"}"#;
+    let original = r#"{"name":"app","hydragen":"=0.1.0"}"#;
     let current = fixture.current(LayerManifestFormat::Json, original);
     let spelling = OsString::from_vec(vec![b'{', 0xff, b'}']);
     let answer_path = fixture.app.join(&spelling);
@@ -1571,12 +1609,16 @@ fn parsing_and_verification_still_precede_inline_interpretation() {
         assert!(!text(&output.stderr).contains("Warning:"));
     }
     fs::remove_file(fixture.app.join("layer.json")).unwrap();
-    fs::write(&current, "name: app\n").unwrap();
+    fs::write(&current, "name: app\nhydragen: =0.1.0\n").unwrap();
     question_source(&fixture, "rules", json!({"q":{"type":"boolean"}}));
     let output = fixture.run(&["add", "../rules", "../missing", "--answers", "{bad"]);
     assert!(text(&output.stderr).contains("Could not resolve local directory '../missing'"));
     assert!(!text(&output.stderr).contains("Could not decode inline"));
-    fs::write(&current, "name: app\nanswers: {rules: {q: invalid}}\n").unwrap();
+    fs::write(
+        &current,
+        "name: app\nhydragen: =0.1.0\nanswers: {rules: {q: invalid}}\n",
+    )
+    .unwrap();
     let output = fixture.run(&["add", "../rules", "--answers", "{bad"]);
     assert!(text(&output.stderr).contains("Saved answer:"));
     assert!(!text(&output.stderr).contains("Could not decode inline"));
@@ -1595,7 +1637,10 @@ fn omitted_optionals_allow_unattended_add_and_explicit_empty_maps_without_answer
                 "none":{"optional":true,"enum":[]}
             }),
         );
-        let path = fixture.current(LayerManifestFormat::Json, r#"{"name":"app"}"#);
+        let path = fixture.current(
+            LayerManifestFormat::Json,
+            r#"{"name":"app","hydragen":"=0.1.0"}"#,
+        );
         let input = fixture._root.path().join("answers.json");
         fs::write(&input, "{}").unwrap();
         let args = match route {
@@ -1638,7 +1683,7 @@ fn required_empty_input_and_invalid_saved_or_supplied_optionals_fail_without_rep
             "rules",
             json!({"required":schema,"optional":{"optional":true,"type":"integer"}}),
         );
-        let original = br#"{"name":"app"}"#;
+        let original = br#"{"name":"app","hydragen":"=0.1.0"}"#;
         let path = fixture.current(
             LayerManifestFormat::Json,
             std::str::from_utf8(original).unwrap(),
@@ -1660,14 +1705,14 @@ fn required_empty_input_and_invalid_saved_or_supplied_optionals_fail_without_rep
         "rules",
         json!({"q":{"optional":true,"type":"integer"}}),
     );
-    let original = br#"{"name":"app"}"#;
+    let original = br#"{"name":"app","hydragen":"=0.1.0"}"#;
     let path = fixture.current(
         LayerManifestFormat::Json,
         std::str::from_utf8(original).unwrap(),
     );
     let output = fixture.run(&["add", "../rules", "--answers", r#"{"rules":{"q":"bad"}}"#]);
     assert!(assert_answer_refusal(&output, &path, original).contains("Invalid answer"));
-    let saved = br#"{"name":"app","answers":{"rules":{"q":"bad"}}}"#;
+    let saved = br#"{"name":"app","hydragen":"=0.1.0","answers":{"rules":{"q":"bad"}}}"#;
     fs::write(&path, saved).unwrap();
     let output = fixture.run(&["add", "../rules", "--answers", r#"{"rules":{"q":1}}"#]);
     let error = assert_answer_refusal(&output, &path, saved);

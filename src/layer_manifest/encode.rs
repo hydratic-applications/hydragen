@@ -10,6 +10,7 @@ const ROOT_FIELDS: &[&str] = &[
     "name",
     "author",
     "description",
+    "hydragen",
     "dependencies",
     "questions",
     "answers",
@@ -20,6 +21,8 @@ const AUTHOR_FIELDS: &[&str] = &["name", "email", "url"];
 ///
 /// Source comments and layout are not retained. Every decoded value must survive
 /// the selected format's established decoder exactly before a candidate is returned.
+/// This is content-only encoding, not operational eligibility. Guarded init and
+/// verified add check running-version support before creating or replacing files.
 pub fn encode_document(
     document: &Value,
     format: LayerManifestFormat,

@@ -445,6 +445,14 @@ impl NameClaim {
 /// other callers. The current selected file must be regular rather than a symlink;
 /// dependency layer manifest symlinks remain readable. No staging or writes occur.
 pub fn prepare_add(invocation: &Path, sources: &[String]) -> Result<AddPlan, AddFailure> {
+    crate::compatibility::ensure_ready().map_err(|error| AddFailure {
+        directory: None,
+        discoveries: Vec::new(),
+        errors: vec![DependencyFailure {
+            origin: SourceOrigin::Current,
+            error: DependencyError::Schema(error),
+        }],
+    })?;
     let mut cache = DirectoryCache::default();
     let discovery = discover_current(invocation).map_err(|error| AddFailure {
         directory: None,
@@ -627,19 +635,129 @@ pub fn prepare_add(invocation: &Path, sources: &[String]) -> Result<AddPlan, Add
 mod tests {
     use super::*;
     use crate::layer_manifest::{LayerManifestCandidate, LayerManifestFormat};
+    use serde_json::json;
+
+    fn write_layer(directory: &Path, name: &str, extra: serde_json::Value) -> String {
+        fs::create_dir_all(directory).unwrap();
+        let mut document = json!({
+            "name": name,
+            "hydragen": crate::compatibility::init_requirement().unwrap()
+        });
+        document
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let text = document.to_string();
+        fs::write(directory.join("layer.json"), &text).unwrap();
+        text
+    }
+
+    #[test]
+    fn compatibility_checks_cover_current_existing_requested_and_repeat_before_any_staging() {
+        for failing in ["current", "existing", "requested", "repeat"] {
+            let root = tempfile::tempdir().unwrap();
+            let app = root.path().join("app");
+            let stored = root.path().join("stored");
+            let requested = root.path().join("requested");
+            let stored_extra = if matches!(failing, "existing" | "repeat") {
+                json!({"hydragen":"=99.0.0"})
+            } else {
+                json!({})
+            };
+            let stored_before = write_layer(&stored, "stored", stored_extra);
+            let requested_before = write_layer(
+                &requested,
+                "requested",
+                if failing == "requested" {
+                    json!({"hydragen":"=99.0.0"})
+                } else {
+                    json!({})
+                },
+            );
+            let mut extra = json!({"dependencies":["../stored"]});
+            if failing == "current" {
+                extra["hydragen"] = json!("=99.0.0");
+            }
+            let app_before = write_layer(&app, "app", extra);
+            let sources = if failing == "repeat" {
+                vec!["../stored".into()]
+            } else {
+                vec!["../requested".into()]
+            };
+            let failure = prepare_add(&app, &sources).unwrap_err();
+            assert!(!failure.errors.is_empty());
+            assert!(failure.errors.iter().all(|failure| matches!(
+                &failure.error,
+                DependencyError::LayerManifest(error)
+                    if matches!(error.as_ref(), LayerManifestError::Compatibility {
+                        source: crate::compatibility::Error::Unsupported { .. }, ..
+                    })
+            )));
+            assert_eq!(
+                matches!(failure.errors[0].origin, SourceOrigin::Current),
+                failing == "current"
+            );
+            for (directory, before) in [
+                (&app, &app_before),
+                (&stored, &stored_before),
+                (&requested, &requested_before),
+            ] {
+                assert_eq!(
+                    &fs::read_to_string(directory.join("layer.json")).unwrap(),
+                    before
+                );
+                assert_eq!(fs::read_dir(directory).unwrap().count(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn independent_unsupported_batch_sources_stay_ordered_and_transitives_are_not_loaded() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        write_layer(&app, "app", json!({}));
+        for name in ["first", "last"] {
+            write_layer(&root.path().join(name), name, json!({"hydragen":"=99.0.0"}));
+        }
+        write_layer(
+            &root.path().join("supported"),
+            "supported",
+            json!({
+                "dependencies":["../absent", "published@1.2.3"],
+            }),
+        );
+        let plan = prepare_add(&app, &["../supported".into()]).unwrap();
+        assert_eq!(plan.added()[0].name, "supported");
+        let failure = prepare_add(
+            &app,
+            &["../first".into(), "../supported".into(), "../last".into()],
+        )
+        .unwrap_err();
+        assert_eq!(failure.errors.len(), 2);
+        assert!(matches!(
+            failure.errors[0].origin,
+            SourceOrigin::Argument { index: 0, .. }
+        ));
+        assert!(matches!(
+            failure.errors[1].origin,
+            SourceOrigin::Argument { index: 2, .. }
+        ));
+        assert_eq!(fs::read_dir(&app).unwrap().count(), 1);
+        assert!(!root.path().join("absent").exists());
+    }
 
     #[test]
     fn directory_cache_reuses_success_and_discovery_failure_without_rechecking() {
         let temporary = tempfile::tempdir().unwrap();
         let directory = fs::canonicalize(temporary.path()).unwrap();
         let path = directory.join("layer.yaml");
-        fs::write(&path, "name: before\n").unwrap();
+        fs::write(&path, "name: before\nhydragen: '=0.1.0'\n").unwrap();
         let mut cache = DirectoryCache::default();
         let first = cache.load(&directory).unwrap();
-        fs::write(&path, "name: after\n").unwrap();
+        fs::write(&path, "name: after\nhydragen: '=0.1.0'\n").unwrap();
         let second = cache.load(&directory).unwrap();
         assert!(Arc::ptr_eq(&first, &second));
-        assert_eq!(second.source, "name: before\n");
+        assert_eq!(second.source, "name: before\nhydragen: '=0.1.0'\n");
         assert_eq!(cache.discoveries.len(), 1);
 
         let inaccessible = directory.join("inaccessible");

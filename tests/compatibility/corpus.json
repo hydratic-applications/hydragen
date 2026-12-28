@@ -1,0 +1,93 @@
+{
+  "format": 1,
+  "cases": [
+    {
+      "id": "init-minimal-json",
+      "introduced": "0.1.0",
+      "support": ">=0.1.0 <2.0.0",
+      "contract": "Flag-only init creates only a named layer manifest and its generated support declaration.",
+      "files": {},
+      "command": {"operation": "init", "name": "example", "format": "json"},
+      "expect": {
+        "exit": "success",
+        "generatedCompatibility": true,
+        "documents": {"layer.json": {"name": "example"}},
+        "unchanged": [],
+        "absent": ["layer.yaml", "layer.yml", "layer.toml", "layer.jsonc"]
+      }
+    },
+    {
+      "id": "init-minimal-toml",
+      "introduced": "0.1.0",
+      "support": ">=0.1.0 <2.0.0",
+      "contract": "TOML init has the same decoded minimal configuration.",
+      "files": {},
+      "command": {"operation": "init", "name": "example", "format": "toml"},
+      "expect": {
+        "exit": "success",
+        "generatedCompatibility": true,
+        "documents": {"layer.toml": {"name": "example"}},
+        "unchanged": [],
+        "absent": ["layer.yaml", "layer.yml", "layer.json", "layer.jsonc"]
+      }
+    },
+    {
+      "id": "init-occupied-refusal",
+      "introduced": "0.1.0",
+      "support": ">=0.1.0 <2.0.0",
+      "contract": "Init refuses an occupied supported filename without reading or replacing it.",
+      "files": {"layer.yaml": "not a layer manifest\n"},
+      "command": {"operation": "init", "name": "example", "format": "json"},
+      "expect": {"exit": "refusal", "documents": {}, "unchanged": ["layer.yaml"], "absent": ["layer.json"]}
+    },
+    {
+      "id": "add-records-answers",
+      "introduced": "0.1.0",
+      "support": ">=0.1.0 <2.0.0",
+      "contract": "Add persists a direct reference and typed answers together, preserves support spelling and unknown data, and leaves the source unchanged.",
+      "files": {
+        "layer.json": "{\"name\":\"consumer\",\"hydragen\":\">=0.1.0   <2.0.0\",\"custom\":{\"keep\":false}}\n",
+        "shared/layer.json": "{\"name\":\"shared\",\"hydragen\":\">=0.1.0 <2.0.0\",\"questions\":{\"enabled\":{\"type\":\"boolean\"}}}\n"
+      },
+      "command": {"operation": "add", "sources": ["./shared"], "answers": {"shared": {"enabled": false}}},
+      "expect": {
+        "exit": "success",
+        "documents": {
+          "layer.json": {"name": "consumer", "hydragen": ">=0.1.0   <2.0.0", "custom": {"keep": false}, "dependencies": ["./shared"], "answers": {"shared": {"enabled": false}}}
+        },
+        "unchanged": ["shared/layer.json"],
+        "absent": ["layer.yaml"]
+      }
+    },
+    {
+      "id": "add-missing-required-refusal",
+      "introduced": "0.1.0",
+      "support": ">=0.1.0 <2.0.0",
+      "contract": "Prompt-free add with a missing required answer saves neither reference nor answers.",
+      "files": {
+        "layer.json": "{\"name\":\"consumer\",\"hydragen\":\">=0.1.0 <2.0.0\"}\n",
+        "shared/layer.json": "{\"name\":\"shared\",\"hydragen\":\">=0.1.0 <2.0.0\",\"questions\":{\"enabled\":{\"type\":\"boolean\"}}}\n"
+      },
+      "command": {"operation": "add", "sources": ["./shared"], "answers": {}},
+      "expect": {"exit": "refusal", "documents": {}, "unchanged": ["layer.json", "shared/layer.json"], "absent": ["layer.yaml"]}
+    },
+    {
+      "id": "add-unsupported-source-refusal",
+      "introduced": "0.1.0",
+      "support": ">=0.1.0 <2.0.0",
+      "contract": "Unsupported direct sources fail before interpreting unfamiliar questions or creating any destination/staging output.",
+      "files": {
+        "layer.json": "{\"name\":\"consumer\",\"hydragen\":\">=0.1.0 <2.0.0\"}\n",
+        "shared/layer.json": "{\"name\":\"shared\",\"hydragen\":\">=9.0.0 <10.0.0\",\"questions\":{\"future\":{\"$schema\":\"https://example.invalid/future\"}}}\n"
+      },
+      "command": {"operation": "add", "sources": ["./shared"]},
+      "expect": {
+        "exit": "refusal",
+        "stderrContains": ["does not declare support for Hydragen", ">=9.0.0 <10.0.0"],
+        "documents": {},
+        "unchanged": ["layer.json", "shared/layer.json"],
+        "absent": ["layer.yaml"]
+      }
+    }
+  ]
+}

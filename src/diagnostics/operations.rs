@@ -393,6 +393,13 @@ pub(super) fn io_failure(action: &str, path: &Path, source: &io::Error) -> Diagn
 
 pub(super) fn load(error: &LayerManifestError) -> Diagnostic {
     match error {
+        LayerManifestError::Compatibility { path, name, source } => {
+            super::content::compatibility_diagnostic(
+                source,
+                name.as_deref(),
+                &display(path.display()).to_string(),
+            )
+        }
         LayerManifestError::Missing { directory } => {
             let mut model = Diagnostic::new(format!(
                 "No layer manifest found in '{}'.",
