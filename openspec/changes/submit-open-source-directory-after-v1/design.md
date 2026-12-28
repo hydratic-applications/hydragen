@@ -10,11 +10,16 @@ ID and capability name remain unchanged to preserve links from draft PR #29.
 [Research checked on 2026-12-28](research.md) separates durable directories,
 editorially selected newsletters, curated lists, community posts, and time-bound
 launches. These are not all marketplaces, and they need different approaches.
+The [problem-led audience research](audience-research.md) adds the missing
+selection lens: people need to recognise their own maintenance problem before
+the directory, open-source status, or implementation language matters.
 
 ## Goals / Non-Goals
 
 **Goals:**
 - Reach relevant developers with an accurate, tryable released-product story.
+- Prioritise repeated setup and ongoing cross-repository reuse problems over
+  implementation-language affinity or generic launch exposure.
 - Assess the researched candidates and additional credible channels found during
   the post-release refresh; pursue those that remain applicable.
 - Earn organic awareness, feedback, adoption, and stars, without treating stars
@@ -31,6 +36,76 @@ launches. These are not all marketplaces, and they need different approaches.
 - Make every listing a permanent maintenance or README badge obligation.
 
 ## Decisions
+
+### Lead with the problem and the existing workflow
+
+Use the foundations' audience and scenarios rather than define a new target
+market through marketing. Start with maintainers of related repositories and
+template authors/consumers who must carry changes between projects while
+preserving useful differences. Developer-experience and platform teams are
+another relevant group, not the exclusive audience; a solo maintainer can have
+the same problem.
+
+For each selected audience record: the specific problem, current approach,
+primary-source evidence or clearly labelled hypothesis, released Hydragen
+capability that addresses it, demonstration/comparison, permitted route, and
+an invitation to try a concrete workflow. If the release cannot demonstrate
+the benefit, defer that claim and audience-specific campaign.
+
+Prioritise Copier and Cookiecutter/cruft users facing template maintenance and
+composition needs. Assess projen/shared-configuration users and platform teams
+maintaining many repositories where there is evidence of fit. These are outreach
+hypotheses, not a claim that users are dissatisfied or should migrate.
+Rust communities remain supplementary and relevant for actual Rust engineering
+content, not the default adoption audience.
+
+### Earn exposure with useful demonstrations and fair comparisons
+
+Prepare a problem-focused guide and a small reproducible lifecycle example before
+choosing launch copy. Where the release supports it, use the foundations' example:
+five related projects, only two needing a particular shared capability; introduce
+a shared improvement and a deliberate project-specific difference, then show
+selection, editing, and adoption with source/contribution visibility. Show setup
+and later maintenance, not only a successful initial command.
+
+Compare actual released versions on the same task and include where Copier,
+Cookiecutter/cruft, shared packages/configuration, or projen are a better fit.
+Copier supports updates and multiple templates; cruft supports Cookiecutter-based
+updates. Do not reduce them to one-shot generators or infer a current limitation
+from an old discussion. Record commands, versions, assumptions, limits, and any
+manual work. Claim time savings or reduced conflicts only with supporting evidence.
+
+A conceptual comparison is not an importer, drop-in replacement, interoperability
+claim, or promise that existing templates can run unchanged. Do not invent
+migration paths, conflict-free updates, Backstage integrations, or automatic
+fleet-wide rollouts. New product work identified by a demo remains separate.
+
+Publish useful material on a maintainer-owned canonical page, then adapt it for
+approved DEV/community posts, demonstrations, or organiser-approved talks.
+Candidate search phrases describe real problems, for example “keep project
+templates up to date” or “share configuration across repositories”; they are
+editorial hypotheses, not measured search-volume or SEO promises.
+
+### Treat adjacent communities as communities, not advertising inventory
+
+Copier's documented discussions, Cookiecutter's documented Discord, projen's
+`#projen` channel in cdk.dev, CNCF's platform-engineering group, and Backstage's
+community sessions are potential routes with different boundaries. Read current
+rules and obtain moderator/organiser agreement where appropriate before
+introducing Hydragen. Existing issues, old discussions, and case studies are
+research evidence, not a list of people to contact or threads to revive.
+
+Contribute an answer useful without the product link, disclose authorship, and
+link only when directly relevant and allowed. Do not create competitor support
+issues to announce Hydragen, mass-comment, scrape stargazers for outreach, send
+unsolicited promotional DMs, or apply another project's template topic to
+Hydragen to intercept searches. Follow Copier's specific AI policy as well as
+the existing human-authorship restrictions.
+
+Where community promotion is not permitted, record a skip and use an independent
+comparison/tutorial and the general channels instead. Backstage audiences are
+conditional on a concrete post-scaffolding use case or real integration; no
+new integration is authorised just to secure exposure.
 
 ### Use a published final release as the earliest trigger
 
@@ -58,7 +133,9 @@ login walls, and blocked research are uncertainties, not assumed eligibility.
 Recheck primary sources after release. Duplicate entries should be corrected or
 claimed through the service's supported process rather than submitted again.
 
-Start with Terminal Trove and Console for developer-tool fit. Review general
+Start with the problem-led audiences and evidence described above, choosing only
+permitted community routes. Supplement that work with Terminal Trove and Console
+for developer-tool discovery. Review general
 open-source catalogues explicitly: LibHunt, Free Software Directory, OSS Directory,
 and FOSS Atlas, with Open Hub, freshcode, and FossHub subject to their recorded
 constraints. Assess the free DevHunt listing and alternatives directories
@@ -178,6 +255,8 @@ Avoid adding tracking parameters to canonical community links.
 ## Open Questions
 
 - Which conditional channels fit the actual v1 release and current rules?
+- Which problem-specific examples can the released version demonstrate, and which
+  adjacent communities permit a useful comparison or case study?
 - Is any paid placement worth a separately approved budget?
 - Does any approved listing justify a badge, and where would it fit at that time?
 

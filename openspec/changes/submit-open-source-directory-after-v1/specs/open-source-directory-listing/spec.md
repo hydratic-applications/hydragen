@@ -1,5 +1,71 @@
 ## ADDED Requirements
 
+### Requirement: Outreach prioritises the reuse problem over implementation language
+
+Maintainers SHALL prioritise audiences with repeated project setup and ongoing
+cross-repository maintenance needs over generic implementation-language affinity.
+The audience plan SHALL cover template authors/consumers and multi-repository
+maintainers, with platform/developer-experience audiences assessed where relevant.
+Each selected audience SHALL have a documented problem, existing approach,
+evidence or labelled hypothesis, demonstrated released capability, useful example
+or comparison, and permitted outreach route. Rust-specific discovery SHALL remain
+supplementary rather than the sole basis for audience selection.
+
+#### Scenario: An audience shares Hydragen's implementation language but not its problem
+
+- **WHEN** a candidate is relevant only because the project is written in Rust
+- **THEN** that affinity alone does not prioritise it over a channel serving
+  evidenced template-maintenance or cross-repository reuse needs
+- **AND** relevant Rust engineering content can still be considered separately
+
+#### Scenario: A template-maintainer audience has a relevant maintenance problem
+
+- **WHEN** evidence identifies template composition, shared-file evolution, or
+  preserving project-specific differences as a maintenance concern
+- **THEN** the plan maps that concern to a verified released workflow and a
+  permitted community or publication route
+- **AND** unsupported benefits are deferred rather than promoted as implemented
+
+### Requirement: Comparisons demonstrate the lifecycle and represent existing tools fairly
+
+Problem-led material SHALL explain initial reuse and subsequent maintenance
+through a reproducible example where supported by the qualifying release.
+Comparisons SHALL identify tool versions, assumptions, actual capabilities,
+manual work, limits, and when existing approaches remain appropriate. They SHALL
+acknowledge Copier's update and multi-template support and cruft's
+Cookiecutter-based update support. Historical discussions SHALL NOT establish
+current defects, universal dissatisfaction, or unverified superiority.
+
+Material SHALL NOT imply template compatibility, automatic migration,
+conflict-free updates, fleet-wide rollout, or integrations without corresponding
+implemented and verified support. New product work SHALL remain separate.
+
+#### Scenario: A comparison targets Copier or Cookiecutter/cruft users
+
+- **WHEN** a maintainer prepares a workflow comparison for those audiences
+- **THEN** both approaches are assessed on the same task using documented
+  versions and assumptions, including later updates and local differences
+- **AND** unsupported claims of drop-in replacement, migration, or superiority
+  are omitted
+
+### Requirement: Adjacent-tool communities are not unsolicited promotion targets
+
+Before posting in adjacent-tool communities, maintainers SHALL verify current
+rules and an appropriate discussion, showcase, or organiser-approved route.
+Contributions SHALL disclose affiliation and offer context useful without the
+product link. Research threads SHALL NOT be treated as authorisation to revive
+old issues, advertise in support queues, scrape participants or stargazers, send
+unsolicited promotional messages, or mislabel Hydragen as another tool's template.
+If no permitted route exists, maintainers SHALL record a skip or deferral and use
+independent problem-focused material or another approved channel instead.
+
+#### Scenario: An old Copier discussion closely matches the problem
+
+- **WHEN** research finds a historical template-composition support discussion
+- **THEN** it is retained as evidence, not automatically selected for a promotional reply
+- **AND** any community contribution uses a current permitted route and applicable
+  authorship rules, with moderator agreement where needed
+
 ### Requirement: Directory work waits for a final release
 
 Maintainers SHALL defer all planned directory submissions, curated-list

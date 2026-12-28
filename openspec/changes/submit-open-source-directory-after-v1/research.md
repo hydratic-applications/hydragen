@@ -7,12 +7,21 @@ after the public final v1.0.0-or-later gate.
 
 ## Recommendation and scope
 
+Read [problem-led audience research](audience-research.md) first when deciding
+who to reach and what to demonstrate. It prioritises template authors/consumers,
+multi-repository maintainers, and relevant developer-experience teams by their
+maintenance needs, with Copier, Cookiecutter/cruft, projen, and platform-community
+routes. This directory register supplies distribution options, not the primary
+reason for someone to adopt Hydragen. Rust is an implementation detail, not a
+substitute for problem fit.
+
 Prioritise places where developers already look for tools that solve repeated
 project setup and cross-repository maintenance. Hydragen is a Rust CLI with
 optional AI goals, not inherently a hosted SaaS, AI coding agent, or replacement
 for a specific proprietary product. Describe the release, not the roadmap.
 
-Use the following first-pass order:
+After selecting problem-matched audiences and permitted routes, use the following
+first-pass order for supplementary discovery:
 
 1. Terminal Trove and Console: direct terminal/developer-tool audience.
 2. General open-source catalogues: LibHunt, Free Software Directory, OSS Directory,

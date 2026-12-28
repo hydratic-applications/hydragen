@@ -6,10 +6,23 @@ developer-tool directories, curated lists, and launch communities, aiming to ear
 awareness, useful feedback, adoption, and genuine GitHub stars without promoting
 unfinished goals as released capabilities.
 
+The primary audience is people repeatedly setting up and maintaining related
+projects: template authors and consumers, maintainers of multiple repositories,
+and developer-experience/platform teams. Implementation language and open-source
+status are discovery attributes, not the main reason to adopt Hydragen.
+
 ## What Changes
 
 - Gate this work on a publicly released final Hydragen v1.0.0 or later; a
   prerelease, planned milestone, or version bump alone does not qualify.
+- Lead with the problems in the foundations: repeated setup, unwanted template
+  content, separately maintained copies, hard-to-share improvements, and unclear
+  boundaries between shared content and project-specific changes.
+- Prioritise relevant Copier, Cookiecutter/cruft, shared-configuration, and
+  multi-repository developer-experience audiences. Map each audience's problem to
+  a demonstrated release capability, a useful example/comparison, and a permitted
+  outreach route; [audience research](audience-research.md) supplies evidence and
+  conditional community routes.
 - Expand beyond TrustOpenSourceAlternative to all suitable channels identified by
   a bounded, evidence-backed review. Keep a dated candidate register with
   audience fit, submission route, prerequisites, cost, uncertainties, and a
@@ -17,8 +30,9 @@ unfinished goals as released capabilities.
 - Cover general open-source catalogues explicitly: LibHunt, Free Software
   Directory, OSS Directory, and FOSS Atlas, with Open Hub, freshcode, and FossHub
   assessed conditionally.
-- Prioritise developer-specific discovery through Terminal Trove and Console,
-  with DevHunt's free directory as another listing candidate. Assess Show HN and
+- Supplement problem-led outreach with developer-specific discovery through
+  Terminal Trove and Console, with DevHunt's free directory as another listing
+  candidate. Assess Show HN and
   Product Hunt as distinct launch activities, and alternatives directories as
   one category rather than the centre of the plan.
 - Evaluate proprietary-alternative directories, broader launch sites, community
@@ -29,6 +43,10 @@ unfinished goals as released capabilities.
   paid product that Hydragen replaces.
 - Prepare one reusable factual submission pack, adapt it to each channel, and
   respect community rules, human-authorship requirements, and maintainer accounts.
+- Prepare fair, reproducible comparisons and problem-focused guides that explain
+  when existing approaches remain appropriate. Do not promise Copier/Cookiecutter
+  compatibility, automatic migration, conflict-free updates, or integrations
+  unless actually implemented and verified.
 - Default to free routes. Paid review, launch, advertising, required backlinks,
   repository mirroring, and package publishing require separate explicit approval.
 - Review any approved listing before considering an optional README badge;
@@ -45,7 +63,7 @@ unfinished goals as released capabilities.
 
 - `open-source-directory-listing`: Release-gated selection, submission, and
   follow-up across suitable directories, curated lists, and launch communities,
-  including review of optional README badges.
+  including problem-led audience targeting and review of optional README badges.
 
 ### Modified Capabilities
 
