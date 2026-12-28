@@ -3,6 +3,36 @@
 This record is updated as checks complete. It is not release approval or evidence
 that a protected publishing workflow exists.
 
+## Windows diagnostic-test follow-up
+
+On PR #27 head `502b9b5`, hosted Linux stable/MSRV tests and the coverage
+generation, total-coverage and changed-line gates passed. Native Windows stable
+failed three tests in `compatibility_diagnostics` (seven passed). The Windows
+MSRV step did not run after that failure.
+
+The [failed Windows job](https://github.com/hydratic-applications/hydragen/actions/runs/52225403825/job/161500855568)
+shows correct diagnostic paths such as `../rules\layer.json`. Five assertions
+instead hard-code `/` before the filename. Independent review approved changing
+only those assertions to native path joining, preserving the original relative
+reference and exact filename. Production diagnostics, every other assertion,
+ordering, counts, streams and no-write checks remain unchanged. The follow-up
+assessment is `none`: no public contract or historical corpus changes.
+
+The complete affected target passed **13 tests on stable and 13 on Rust 1.89.0**
+on macOS (the target has three additional Unix-only cases). Formatting, assessment
+schema validation, PR-mode evaluation against exact pre-fix head
+`502b9b59bc4df1dd71479995baaf08ae04eb1db6`, and diff checks also passed.
+
+Evidence:
+- `/private/var/folders/p9/02qtjw2138dd0jbmmjb0k45r0000gp/T/opencode/hydragen-windows-diagnostic-fix-w8lnrk44`
+- `/private/var/folders/p9/02qtjw2138dd0jbmmjb0k45r0000gp/T/opencode/hydragen-windows-diagnostic-remaining-q7nvr_ho`
+
+The first wrapper stopped after the successful stable target because it expected
+Windows' ten-test inventory on Unix. That successful test result was retained,
+not rerun; the remaining checks ran separately. No test or production failure
+occurred in this local validation. Native Windows success remains pending the
+subsequent hosted run.
+
 ## Latest-main integration: validated and published for review
 
 The user requested merging latest remote main into this branch before opening

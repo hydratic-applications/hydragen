@@ -214,7 +214,12 @@ fn missing_type_syntax_bounds_and_mismatch_are_distinct_in_every_format_without_
             assert!(text.contains(headline), "{format}: {document}: {text}");
             assert!(text.contains(correction), "{text}");
             assert!(
-                text.contains(&format!("../rules/{}", format.filename())),
+                text.contains(
+                    &Path::new("../rules")
+                        .join(format.filename())
+                        .display()
+                        .to_string()
+                ),
                 "{text}"
             );
             assert!(text.contains("rules"), "{text}");
@@ -305,7 +310,15 @@ fn unsupported_content_is_gated_before_invalid_names_authors_dependencies_and_qu
             text.contains("does not declare support for Hydragen 0.1.0"),
             "{text}"
         );
-        assert!(text.contains("../rules/layer.json"), "{text}");
+        assert!(
+            text.contains(
+                &Path::new("../rules")
+                    .join("layer.json")
+                    .display()
+                    .to_string()
+            ),
+            "{text}"
+        );
         if document["name"] == "rules" {
             assert!(text.contains("Layer 'rules'"), "{text}");
         } else {
@@ -412,9 +425,28 @@ fn existing_and_requested_compatibility_failures_join_ordered_mixed_source_diagn
         text.contains("Dependency checks failed (4 errors)."),
         "{text}"
     );
-    assert!(text.contains("../stored/layer.yaml"), "{text}");
-    assert!(text.contains("../bad/layer.json"), "{text}");
-    assert!(text.contains("../unsupported/layer.json"), "{text}");
+    assert!(
+        text.contains(
+            &Path::new("../stored")
+                .join("layer.yaml")
+                .display()
+                .to_string()
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(&Path::new("../bad").join("layer.json").display().to_string()),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            &Path::new("../unsupported")
+                .join("layer.json")
+                .display()
+                .to_string()
+        ),
+        "{text}"
+    );
     assert!(
         text.contains("Supported Hydragen versions: =99.0.0"),
         "{text}"
