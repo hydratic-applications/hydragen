@@ -704,6 +704,7 @@ impl Case {
     }
 
     pub fn assert_diagnostic(&self, text: &str) {
+        let text = text.strip_prefix('\n').unwrap_or(text);
         let failures = self.labels.len().max(1);
         let labels = self.labels.iter().map(String::as_str).collect::<Vec<_>>();
         super::diagnostic_body_support::assert_verification(text, failures, &labels);

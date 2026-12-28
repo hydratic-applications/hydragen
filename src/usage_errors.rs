@@ -19,6 +19,7 @@ impl Diagnostic {
             summary,
             details: Vec::new(),
             usage: entry.map(|entry| entry.usage.clone()),
+            syntax: entry.map(|entry| entry.syntax()),
             example: None,
             help: Some(entry.map_or_else(
                 || "hydragen --help".to_owned(),
@@ -203,6 +204,22 @@ mod tests {
         }
     }
 
+    fn assert_neutral_usage_only(text: &str) {
+        let mut saw_usage = false;
+        for line in text.lines().skip(1) {
+            let plain = console::strip_ansi_codes(line);
+            if plain.trim_start().starts_with("Usage:") {
+                saw_usage = true;
+                assert!(line.contains("\x1b[36m"), "{line:?}");
+                assert!(line.contains("\x1b[1m"), "{line:?}");
+                assert!(!line.contains("\x1b[31m"), "{line:?}");
+            } else {
+                assert!(!line.contains('\x1b'), "{line:?}");
+            }
+        }
+        assert!(saw_usage);
+    }
+
     fn command() -> clap::Command {
         let mut command = crate::Cli::command()
             .bin_name("hydragen")
@@ -268,7 +285,8 @@ mod tests {
             ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
         );
         let text = render(error, &command, plain());
-        assert!(text.contains("Commands: init, add, help"), "{text}");
+        assert!(text.contains("Commands: init, add"), "{text}");
+        assert!(!text.contains("Commands: init, add, help"), "{text}");
         assert!(!text.contains("Options:"));
         assert!(!text.contains("Build projects from shared layers"));
         assert!(text.ends_with("For more information, try 'hydragen --help'.\n"));
@@ -301,7 +319,7 @@ mod tests {
             (
                 vec!["hydragen", "ad"],
                 ErrorKind::InvalidSubcommand,
-                vec!["Error: Unrecognized subcommand 'ad'", "add", "Tip:"],
+                vec!["Error: Unrecognized command 'ad'", "add", "Tip:"],
             ),
             (
                 vec!["hydragen", "init", "--name"],
@@ -316,6 +334,45 @@ mod tests {
                 assert!(text.contains(detail), "{detail}: {text}");
             }
             assert!(!text.contains('\x1b'));
+        }
+    }
+
+    #[test]
+    fn command_wording_keeps_typed_missing_context_and_opaque_details_distinct() {
+        let command = command();
+        for decorated in [false, true] {
+            let presentation = Presentation {
+                decorated,
+                basic: false,
+            };
+            let mut missing = clap::Error::new(ErrorKind::MissingSubcommand).with_cmd(&command);
+            missing.insert(
+                ContextKind::InvalidSubcommand,
+                ContextValue::String("parent\x1b[2J\ncommand".into()),
+            );
+            missing.insert(
+                ContextKind::ValidSubcommand,
+                ContextValue::Strings(vec!["init".into(), "add".into()]),
+            );
+            let text = render(missing, &command, presentation);
+            let plain = console::strip_ansi_codes(&text);
+            assert!(
+                plain.contains(r"'parent\x1b[2J\ncommand' requires a command."),
+                "{plain}"
+            );
+            assert!(plain.contains("Commands: init, add"));
+            assert!(!plain.contains("subcommand"));
+
+            // Opaque framework details are data, not application-authored copy.
+            // Their terminology and actual input must not be text-replaced.
+            let opaque_error = clap::Error::raw(
+                ErrorKind::ArgumentConflict,
+                "framework subcommand detail for 'render'",
+            );
+            let text = render(opaque_error, &command, presentation);
+            let plain = console::strip_ansi_codes(&text);
+            assert!(plain.contains("Could not parse command-line arguments."));
+            assert!(plain.contains("framework subcommand detail for 'render'"));
         }
     }
 
@@ -339,7 +396,7 @@ mod tests {
     }
 
     #[test]
-    fn decoration_colours_only_the_headline_with_the_same_plain_details() {
+    fn decoration_shares_neutral_usage_roles_and_keeps_ordinary_details_plain() {
         let (error, command) = failure(&["hydragen", "add"]);
         let plain_text = render(error, &command, plain());
         let (error, command) = failure(&["hydragen", "add"]);
@@ -356,7 +413,7 @@ mod tests {
             console::strip_ansi_codes(&styled),
             format!("✕ {plain_text}")
         );
-        assert!(styled.lines().skip(1).all(|line| !line.contains('\x1b')));
+        assert_neutral_usage_only(&styled);
     }
 
     #[test]
@@ -620,7 +677,7 @@ mod tests {
                     (K::InvalidSubcommand, V::String("ad".into())),
                     (K::SuggestedSubcommand, V::Strings(vec!["add".into()])),
                 ],
-                vec!["Unrecognized subcommand 'ad'.", "Tip: Did you mean 'add'?"],
+                vec!["Unrecognized command 'ad'.", "Tip: Did you mean 'add'?"],
             ),
             (
                 E::MissingRequiredArgument,
@@ -639,7 +696,7 @@ mod tests {
                         V::Strings(vec!["init".into(), "add".into()]),
                     ),
                 ],
-                vec!["requires a subcommand.", "Commands: init, add"],
+                vec!["requires a command.", "Commands: init, add"],
             ),
             (E::InvalidUtf8, vec![], vec!["Invalid UTF-8 was detected"]),
             (
@@ -728,7 +785,7 @@ mod tests {
                 },
             );
             assert_eq!(console::strip_ansi_codes(&styled), format!("✕ {text}"));
-            assert!(styled.lines().skip(1).all(|line| !line.contains('\x1b')));
+            assert_neutral_usage_only(&styled);
         }
         let (error, command) = failure(&["hydragen"]);
         assert_eq!(error.kind(), E::DisplayHelpOnMissingArgumentOrSubcommand);

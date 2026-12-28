@@ -103,6 +103,13 @@ useful choice over existing approaches.
    intentionally designed, including when plain output is appropriate, without
    requiring a particular visual style.
 
+   Help should support developers who are unsure what to run. Explain each
+   command's purpose and each option's effect in clear, concise language, leading
+   with the user's action and what it affects rather than internal mechanics.
+   Supply enough context to act without prior design knowledge; brevity should
+   remove noise, not hide important consequences or leave essential terms
+   unexplained.
+
    Keep routine interaction quiet. Do not front-load generic instructions for
    every developer to read before the first useful prompt. Make labels, defaults
    and controls understandable on their own, and offer concise help where it is
@@ -607,6 +614,54 @@ harder to scan than typing the name directly.
 Changing descriptions as focus moves can make that list harder to scan too. Keep
 source context stable while the developer navigates the choices.
 
+A developer moving from guided prompts to `hydragen --help` or command-specific help
+can face a similar attention cost: the prompts use colour, bold text, and dimmed
+context, but uniformly formatted help makes commands, options, and section
+boundaries harder to find at a glance. Help should feel consistent with the rest
+of the CLI while keeping a clear hierarchy when styling is disabled or its output
+is redirected.
+
+An opening description such as “Build projects from shared layers” can also give
+an incomplete impression of the development system or suggest capabilities the
+prototype does not yet provide. A short, accurate introduction and a clear link
+to fuller documentation should orient developers without replacing the usage
+guidance and safety information they need offline.
+
+Likewise, describing `add` as “Declare verified local layer dependencies without
+fetching or rendering” makes a reader understand verification and rendering
+before learning that it adds layers to the current layer. Lead with that task,
+then explain which layer is current and what relationship is recorded. Keep
+relevant limitations in the detailed guidance rather than make them the
+command's basic definition.
+
+Even short summaries can imply the wrong operation: “create a layer in the current
+directory” can sound like repeatedly creating layers inside it, and plural
+“layers” can suggest that add requires several inputs. Describe setting up the
+directory itself and accepting one or more layers, with focused detail explaining
+the actual behaviour.
+
+Presenting both a `help` command and a `--help` option can add another choice
+without a distinct purpose. Even describing the former as “help for a command”
+leaves readers unsure how to request general help. Prefer one convention:
+`hydragen --help` for the overview and `hydragen add --help` for a command's details.
+The option descriptions should reinforce that convention: “Show general help”
+or “Show help for hydragen add” is clearer than “Print help” or “Show help for this
+command”. Naming the command removes uncertainty about what “this” refers to.
+Other options also need to explain their effect and expected input, not assume
+the reader knows what to supply or how the option changes the operation.
+
+The general usage overview should also make command-specific options and
+arguments discoverable and show how to find their details, rather than leave
+readers to assume that selecting a command is the whole invocation.
+
+That understanding should carry between help and errors. A developer seeing
+`hydragen --help` advertise command-specific arguments should not get a different
+root overview after `hydragen notreal`. Likewise, switching from a guided command
+to help or an error should not make output crowd the shell command when the
+guided flow provides breathing room. Shared syntax and consistent opening
+separation reduce these small surprises without adding decoration or changing
+machine-readable output.
+
 One developer changes a shared configuration without AI tools. Another uses their
 own AI assistant for help and later delegates an update to an agent. Both need to
 find the same dependency and selected version, understand local contributions,
@@ -693,6 +748,14 @@ For a smaller example, a button layer could ask which variant to use. Consumers
 would persist different answers and receive different configured content from
 the same source. If consumers repeatedly replace most of the result, reconsider
 the supported choices, extension interfaces, or whether they share the same need.
+
+A developer adding only `ui` and answering its `variant` question has already
+identified the layer through `hydragen add ../ui`. Requiring
+`{"ui":{"variant":"primary"}}` repeats that context; the proposed shorthand
+`{"variant":"primary"}` would remove that extra step. Adding several layers still
+needs layer-name groups to identify each answer's recipient. Such input
+conveniences should preserve answer validation and the saved relationship, not
+make attribution ambiguous or change what the layer manifest stores.
 
 ### Intentional local changes and partially shared files
 

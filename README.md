@@ -341,7 +341,7 @@ layer manifest was formatted; a repeat already in the standard layout reports
 no changes. No-change results are informational and still exit successfully.
 Warnings and errors from either command use
 standard error, and errors return a nonzero exit status. Global
-`--non-interactive` is accepted before or after either subcommand.
+`--non-interactive` is accepted before or after either command.
 
 Terminal status messages use colour only when all standard streams are terminals,
 CI is disabled, and `TERM` is not `dumb`. A nonempty `NO_COLOR` or `CLICOLOR=0`

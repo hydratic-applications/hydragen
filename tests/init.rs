@@ -794,10 +794,10 @@ fn help_explains_defaults_and_optional_metadata_without_writes() {
         assert!(help.contains("Usage:"));
         if arguments.len() == 2 {
             for expected in [
-                "Optional name override",
+                "Set the layer name",
                 "current directory name",
-                "Optional person",
-                "Optional explanation",
+                "Credit a person or organisation",
+                "Describe what the layer provides",
                 "hydragen init --name shared-rules",
                 "--author \"Example team\"",
                 "--format <FORMAT>",
