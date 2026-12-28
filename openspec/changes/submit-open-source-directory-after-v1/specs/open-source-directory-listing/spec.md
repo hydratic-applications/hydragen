@@ -2,16 +2,19 @@
 
 ### Requirement: Directory work waits for a final release
 
-Maintainers SHALL defer submission to TrustOpenSourceAlternative and any
-associated README seal until Hydragen has a publicly released final v1.0.0 or
-later. They SHALL record the qualifying version and release URL before proceeding.
+Maintainers SHALL defer all planned directory submissions, curated-list
+contributions, newsletter pitches, launch/community posts, related repository
+metadata updates, and README badges until Hydragen has a publicly released final
+v1.0.0 or later. They SHALL record the qualifying version and release URL before
+proceeding. Research and planning SHALL remain permitted before that gate.
 This gate SHALL NOT introduce automatic submission or a release blocker.
 
 #### Scenario: Only a development or prerelease version exists
 
 - **WHEN** no qualifying public final release exists, including when v1.0.0 is
   only planned, declared in source, or available as a prerelease
-- **THEN** submission and seal work remain deferred with their tasks unchecked
+- **THEN** outreach, metadata, submission, and badge work remain deferred with
+  their tasks unchecked
 - **AND** no directory approval is required to release Hydragen
 
 #### Scenario: A qualifying release has been published
@@ -22,11 +25,12 @@ This gate SHALL NOT introduce automatic submission or a release blocker.
 
 ### Requirement: Submission describes released capabilities
 
-Before submitting, maintainers SHALL recheck the directory's current terms,
+Before submitting to any channel, maintainers SHALL recheck its current terms,
 assessment criteria, and suitability, confirm public repository access, and
 record their decision. A submission SHALL describe released capabilities,
-limitations, licensing, and installation accurately. It SHALL NOT invent a paid
-replacement, require a perfect rubric score, or change repository visibility.
+limitations, licensing, actual platform support, and installation accurately.
+It SHALL NOT invent a paid replacement, require a perfect rubric score, change
+repository visibility, or imply that intended AI/agent interfaces are implemented.
 
 #### Scenario: Directory remains suitable
 
@@ -44,9 +48,10 @@ replacement, require a perfect rubric score, or change repository visibility.
 
 ### Requirement: An approved listing precedes any optional seal
 
-Maintainers SHALL consider a README seal only after reviewing an approved,
-published listing for the correct repository and accurate claims. A selected
-seal SHALL use verified public HTTPS image and listing URLs, descriptive
+Maintainers SHALL consider a README badge only after reviewing an approved,
+published listing or evidenced award for the correct repository and accurate
+claims. Listing approval SHALL NOT require adding a badge for every provider.
+A selected seal SHALL use verified public HTTPS image and listing URLs, descriptive
 alternative text, and readable wrapping. It SHALL NOT imply security
 certification, correctness, comprehensive testing, or production readiness.
 The README badge specification and relevant local checks SHALL be reconciled in
@@ -64,4 +69,83 @@ requirement for ordinary builds, tests, or CLI use.
 - **WHEN** an accurate approved listing is available
 - **THEN** the maintainer records whether the seal adds enough reader value
 - **AND** either records a reason to omit it or prepares the reviewed README,
-  specification, and check updates using verified URLs and bounded claims
+   specification, and check updates using verified URLs and bounded claims
+
+### Requirement: Channel selection is evidence-backed and finite
+
+Maintainers SHALL maintain a dated register covering the researched directories,
+curated lists, newsletters, launch sites, and communities, plus credible new
+candidates identified during the post-release refresh. The register SHALL
+explicitly cover general open-source catalogues and new-launch opportunities,
+not only proprietary-alternative directories. Each candidate SHALL have
+an audience-fit assessment, source/route, prerequisites, cost or uncertainty,
+owner, and submit/defer/skip decision with a reason. Existing entries SHALL be
+checked before creating new ones. “All appropriate” SHALL mean reviewing this
+portfolio and pursuing eligible selected channels, not submitting indiscriminately
+or claiming exhaustive coverage of the internet.
+
+#### Scenario: A researched channel meets current requirements
+
+- **WHEN** a refreshed candidate has relevant users and satisfied prerequisites
+- **THEN** its submission decision and current primary-source evidence are recorded
+- **AND** any existing Hydragen entry is updated or claimed through the supported
+  process rather than duplicated
+
+#### Scenario: A channel requires an unsupported claim or unmet threshold
+
+- **WHEN** a candidate requires a proprietary replacement, adoption threshold,
+  website, or other prerequisite that Hydragen cannot honestly satisfy
+- **THEN** the maintainer records deferral or exclusion and the reason
+- **AND** does not fabricate claims, stars, history, or eligibility
+
+### Requirement: Outreach respects permissions and community rules
+
+External actions SHALL use maintainer-approved destinations, public payloads,
+account use, and timing. Free routes SHALL be the default; spending, required
+backlinks/badges, mirrors, and package-distribution obligations SHALL require
+separate explicit approval. Maintainers SHALL honour local self-promotion and
+human-authorship rules, disclose affiliation, and avoid prohibited AI-generated
+content, automated posting, mass messaging, fake accounts, bought engagement,
+coordinated voting, and star exchanges. Publishing/distribution changes SHALL
+remain separately reviewed work rather than implicit listing tasks.
+
+#### Scenario: Free listing and paid launch are different products
+
+- **WHEN** a channel offers a free directory entry and a paid launch or fast-track
+- **THEN** approving the free listing does not authorise the paid offering
+- **AND** unapproved paid or backlink conditions lead to deferral or a separate decision
+
+#### Scenario: A contribution requires human authorship
+
+- **WHEN** a selected community or curated list prohibits generated submissions
+- **THEN** the maintainer writes and submits the actual contribution in accordance
+  with those rules
+- **AND** generated planning material is not repurposed as prohibited public copy
+
+### Requirement: Outcomes and genuine awareness are reviewed without guarantees
+
+Maintainers SHALL record each submission's date, destination or available
+reference, owner, status, and review date, and record available baseline and
+roughly 7-day/30-day observations of stars, aggregate traffic, and useful
+feedback/adoption signals. Missing data and causal-attribution limits SHALL be
+explicit. Measurement SHALL NOT require invasive tracking, new analytics
+permissions, guaranteed acceptance, or a star quota.
+
+Pending editorial decisions, later eligibility, badge decisions, and observations
+outside this increment SHALL receive an owner and follow-up date or trigger
+before archival. A pending submission with that follow-up SHALL NOT indefinitely
+block closure. PR #29 SHALL remain draft until tasks are resolved and this
+OpenSpec change is archived.
+
+#### Scenario: A listing remains in an external review queue
+
+- **WHEN** an approved submission is still pending at close-out
+- **THEN** its status, owner, and follow-up date are recorded
+- **AND** that external queue alone does not prevent archival
+
+#### Scenario: Stars change after several channels launch
+
+- **WHEN** available metrics show a change after outreach across multiple channels
+- **THEN** the maintainer records observed changes and available referrers without
+  claiming that one listing caused the change
+- **AND** unavailable analytics or lack of star growth does not fail the increment
