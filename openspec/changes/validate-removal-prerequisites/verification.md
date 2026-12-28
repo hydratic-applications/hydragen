@@ -8,8 +8,8 @@ Independent review approved the prerequisite matrix, specifications, core
 preservation API, CLI integration, documentation and final private test seams.
 Source-review approval is separate from the executed results below.
 
-The standalone built-CLI smoke also passed. Publication and local installation
-are separate gates; their evidence will be recorded after those actions complete.
+The standalone built-CLI smoke, publication and backed-up local installation
+also passed; their separate evidence is recorded below.
 This record does not replace the historical evidence for the predecessor changes.
 
 ## Executed gates
@@ -142,3 +142,31 @@ the bounded process checks. The final 40-column help and captured legacy warning
 were also inspected directly for clear ownership wording, actual file attribution,
 no answer payloads and truthful completed-removal state. Local evidence is under
 `operation-aware-evidence-i3g5l2ph` in the session temporary directory.
+
+## Publication and installed-path verification
+
+Implementation commit `e078e8d` was pushed to `feat/remove-layer-dependencies`,
+and [PR #28](https://github.com/hydratic-applications/hydragen/pull/28) was updated
+to describe the implemented prerequisite policy and final validation. The PR
+remains unmerged.
+
+The existing executable at
+`/Users/Leyton/Developer/Personal/hydragen-2/target/debug/hydragen` was replaced
+atomically only after a fresh verified backup and successful staging smokes.
+The installed-path smokes also passed, using the same scenarios and terminal
+captures as the standalone check. No real project layer manifest was used as a
+destructive smoke fixture.
+
+- Installed SHA-256:
+  `b8575114011c24505fec5ee8ca5b95536c390305d1bdabb9b2e94a73b887afa4`.
+- Previous executable SHA-256:
+  `e31b6652f0a1e1a0acfc25684cbedfa6b65dda165602cb18359a5010de33939c`.
+- Verified backup:
+  `/private/var/folders/p9/02qtjw2138dd0jbmmjb0k45r0000gp/T/opencode/operation-aware-backup-oslro_q4/hydragen`.
+- Local staging/installed evidence:
+  `operation-aware-evidence-xxm5du23` in the session temporary directory.
+
+Installation did not rebuild the binary. Its source timestamp/provenance was
+checked against the fully tested implementation before installation. Later builds
+in the primary checkout can overwrite this development executable; this record
+describes the verified installation at completion, not an immutable release.

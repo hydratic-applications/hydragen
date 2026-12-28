@@ -47,4 +47,4 @@
 - [x] 6.3 Review revised documentation as a first-time reader and confirm no nonexistent checking command, automatic migration, broad strictness relaxation or source certification is implied.
 - [x] 6.4 Run strict OpenSpec validation and authorized format/lint/full stable and MSRV suites plus actual CLI safety smoke; record current evidence and limitations without overwriting historical verification claims.
 - [x] 6.5 Complete independent final implementation/diagnostic/preservation review and resolve findings before marking implementation complete.
-- [ ] 6.6 Parent completes separately authorized commit/push and PR28 update, backups/atomic local CLI installation and installed-path smoke after final gates; do not treat artifact creation as publication authorization.
+- [x] 6.6 Parent completes separately authorized commit/push and PR28 update, backups/atomic local CLI installation and installed-path smoke after final gates; do not treat artifact creation as publication authorization.
