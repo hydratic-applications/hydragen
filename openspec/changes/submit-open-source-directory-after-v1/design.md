@@ -88,6 +88,25 @@ editorial hypotheses, not measured search-volume or SEO promises.
 
 ### Treat adjacent communities as communities, not advertising inventory
 
+Use this post-release sequence:
+
+1. Publish the problem-focused example/comparison at a maintainer-owned canonical
+   location. Independent publication does not require an adjacent tool's approval
+   or imply its endorsement.
+2. Share through maintainer-owned accounts and channels that explicitly accept
+   relevant submissions, following their rules.
+3. For a small number of closely matched adjacent communities, use an explicitly
+   permitted showcase/contribution route. If permission is unclear, first ask a
+   moderator or organiser whether the specific topic belongs and where.
+4. Answer genuine current questions only when the response is welcome, useful
+   without the link, and supported by released capabilities.
+
+A permission request identifies the subject, discloses the maintainer's
+involvement, and asks about fit and placement; it is not the full promotional
+pitch. Record explicit rule permission or moderator/organiser approval before
+posting. Silence is not approval. Accept a refusal without pushing or moving the
+same pitch to another channel in that community.
+
 Copier's documented discussions, Cookiecutter's documented Discord, projen's
 `#projen` channel in cdk.dev, CNCF's platform-engineering group, and Backstage's
 community sessions are potential routes with different boundaries. Read current
@@ -101,6 +120,12 @@ issues to announce Hydragen, mass-comment, scrape stargazers for outreach, send
 unsolicited promotional DMs, or apply another project's template topic to
 Hydragen to intercept searches. Follow Copier's specific AI policy as well as
 the existing human-authorship restrictions.
+
+When someone asks how to do something in Copier or another existing tool,
+primarily answer that question using its supported approach; do not redirect it
+into a Hydragen pitch. Broader questions about available approaches can warrant
+a qualified mention only when directly relevant, allowed, and accompanied by
+affiliation disclosure. Community participation is not a disguised sales funnel.
 
 Where community promotion is not permitted, record a skip and use an independent
 comparison/tutorial and the general channels instead. Backstage audiences are

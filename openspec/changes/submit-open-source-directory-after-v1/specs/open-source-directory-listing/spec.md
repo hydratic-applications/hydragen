@@ -50,6 +50,14 @@ implemented and verified support. New product work SHALL remain separate.
 
 ### Requirement: Adjacent-tool communities are not unsolicited promotion targets
 
+Maintainers SHALL first publish useful problem-focused material independently
+and use owned or explicitly open submission channels before pursuing adjacent-tool
+community exposure. Where local rules do not explicitly permit the intended
+contribution, maintainers SHALL obtain moderator or organiser permission before
+posting. A request SHALL identify the topic and affiliation and ask about fit
+and placement without delivering an unsolicited full promotional pitch.
+Silence SHALL NOT count as approval, and refusals SHALL be respected.
+
 Before posting in adjacent-tool communities, maintainers SHALL verify current
 rules and an appropriate discussion, showcase, or organiser-approved route.
 Contributions SHALL disclose affiliation and offer context useful without the
@@ -58,6 +66,8 @@ old issues, advertise in support queues, scrape participants or stargazers, send
 unsolicited promotional messages, or mislabel Hydragen as another tool's template.
 If no permitted route exists, maintainers SHALL record a skip or deferral and use
 independent problem-focused material or another approved channel instead.
+Responses to tool-specific support questions SHALL primarily address the tool's
+supported solution rather than redirect the question into a Hydragen pitch.
 
 #### Scenario: An old Copier discussion closely matches the problem
 
@@ -65,6 +75,13 @@ independent problem-focused material or another approved channel instead.
 - **THEN** it is retained as evidence, not automatically selected for a promotional reply
 - **AND** any community contribution uses a current permitted route and applicable
   authorship rules, with moderator agreement where needed
+
+#### Scenario: Community permission is unclear or declined
+
+- **WHEN** rules do not clearly permit the proposed contribution and a moderator
+  has not approved it, has not replied, or has declined
+- **THEN** no promotional contribution is posted in that community
+- **AND** independent publication and other approved channels remain available
 
 ### Requirement: Directory work waits for a final release
 

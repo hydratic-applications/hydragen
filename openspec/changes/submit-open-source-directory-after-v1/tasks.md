@@ -28,11 +28,12 @@ the change is archived.
 
 ## 4. Submit and launch through approved routes
 
-- [ ] 4.1 Submit or update each approved durable listing, using its supported manual route; record destination, date, owner, status, and review date per channel, without duplicate entries or badges up front.
-- [ ] 4.2 Have the maintainer write and submit any approved human-only contributions; do not supply generated HN posts, AI-generated awesome-cli-apps PRs, or LLM-written TWiR articles.
-- [ ] 4.3 Execute other approved launch/community contributions with local-rule checks, affiliation disclosure, channel-specific context, and time reserved for replies; do not buy or coordinate engagement, solicit prohibited votes, or mass-post.
-- [ ] 4.4 Record per-channel acceptance, rejection, pending review, or deferral and follow-up ownership; do not force approval or resubmit to evade a decision.
-- [ ] 4.5 Publish the approved problem-focused guide/example at a canonical location and share tailored, useful contributions or approved demos/talks through selected audience routes; do not revive old support threads, scrape users, mislabel topics, or send unsolicited competitor-community promotions.
+- [ ] 4.1 Publish the approved problem-focused guide/example at a maintainer-owned canonical location before pursuing adjacent-community exposure.
+- [ ] 4.2 Share through approved owned/open submission routes and submit or update selected durable listings; record destination, date, owner, status, and review date without duplicate entries or badges up front.
+- [ ] 4.3 For selected adjacent communities, record the rule explicitly permitting the contribution or ask a moderator/organiser about the topic, affiliation, fit, and placement; wait for approval where needed, treat silence as no approval, and respect refusals.
+- [ ] 4.4 Have the maintainer write and submit approved human-only contributions; do not supply generated HN posts, AI-generated awesome-cli-apps PRs, LLM-written TWiR articles, or communication prohibited by Copier's AI policy.
+- [ ] 4.5 Execute permitted community contributions/demos with useful context, disclosure, and time for replies; answer current tool-specific questions primarily with that tool's supported approach, not a Hydragen pitch. Do not revive old support threads, scrape users, mislabel topics, send unsolicited promotions, buy/coordinate engagement, or solicit prohibited votes.
+- [ ] 4.6 Record per-channel acceptance, rejection, pending review, or deferral and follow-up ownership; do not force approval or resubmit to evade a decision.
 
 ## 5. Review listing accuracy and selective badges
 
