@@ -876,6 +876,18 @@ esac",
         assert!(!text.contains("Initialised layer:"), "{text}");
     }
 
+    fn context_diagnostics(&self) -> String {
+        format!(
+            "Terminal child spawn: {:?}; diagnostic capture: {:?}\n\
+             Git calls: {}\nGitHub calls: {}\n{}",
+            self.spawned_at,
+            std::time::SystemTime::now(),
+            self.identity.calls("git"),
+            self.identity.calls("gh"),
+            self.identity.git_diagnostics(),
+        )
+    }
+
     fn evidence(&self, label: &str) {
         if let Some(directory) = std::env::var_os("HYDRAGEN_OPERATION_EVIDENCE") {
             fs::create_dir_all(&directory).unwrap();
@@ -1418,7 +1430,7 @@ fn contextual_organisation_rows_and_contacts_stay_stable_at_review_widths() {
             ("dumb", false),
         ] {
             let directory = tempdir().unwrap();
-            let identity = contextual_identity(host, Some("read:user"));
+            let identity = contextual_identity(host, Some("read:user")).with_git_trace();
             let remote = format!("git@{host}:context-org/repository-path-not-for-display.git");
             identity.repository(directory.path(), &[&remote]);
             identity.git_config(directory.path(), "author.name", DEFAULT_AUTHOR);
@@ -1451,9 +1463,11 @@ fn contextual_organisation_rows_and_contacts_stay_stable_at_review_widths() {
             assert_eq!(
                 focused_author(&initial),
                 ("Context organisation", true),
-                "{cols} columns, {term}, colour {colour}: {initial}\nGit calls: {}\nGitHub calls: {}",
+                "{cols} columns, {term}, colour {colour}: {initial}\nGit calls: {}\nGitHub calls: {}\nTerminal child spawn: {:?}\n{}",
                 session.identity.calls("git"),
-                session.identity.calls("gh")
+                session.identity.calls("gh"),
+                session.spawned_at,
+                session.identity.git_diagnostics(),
             );
             assert_eq!(author_detail(&initial), detail);
             let rows = author_rows(&initial);
@@ -2004,19 +2018,25 @@ fn contextual_custom_author_does_not_recover_group_contacts_and_cancellation_sta
 fn slow_context_keeps_name_early_freezes_fallback_and_cleans_up_on_timeout_or_cancel() {
     for cancel in [false, true] {
         let directory = tempdir().unwrap();
-        let identity = contextual_identity("github.com", Some("read:user"));
+        let identity = contextual_identity("github.com", Some("read:user")).with_git_trace();
         identity.repository(
             directory.path(),
             &["https://github.com/context-org/slow-repository.git"],
         );
         identity.delay_git("identity", "0.15");
         identity.delay_git("context", "3");
+        // Exclude waiting for another test's PTY session from this invocation's
+        // first-prompt latency, matching the required-name timing test below.
+        let terminal_session = TERMINAL_SESSION
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let started = Instant::now();
-        let mut session = Session::with_settings(
+        let mut session = Session::spawn_with_lock(
             directory.path(),
             &["init"],
             None,
             None,
+            terminal_session,
             TerminalSettings {
                 identity: Some(identity),
                 ..Default::default()
@@ -2025,7 +2045,9 @@ fn slow_context_keeps_name_early_freezes_fallback_and_cleans_up_on_timeout_or_ca
         session.wait_for_frame_since(0, "◆", "Name", "");
         assert!(
             started.elapsed() < Duration::from_secs(1),
-            "Name waited for optional context"
+            "Name waited for optional context: fixture-to-prompt {:?}, child-spawn-to-prompt {:?}",
+            started.elapsed(),
+            session.spawned_at.elapsed(),
         );
         let pid_path = session.identity.path().join("context-pid");
         let deadline = Instant::now() + Duration::from_secs(1);
@@ -2033,8 +2055,8 @@ fn slow_context_keeps_name_early_freezes_fallback_and_cleans_up_on_timeout_or_ca
             if Instant::now() >= deadline {
                 session.evidence("context-slow-startup-failed");
                 panic!(
-                    "optional context never started: {}",
-                    session.identity.calls("git")
+                    "optional context never started; cancel={cancel}\n{}",
+                    session.context_diagnostics(),
                 );
             }
             session.receive(Duration::from_millis(5));
@@ -2047,9 +2069,12 @@ fn slow_context_keeps_name_early_freezes_fallback_and_cleans_up_on_timeout_or_ca
             let needed = Instant::now();
             session.send(b"example\r");
             let initial = session.author_frame();
+            let author_wait = needed.elapsed();
             assert!(
-                needed.elapsed() < Duration::from_secs(1),
-                "context introduced a new wait budget"
+                author_wait < Duration::from_secs(1),
+                "context introduced a new wait budget: Author wait {author_wait:?}; \
+                 cancel={cancel}; frame: {initial}\n{}",
+                session.context_diagnostics(),
             );
             assert_eq!(
                 focused_author(&initial),
@@ -2108,7 +2133,7 @@ fn promoted_context_keeps_long_membership_lists_and_plain_actions_navigable() {
         let directory = tempdir().unwrap();
         let mut organisations = vec![json!({"name":"Context organisation","login":"context-org"})];
         organisations.extend((0..32).map(|index| json!({"name":format!("Z organisation {index:02}"),"login":format!("org-{index:02}")})));
-        let identity = github_fixture(json!(organisations));
+        let identity = github_fixture(json!(organisations)).with_git_trace();
         identity.repository(
             directory.path(),
             &["git@github.com:context-org/scroll-repository.git"],
@@ -2128,7 +2153,12 @@ fn promoted_context_keeps_long_membership_lists_and_plain_actions_navigable() {
         session.wait_for("Name");
         session.send(b"example\r");
         let initial = session.author_frame();
-        assert_eq!(focused_author(&initial), ("Context organisation", true));
+        assert_eq!(
+            focused_author(&initial),
+            ("Context organisation", true),
+            "{cols} columns; frame: {initial}\n{}",
+            session.context_diagnostics(),
+        );
         assert_eq!(
             author_detail(&initial),
             "GitHub organisation, GitHub remote"

@@ -377,6 +377,75 @@ fn check_repository_location(directory: &Path) -> Result<(), InitError> {
 }
 
 #[cfg(test)]
+mod coverage_contracts {
+    use super::*;
+    use std::error::Error;
+
+    #[test]
+    fn init_error_display_and_sources_preserve_library_error_identity() {
+        let serialization = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
+        let expected = format!(
+            "Could not serialise layer metadata: {}",
+            diagnostic_text::display(&serialization)
+        );
+        let error = InitError::Serialization(serialization);
+        assert_eq!(error.to_string(), expected);
+        assert!(error.source().unwrap().is::<serde_json::Error>());
+
+        let discovery = InitError::Discovery(LayerManifestError::Missing {
+            directory: "missing\nlayer".into(),
+        });
+        assert_eq!(
+            discovery.to_string(),
+            discovery.source().unwrap().to_string()
+        );
+        assert!(discovery.source().unwrap().is::<LayerManifestError>());
+        assert!(discovery.to_string().contains(r"missing\nlayer"));
+
+        let io_error = InitError::Io {
+            action: "write layer manifest",
+            path: "layer.yaml".into(),
+            source: io::Error::new(io::ErrorKind::StorageFull, "full"),
+        };
+        assert_eq!(
+            io_error
+                .source()
+                .unwrap()
+                .downcast_ref::<io::Error>()
+                .unwrap()
+                .kind(),
+            io::ErrorKind::StorageFull
+        );
+        let encoding = InitError::Encoding(EncodeError::Metadata(MetadataError::NotObject));
+        assert!(encoding.source().unwrap().is::<EncodeError>());
+        assert_eq!(encoding.to_string(), encoding.source().unwrap().to_string());
+        assert!(
+            InitError::InvalidMetadata { field: "name" }
+                .source()
+                .is_none()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_file_repository_marker_does_not_establish_a_repository_boundary() {
+        use std::os::unix::net::UnixListener;
+
+        let root = tempfile::tempdir().unwrap();
+        let marker = root.path().join(".git");
+        let _listener = UnixListener::bind(&marker).unwrap();
+        assert!(!fs::metadata(&marker).unwrap().is_file());
+        assert!(!fs::metadata(&marker).unwrap().is_dir());
+        let nested = root.path().join("nested");
+        fs::create_dir(&nested).unwrap();
+        let prepared = inspect_init(&nested).unwrap().prepare().unwrap();
+        assert_eq!(prepared.directory(), fs::canonicalize(&nested).unwrap());
+        assert!(marker.exists());
+        assert_eq!(fs::read_dir(&nested).unwrap().count(), 0);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::{Value, json};

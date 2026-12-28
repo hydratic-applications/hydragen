@@ -176,7 +176,8 @@ fn terminal_driver() {
                     detail: None,
                 });
             }
-            "process" | "wait-error" | "wait-interrupted" => {
+            "process" | "wait-error" | "wait-interrupted" | "wait-write-error"
+            | "wait-enable-error" => {
                 let mut command = std::process::Command::new("/bin/sh");
                 command
                     .args([
@@ -194,7 +195,7 @@ fn terminal_driver() {
                 fs::write(source_root.join("process-finished"), b"1").unwrap();
                 process_done.send(()).unwrap();
             }
-            "pending" | "late" | "during-name" => {
+            "pending" | "pending-raw" | "late" | "during-name" => {
                 if source_case == "late" {
                     publisher.publish("Early author", false)?;
                 }
@@ -257,9 +258,63 @@ fn terminal_driver() {
             crossterm::event::poll(timeout)
         }))
     });
+    let mut expected_terminal_error = None;
+    let _terminal_operations = match scenario.as_str() {
+        "wait-write-error" => {
+            let path = root.join("read-only-wait-output");
+            fs::write(&path, "unchanged").unwrap();
+            let error = fs::File::open(path)
+                .unwrap()
+                .write_all(b"Finding author suggestions")
+                .unwrap_err();
+            expected_terminal_error = Some((error.kind(), error.raw_os_error(), error.to_string()));
+            Some(author_wait::inject_terminal_operations_for_tests(
+                Some(error),
+                None,
+            ))
+        }
+        "wait-enable-error" => {
+            let message = "injected raw-enable failure after mode change";
+            expected_terminal_error = Some((io::ErrorKind::Interrupted, None, message.to_owned()));
+            Some(author_wait::inject_terminal_operations_for_tests(
+                None,
+                Some(Box::new(move || {
+                    // Model an enable failure after partial application. The
+                    // production guard must restore the actual prior termios.
+                    crossterm::terminal::enable_raw_mode()?;
+                    Err(io::Error::new(io::ErrorKind::Interrupted, message))
+                })),
+            ))
+        }
+        _ => None,
+    };
+    if scenario == "pending-raw" {
+        crossterm::terminal::enable_raw_mode().unwrap();
+    }
     let before = terminal_flags();
     let result = collect_init_input(Some("directory-default"), &session, &preparation);
     let after = terminal_flags();
+    if let Some((kind, code, message)) = expected_terminal_error {
+        let error = result.as_ref().err().expect("terminal operation must fail");
+        let context = error
+            .get_ref()
+            .unwrap()
+            .downcast_ref::<CliIoError>()
+            .unwrap();
+        let CliIoError::Input { source } = context else {
+            panic!("expected an input failure with its original terminal cause")
+        };
+        assert_eq!(source.kind(), kind);
+        assert_eq!(source.raw_os_error(), code);
+        assert_eq!(source.to_string(), message);
+        assert!(!session.cancelled.load(Ordering::Relaxed));
+        assert!(!crossterm::terminal::is_raw_mode_enabled().unwrap());
+        assert_eq!(before, after, "failed operation did not restore termios");
+    }
+    if scenario == "pending-raw" {
+        assert!(crossterm::terminal::is_raw_mode_enabled().unwrap());
+        crossterm::terminal::disable_raw_mode().unwrap();
+    }
     fs::write(
         root.join("terminal-settings"),
         format!("before: {before:?}\nafter: {after:?}"),
@@ -273,7 +328,7 @@ fn terminal_driver() {
     drop(preparation);
     if matches!(
         scenario.as_str(),
-        "process" | "wait-error" | "wait-interrupted"
+        "process" | "wait-error" | "wait-interrupted" | "wait-write-error" | "wait-enable-error"
     ) {
         // The runner releases its process reservation before fixture-only marker
         // writes. Acknowledge those writes before exiting the test process, rather
@@ -709,6 +764,78 @@ impl Drop for TerminalDriver {
 }
 
 #[test]
+fn dropping_an_unfinished_driver_reaps_its_child_and_kills_only_an_unfinished_source() {
+    use std::os::unix::process::ExitStatusExt;
+
+    struct ObservedSource(std::process::Child);
+    impl Drop for ObservedSource {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let until = Instant::now() + Duration::from_secs(1);
+            while Instant::now() < until {
+                if self.0.try_wait().ok().flatten().is_some() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    for finished_marker in [false, true] {
+        let mut driver = TerminalDriver::new("pending");
+        driver.wait("directory-default");
+        let driver_pid = driver.child.process_id().unwrap() as libc::pid_t;
+        assert!(driver.child.try_wait().unwrap().is_none());
+        // Own this real source outside the PTY child so its exit status remains
+        // independently observable after the driver's destructor has run.
+        let mut source = ObservedSource(
+            std::process::Command::new("/bin/sleep")
+                .arg("60")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        assert!(source.0.try_wait().unwrap().is_none());
+        driver.signal("pid", &source.0.id().to_string());
+        if finished_marker {
+            driver.signal("process-finished", "1");
+        }
+        assert!(!driver.exited);
+        for format in LayerManifestFormat::ALL {
+            assert!(!driver.root.path().join(format.filename()).exists());
+        }
+        let started = Instant::now();
+        drop(driver);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        // Driver Drop owns and reaps this PID; do not infer cleanup merely from
+        // its markers, a mocked kill, or the disappearance of its temp directory.
+        assert_eq!(unsafe { libc::kill(driver_pid, 0) }, -1);
+        assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
+        if finished_marker {
+            assert!(
+                source.0.try_wait().unwrap().is_none(),
+                "a completed source marker must prevent fallback killing"
+            );
+        } else {
+            let until = Instant::now() + Duration::from_secs(1);
+            let status = loop {
+                if let Some(status) = source.0.try_wait().unwrap() {
+                    break status;
+                }
+                assert!(
+                    Instant::now() < until,
+                    "unfinished source survived driver Drop"
+                );
+                thread::sleep(Duration::from_millis(5));
+            };
+            assert_eq!(status.signal(), Some(libc::SIGKILL));
+        }
+    }
+}
+
+#[test]
 fn absolute_stty_preamble_preserves_queued_keys_without_path_utilities() {
     for cancel in [false, true] {
         let mut driver = TerminalDriver::new("custom");
@@ -731,6 +858,22 @@ fn absolute_stty_preamble_preserves_queued_keys_without_path_utilities() {
             );
         }
     }
+}
+
+#[test]
+fn skipping_suggested_contacts_keeps_the_author_without_accepting_inferred_contacts() {
+    let mut driver = TerminalDriver::new("contacts-one");
+    driver.enter_name();
+    driver.wait("Fixture author");
+    driver.send(b"\r");
+    let result = driver.complete();
+    assert_eq!(
+        result["author"],
+        serde_json::json!({"name": "Fixture author"})
+    );
+    assert!(driver.text().contains("work@example.com"));
+    assert!(driver.text().contains("https://work.example"));
+    assert!(driver.text().contains("Skipped"));
 }
 
 #[test]
@@ -1344,6 +1487,33 @@ fn completing_a_pending_source_clears_wait_before_the_next_prompt() {
 }
 
 #[test]
+fn waiting_inside_existing_raw_mode_preserves_its_owner_and_accepts_ready_results() {
+    let mut driver = TerminalDriver::new("pending-raw");
+    driver.enter_name();
+    driver.wait("Finding author suggestions…");
+    driver.signal("release", "1");
+    driver.wait("Enter another author");
+    assert_eq!(driver.file("published"), "yes");
+    driver.send(b"\r");
+    let result = driver.complete();
+    assert_eq!(result["author"]["name"], "Late author");
+    assert!(!driver.text().contains("Warning"));
+    // finish() also compares all configurable termios fields before and after
+    // collection. The child separately checks crossterm still owns raw mode.
+}
+
+#[test]
+fn cancellation_inside_existing_raw_mode_preserves_its_owner_without_opening_author() {
+    for key in [b"\x1b".as_slice(), b"\x03".as_slice()] {
+        let mut driver = TerminalDriver::new("pending-raw");
+        driver.enter_name();
+        driver.wait("Finding author suggestions…");
+        driver.cancellation(key);
+        assert!(!driver.text().contains("Author (optional)"));
+    }
+}
+
+#[test]
 fn visible_wait_timeout_cleans_up_the_child_while_author_remains_usable() {
     let mut driver = TerminalDriver::new("process");
     driver.wait("directory-default");
@@ -1410,6 +1580,53 @@ fn poll_failure_during_real_terminal_wait_clears_restores_and_cleans_up_without_
             raw[indicator_end..error_start].contains("\x1b[2K"),
             "indicator was not cleared before the error: {raw:?}"
         );
+    }
+}
+
+#[test]
+fn wait_write_and_partial_raw_enable_failures_restore_and_reap_without_cancellation() {
+    for (scenario, term) in [
+        ("wait-write-error", "dumb"),
+        ("wait-enable-error", "xterm-256color"),
+    ] {
+        let mut driver = TerminalDriver::with_term(scenario, term);
+        driver.wait("directory-default");
+        let pid: i32 = driver.file("pid").parse().unwrap();
+        let before_failure = Instant::now();
+        driver.send(b"\r");
+        assert!(!driver.finish().success());
+        assert!(
+            before_failure.elapsed() < Duration::from_secs(2),
+            "terminal failure did not exit promptly"
+        );
+        let error: serde_json::Value = serde_json::from_str(&driver.file("error")).unwrap();
+        assert_eq!(error["reported"], false, "{error}");
+        assert_eq!(driver.file("closed-after-process"), "yes");
+        assert_eq!(driver.file("process-finished"), "1");
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+        assert!(!driver.root.path().join("result").exists());
+        if scenario == "wait-write-error" {
+            assert_eq!(driver.file("read-only-wait-output"), "unchanged");
+        } else {
+            assert!(
+                error["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("injected raw-enable failure after mode change")
+            );
+        }
+        let text = driver.text();
+        assert!(
+            text.contains("Error: Could not collect initialisation input"),
+            "{text}"
+        );
+        assert_eq!(text.matches("Error:").count(), 1, "{text}");
+        assert_eq!(text.matches("No files were changed.").count(), 1, "{text}");
+        assert!(!text.contains("Layer initialisation cancelled"));
+        assert!(!text.contains("Author (optional)"));
+        assert!(!text.contains("Description"));
+        // The child checks the typed cause and exact termios restoration;
+        // finish() independently checks its recorded restoration result.
     }
 }
 

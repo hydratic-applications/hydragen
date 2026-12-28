@@ -611,6 +611,69 @@ mod tests {
     }
 
     #[test]
+    fn multi_layer_answer_only_completion_groups_requested_layers_without_exposing_values() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        std::fs::create_dir(&app).unwrap();
+        std::fs::write(
+            app.join("layer.json"),
+            r#"{"name":"app","dependencies":["../rules","../tooling"]}"#,
+        )
+        .unwrap();
+        for name in ["rules", "tooling"] {
+            let source = root.path().join(name);
+            std::fs::create_dir(&source).unwrap();
+            std::fs::write(
+                source.join("layer.json"),
+                serde_json::json!({"name": name, "questions": {"q": true}}).to_string(),
+            )
+            .unwrap();
+        }
+        let plan =
+            hydragen::dependencies::prepare_add(&app, &["../tooling".into(), "../rules".into()])
+                .unwrap();
+        let questions = hydragen::questions::prepare_questions(&plan).unwrap();
+        let supplied = hydragen::questions::SuppliedAnswers::from_value(
+            serde_json::json!({
+                "rules": {"q": "private-rules-answer"},
+                "tooling": {"q": "private-tooling-answer"}
+            }),
+            None,
+        )
+        .unwrap();
+        let answers = questions.complete(&supplied).unwrap();
+        assert_eq!(
+            answers.changes(&plan).kind,
+            hydragen::questions::ChangeKind::AnswersOnly
+        );
+        for decorated in [false, true] {
+            let presentation = presentation(decorated);
+            let output = presentation.add_completion(
+                &plan,
+                &answers,
+                crate::diagnostics::AddCompletionState::Updated,
+            );
+            let plain = console::strip_ansi_codes(&output);
+            assert_eq!(
+                plain,
+                format!(
+                    "{}Dependencies updated for app.\n\nAlready present (2)\n  tooling\n  rules\n\nAnswers saved (2)\n  tooling\n  rules\n",
+                    if decorated { "✓ " } else { "" }
+                )
+            );
+            assert!(!output.contains("private-"));
+            assert!(!output.contains("No changes needed"));
+            assert!(!output.contains("\x1b[34m"));
+            let mut existing = output.clone();
+            presentation.add_group(&mut existing, "Added", &[]);
+            assert_eq!(
+                existing, output,
+                "empty groups must not add a separator or count"
+            );
+        }
+    }
+
+    #[test]
     fn decoration_requires_every_terminal_and_respects_explicit_disables() {
         for mask in 0..8 {
             for (ci, ci_on) in [

@@ -261,6 +261,51 @@ mod tests {
     const REPLACEMENT: &[u8] = b"name: original\ndependencies: [../shared]\n";
 
     #[test]
+    fn replacement_display_propagates_primary_and_cleanup_output_failures() {
+        use std::fmt::Write as _;
+
+        struct LimitedOutput {
+            text: String,
+            limit: usize,
+        }
+        impl fmt::Write for LimitedOutput {
+            fn write_str(&mut self, text: &str) -> fmt::Result {
+                if self.text.len() + text.len() > self.limit {
+                    return Err(fmt::Error);
+                }
+                self.text.push_str(text);
+                Ok(())
+            }
+        }
+
+        let mut error = ReplaceLayerManifestError {
+            layer_manifest_path: "layer.yaml".into(),
+            operation: Operation::Rename,
+            source: io::Error::other("rename failure"),
+            staging_path: Some(".staging".into()),
+            cleanup_error: None,
+        };
+        let primary = error.to_string();
+        error.cleanup_error = Some(io::Error::other("cleanup failure"));
+        let full = error.to_string();
+        assert!(full.starts_with(&primary));
+        assert!(full.contains("A staging file may remain"));
+        for limit in [0, primary.len()] {
+            let mut output = LimitedOutput {
+                text: String::new(),
+                limit,
+            };
+            assert!(write!(&mut output, "{error}").is_err());
+            assert_eq!(output.text, if limit == 0 { "" } else { &primary });
+            assert_eq!(error.io_error().to_string(), "rename failure");
+            assert_eq!(
+                error.cleanup_error().unwrap().to_string(),
+                "cleanup failure"
+            );
+        }
+    }
+
+    #[test]
     fn every_operation_and_cleanup_display_escapes_raw_paths_and_io_causes() {
         let raw = "bad\u{1b}[2J\r\n\t\u{7f}\u{9b}\u{202e}";
         let escaped = r"bad\x1b[2J\r\n\t\x7f\u{9b}\u{202e}";

@@ -269,6 +269,40 @@ mod tests {
     }
 
     #[test]
+    fn missing_or_mistyped_origin_evidence_cannot_select_command_specific_recovery() {
+        let mut command = crate::Cli::command();
+        command.build();
+        let catalog = Catalog::new(&command);
+        let mut wrong_usage = value_error("--format <FORMAT>");
+        wrong_usage.insert(
+            ContextKind::Usage,
+            ContextValue::String("Usage: hydragen init [OPTIONS]".into()),
+        );
+        let mut missing_argument = clap::Error::new(ErrorKind::InvalidValue);
+        missing_argument.insert(
+            ContextKind::InvalidArg,
+            ContextValue::Strings(vec!["--format <FORMAT>".into()]),
+        );
+        for error in [wrong_usage, missing_argument] {
+            let origin = catalog.resolve(&error);
+            assert_eq!(origin, Origin::Unknown);
+            assert!(catalog.entry(origin).is_none());
+            assert!(
+                catalog
+                    .recovery(origin, ErrorKind::InvalidValue, "--format <FORMAT>")
+                    .is_none()
+            );
+            let model =
+                super::super::Diagnostic::for_usage("Invalid input.".into(), &catalog, origin);
+            let body = model.body();
+            assert!(body.contains("hydragen --help"));
+            assert!(!body.contains("hydragen init --help"));
+            assert!(model.usage.is_none());
+            assert!(model.example.is_none());
+        }
+    }
+
+    #[test]
     fn current_static_graph_and_recovery_metadata_satisfy_catalog_invariants() {
         let mut command = crate::Cli::command();
         command.build();

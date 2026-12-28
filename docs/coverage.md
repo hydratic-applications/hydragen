@@ -19,7 +19,7 @@ on main on the `main` branch for uploading. A manual Coverage on main run on
 another branch cannot upload. Dispatch Testing separately when both ordinary
 tests and coverage are wanted.
 
-Each applicable coverage gate requires at least 80%, using exact line counts,
+Each applicable coverage gate requires at least 90%, using exact line counts,
 without depending on Codecov. **Generate coverage report** produces and retains
 one report for both gates. **Upload main coverage to Codecov** sends that same
 report on eligible main runs to
@@ -120,10 +120,24 @@ line records and recalculated summaries must agree.
   tests. It does not measure coverage or require coverage tools. Run these offline
   checks locally with `python3 scripts/check_rust_version.py` and
   `python3 -m unittest discover -s tests/rust_version -v`.
+- **Build and test on Windows (stable and minimum Rust)** runs on `windows-latest`
+  with a 30-minute job timeout and read-only repository access. It checks the same
+  immutable event head, explicitly installs stable and the exact minimum compiler
+  from the validated Cargo declaration, and builds and tests with `--locked` on
+  each. Python 3.11 or newer runs the existing minimum-version validation helper.
+  Each native command's exit code is checked immediately, so a later successful
+  command cannot hide a failure. Tests use ordinary scheduling, without skips or
+  forced serial execution. This job needs no coverage tools or service access.
 
-Both jobs run the full Rust test suite, with different compilers. Their supporting
-helper checks differ as described above. They have no job dependency on each
-other, so a failure on one compiler does not suppress the other's result.
+The two Linux jobs run the full Rust test suite with different compilers. The
+Windows job separately exercises the platform's ordinary tests, including native
+process and descendant cleanup regressions. Their supporting helper checks differ as
+described above. All three jobs are independent, so a failure in one does not
+suppress another's result or change Linux coverage.
+
+Automated native Windows checks are not proof of mode restoration in a real
+interactive console. Manual completion, timeout, Escape and Ctrl-C console checks
+remain separate; a passing hosted job does not establish those results.
 
 ### Coverage jobs
 
@@ -137,9 +151,9 @@ workflow's jobs.
   validates and normalizes LCOV data, and retains it with identifying metadata.
   It does not enforce a percentage or upload. Instrumented-test, report, validation and
   retention errors fail this job; a valid low-coverage report does not.
-- **Check total coverage** validates that shared evidence and requires at least 80% of
+- **Check total coverage** validates that shared evidence and requires at least 90% of
   all measured executable lines to be covered, with a positive measured count.
-- **Check changed-line coverage** independently requires at least 80% of the measured
+- **Check changed-line coverage** independently requires at least 90% of the measured
   executable lines added or modified by a PR to be covered. A valid PR with none
   is explicitly **not applicable** (N/A), not numerically 100%. Main and manual
   non-PR runs report N/A by event policy, not by comparing with an arbitrary ref.
@@ -151,9 +165,18 @@ workflow's jobs.
   [upload safety](#codecov-setup-and-upload-safety).
 
 For covered count `C` and positive measured count `N`, both gates pass exactly
-when `5 * C >= 4 * N`. Exactly 80% passes; a smaller fraction fails even if rounded
-display text says 80%. For example, 4 of 5 passes, while 7,999 of 10,000 fails.
+when `10 * C >= 9 * N`. Exactly 90% passes; a smaller fraction fails even if rounded
+display text says 90%. For example, 9 of 10 passes, while 899,999 of 1,000,000 fails.
 High total coverage cannot compensate for poorly tested changes, or vice versa.
+
+The dependency-refresh increment also requires meaningful tests for identified
+reachable gaps and an independently reviewed inventory of remaining uncovered
+lines. Its original exact-100% milestone was explicitly revised after review found
+measured invariant guards and failure-only test diagnostics. Those lines remain
+measured: no exclusions or safeguard removal are permitted to improve the number.
+Final evidence must report actual positive covered/measured counts and explain
+residual gaps; a passing 90% gate or live badge does not establish test completeness.
+There is no separate fixed one-time percentage or permanent 100% threshold.
 
 The two gate jobs depend only on valid report production, not on one another,
 normal tests, MSRV, or uploading. Low total coverage does not skip changed-line
@@ -300,7 +323,7 @@ required to determine the local gates.
 - **Wrong revision, digest or source path:** regenerate evidence for the exact
   event head/base and run attempt. Resolve required history and repository-relative
   paths; do not fall back to moving refs or a different run's artifact.
-- **A displayed 80% fails:** inspect integer counts. Rounding is presentation only.
+- **A displayed 90% fails:** inspect integer counts. Rounding is presentation only.
 - **`No Toml lib installed` with Python 3.10:** install
   `'diff-cover[toml]==10.6.0'` in the selected isolated environment. The gate's
   explicit TOML configuration needs that optional parser on Python 3.10.

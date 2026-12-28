@@ -226,8 +226,8 @@ def decide(label, covered, measured):
     if measured == 0:
         print(f"{label}: N/A — no applicable measured head lines (valid report and comparison).")
         return 0
-    passed = 5 * covered >= 4 * measured
-    print(f"{label}: {'PASS' if passed else 'FAIL'} — {covered}/{measured} lines ({100 * covered / measured:.2f}%); at least 80% required.")
+    passed = 10 * covered >= 9 * measured
+    print(f"{label}: {'PASS' if passed else 'FAIL'} — {covered}/{measured} lines ({100 * covered / measured:.2f}%); at least 90% required.")
     return 0 if passed else 1
 
 

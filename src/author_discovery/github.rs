@@ -12,6 +12,31 @@ use super::{
 const QUERY: &str = "query($after: String) { viewer { login websiteUrl url organizations(first: 100, after: $after) { nodes { name login email websiteUrl url } pageInfo { hasNextPage endCursor } } } }";
 const QUERY_WITH_EMAIL: &str = "query($after: String) { viewer { login email websiteUrl url organizations(first: 100, after: $after) { nodes { name login email websiteUrl url } pageInfo { hasNextPage endCursor } } } }";
 
+type RequestRunner<'a> = dyn FnMut(Command, &Context) -> Result<Vec<u8>, process::Failure> + 'a;
+
+#[cfg(test)]
+thread_local! {
+    // Scoped to the collecting fixture's worker, never another concurrently
+    // scheduled test. Trace only execution facts, not response bodies or stderr.
+    static REQUEST_TRACE: std::cell::RefCell<Option<std::sync::mpsc::Sender<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn trace_request(context: &Context, arguments: &[&str], phase: &str) {
+    REQUEST_TRACE.with(|trace| {
+        if let Some(trace) = trace.borrow().as_ref() {
+            let _ = trace.send(format!(
+                "request={} {phase}; active={} now={:?} deadline={:?}",
+                arguments[0],
+                context.active(),
+                context.now(),
+                context.effective_deadline(),
+            ));
+        }
+    });
+}
+
 pub(super) fn collect(context: &Context) -> Result<(), schema::Error> {
     let Some(host) = selected_host(std::env::var_os("GH_HOST")) else {
         return Ok(());
@@ -34,9 +59,10 @@ fn request(
     host: &str,
     arguments: &[&str],
     configure: &impl Fn(&mut Command),
+    run: &mut RequestRunner<'_>,
 ) -> Option<Value> {
     serde_json::from_slice(&request_output(
-        context, executable, host, arguments, configure,
+        context, executable, host, arguments, configure, run,
     )?)
     .ok()
 }
@@ -47,8 +73,11 @@ fn request_output(
     host: &str,
     arguments: &[&str],
     configure: &impl Fn(&mut Command),
+    run: &mut RequestRunner<'_>,
 ) -> Option<Vec<u8>> {
     if !context.active() {
+        #[cfg(test)]
+        trace_request(context, arguments, "skipped inactive");
         return None;
     }
     let mut command = Command::new(executable);
@@ -60,7 +89,16 @@ fn request_output(
         .env("GH_PROMPT_DISABLED", "1")
         .env("GIT_TERMINAL_PROMPT", "0");
     configure(&mut command);
-    process::run(command, context, None).ok()
+    #[cfg(test)]
+    trace_request(context, arguments, "started");
+    let result = run(command, context);
+    #[cfg(test)]
+    trace_request(
+        context,
+        arguments,
+        &format!("completed result={:?}", result.as_ref().map(Vec::len)),
+    );
+    result.ok()
 }
 
 // GitHub gates even the public GraphQL User.email field on additional token
@@ -196,6 +234,24 @@ fn collect_with(
     host: &str,
     configure: impl Fn(&mut Command),
 ) -> Result<(), schema::Error> {
+    // Production always uses the owned runner. Injection happens only after
+    // shared command construction, host selection and prompt controls.
+    collect_with_runner(
+        context,
+        executable,
+        host,
+        configure,
+        &mut |command, context| process::run(command, context, None),
+    )
+}
+
+fn collect_with_runner(
+    context: &Context,
+    executable: &OsStr,
+    host: &str,
+    configure: impl Fn(&mut Command),
+    run: &mut RequestRunner<'_>,
+) -> Result<(), schema::Error> {
     if !safe_component(host) {
         return Ok(());
     }
@@ -205,6 +261,7 @@ fn collect_with(
         host,
         &["user", "--include"],
         &configure,
+        run,
     )
     .and_then(|output| profile_response(&output)) else {
         return Ok(());
@@ -254,7 +311,7 @@ fn collect_with(
             // Use raw -f for cursor strings; typed -F interprets numeric cursors.
             arguments[3] = "-f";
         }
-        let Some(page) = request(context, executable, host, &arguments, &configure) else {
+        let Some(page) = request(context, executable, host, &arguments, &configure, run) else {
             break;
         };
         if page
@@ -339,7 +396,17 @@ pub(super) fn collect_for_tests(
     executable: &OsStr,
     host: &str,
     configure: impl Fn(&mut Command),
+    trace: std::sync::mpsc::Sender<String>,
 ) -> Result<(), schema::Error> {
+    struct RestoreTrace(Option<std::sync::mpsc::Sender<String>>);
+    impl Drop for RestoreTrace {
+        fn drop(&mut self) {
+            REQUEST_TRACE.with(|trace| {
+                trace.replace(self.0.take());
+            });
+        }
+    }
+    let _restore = RestoreTrace(REQUEST_TRACE.with(|current| current.replace(Some(trace))));
     collect_with(context, executable, host, configure)
 }
 
@@ -361,6 +428,124 @@ mod tests {
         fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
         path
+    }
+
+    struct Response {
+        arguments: Vec<String>,
+        outcome: Result<Vec<u8>, process::Failure>,
+    }
+
+    impl Response {
+        fn profile(outcome: Result<Vec<u8>, process::Failure>) -> Self {
+            Self {
+                arguments: vec!["user".into(), "--include".into()],
+                outcome,
+            }
+        }
+
+        fn page(
+            email: bool,
+            cursor: Option<&str>,
+            outcome: Result<Vec<u8>, process::Failure>,
+        ) -> Self {
+            Self {
+                arguments: vec![
+                    "graphql".into(),
+                    "-f".into(),
+                    format!("query={}", if email { QUERY_WITH_EMAIL } else { QUERY }),
+                    if cursor.is_some() { "-f" } else { "-F" }.into(),
+                    format!("after={}", cursor.unwrap_or("null")),
+                ],
+                outcome,
+            }
+        }
+    }
+
+    // Response-data contracts: no subprocess, pipe capture, or scheduling.
+    // Each exchange is explicit; an extra/missing request or mismatched command
+    // fails here, rather than becoming an empty optional-discovery result.
+    fn run_responses(
+        host: &str,
+        responses: Vec<Response>,
+    ) -> (Vec<super::super::Choice>, String, String) {
+        use std::collections::{BTreeMap, VecDeque};
+        let now = Instant::now();
+        let context = Context::with_clock_for_tests(Arc::new(move || now));
+        let mut pending = VecDeque::from(responses);
+        let mut requests = Vec::new();
+        let mut outcomes = Vec::new();
+        let result = collect_with_runner(
+            &context,
+            OsStr::new("response-fixture-gh"),
+            host,
+            |_| {},
+            &mut |command, context| {
+                assert!(context.active());
+                assert_eq!(command.get_program(), OsStr::new("response-fixture-gh"));
+                assert_eq!(command.get_current_dir(), None);
+                let response = pending.pop_front().unwrap_or_else(|| {
+                    panic!(
+                        "unexpected request: {:?}",
+                        command.get_args().collect::<Vec<_>>()
+                    )
+                });
+                let arguments = ["api", "--hostname", host]
+                    .into_iter()
+                    .map(OsString::from)
+                    .chain(response.arguments.iter().map(OsString::from))
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    command.get_args().collect::<Vec<_>>(),
+                    arguments
+                        .iter()
+                        .map(OsString::as_os_str)
+                        .collect::<Vec<_>>(),
+                    "request order and exact host/arguments must match",
+                );
+                let environment = command
+                    .get_envs()
+                    .map(|(key, value)| (key.to_owned(), value.map(OsStr::to_owned)))
+                    .collect::<BTreeMap<_, _>>();
+                assert_eq!(
+                    environment,
+                    BTreeMap::from([
+                        (
+                            OsString::from("GH_PROMPT_DISABLED"),
+                            Some(OsString::from("1"))
+                        ),
+                        (
+                            OsString::from("GIT_TERMINAL_PROMPT"),
+                            Some(OsString::from("0"))
+                        ),
+                    ]),
+                    "shared command construction must disable prompts without changing authentication",
+                );
+                requests.push(
+                    arguments
+                        .iter()
+                        .map(|arg| arg.to_str().unwrap())
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                );
+                outcomes.push(format!("{:?}", response.outcome.as_ref().map(Vec::len)));
+                response.outcome
+            },
+        );
+        let requests = requests.join("\n");
+        let diagnostics = format!(
+            "response-data fixture: collection={result:?}; active={}; now={:?}; deadline={:?}; requests={requests:?}; outcomes={outcomes:?}; remaining={}",
+            context.active(),
+            context.now(),
+            context.effective_deadline(),
+            pending.len(),
+        );
+        assert!(
+            pending.is_empty(),
+            "expected requests were not delivered; {diagnostics}"
+        );
+        result.unwrap_or_else(|error| panic!("collection failed: {error}; {diagnostics}"));
+        let choices = context.choices_for_tests().unwrap();
+        (choices, requests, diagnostics)
     }
 
     fn collect_responses(profile: Value, page: Value) -> (Vec<super::super::Choice>, String) {
@@ -388,51 +573,178 @@ mod tests {
         headers: &str,
         reject_viewer_email: bool,
     ) -> (Vec<super::super::Choice>, String) {
-        let directory = tempfile::tempdir().unwrap();
-        let profile_file = directory.path().join("profile.json");
-        let page_file = directory.path().join("page.json");
-        let log = directory.path().join("requests");
-        fs::write(&profile_file, profile.to_string()).unwrap();
-        fs::write(&page_file, page.to_string()).unwrap();
-        let gh = fake(
-            directory.path(),
-            r#"
-printf '%s\n' "$*" >> "$LOG"
-[ "$1" = api ] && [ "$2" = --hostname ] && [ "$3" = "$HOST" ] || exit 9
-case "$4" in
-user) printf '%s' "$HEADERS"; /bin/cat "$PROFILE";;
-graphql)
-  if [ "$REJECT_VIEWER_EMAIL" = 1 ]; then
-    case "$*" in
-      *'viewer { login email'*)
-        printf '%s' '{"errors":[{"type":"INSUFFICIENT_SCOPES","message":"User.email requires read:user or user:email"}]}'
-        exit 1;;
-    esac
-  fi
-  /bin/cat "$PAGE";;
-*) exit 9;;
-esac
-"#,
-        );
-        let context = Context::for_tests();
-        collect_with(&context, gh.as_os_str(), host, |command| {
-            command
-                .env_clear()
-                .env("LOG", &log)
-                .env("PROFILE", &profile_file)
-                .env("PAGE", &page_file)
-                .env("HEADERS", headers)
-                .env(
-                    "REJECT_VIEWER_EMAIL",
-                    if reject_viewer_email { "1" } else { "0" },
-                )
-                .env("HOST", host);
-        })
-        .unwrap();
-        (
-            context.choices_for_tests().unwrap(),
-            fs::read_to_string(log).unwrap(),
+        let (choices, requests, _) =
+            collect_responses_with_diagnostics(profile, page, host, headers, reject_viewer_email);
+        (choices, requests)
+    }
+
+    fn collect_responses_with_diagnostics(
+        profile: Value,
+        page: Value,
+        host: &str,
+        headers: &str,
+        reject_viewer_email: bool,
+    ) -> (Vec<super::super::Choice>, String, String) {
+        run_responses(
+            host,
+            vec![
+                Response::profile(Ok(format!("{headers}{profile}").into_bytes())),
+                Response::page(
+                    !reject_viewer_email,
+                    None,
+                    Ok(page.to_string().into_bytes()),
+                ),
+            ],
         )
+    }
+
+    #[test]
+    fn invalid_native_host_stops_both_collectors_without_starting_helpers() {
+        use std::os::unix::ffi::OsStringExt;
+        const ROLE: &str = "HYDRAGEN_INVALID_NATIVE_HOST_FIXTURE";
+        const FILTER: &str = "author_discovery::github::tests::invalid_native_host_stops_both_collectors_without_starting_helpers";
+        if std::env::var_os(ROLE).as_deref() == Some(OsStr::new("child")) {
+            let directory = std::env::current_dir().unwrap();
+            assert!(directory.join(".git").is_dir());
+            let host = std::env::var_os("GH_HOST").unwrap();
+            assert!(
+                host.into_string().is_err(),
+                "fixture must supply a native non-UTF-8 host"
+            );
+            let context = Context::for_tests();
+            context.publish("Kept author", Source::AccountName).unwrap();
+            let before = context.choices_for_tests().unwrap();
+            collect(&context).unwrap();
+            super::super::repository::collect(
+                &directory,
+                &context,
+                context.now() + Duration::from_millis(500),
+            );
+            assert_eq!(context.choices_for_tests().unwrap(), before);
+            assert!(context.active());
+            assert!(!directory.join("helper-started").exists());
+            return;
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        fs::create_dir(directory.path().join(".git")).unwrap();
+        // If either collector falls back to a host or starts a tool, record it.
+        // Absolute shell paths keep these sentinels independent of PATH.
+        for tool in ["git", "gh"] {
+            let path = directory.path().join(tool);
+            fs::write(
+                &path,
+                "#!/bin/sh\nprintf '%s\\n' \"$0\" >> helper-started\nexit 1\n",
+            )
+            .unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", FILTER, "--nocapture"])
+            .current_dir(directory.path())
+            .env(ROLE, "child")
+            .env("GH_HOST", OsString::from_vec(vec![0xff]))
+            .env("PATH", directory.path());
+        // No global environment mutation and no serial execution. Keep the
+        // coverage environment inherited for the isolated child as well.
+        let output =
+            super::super::identity::tests::fixture_output(command, Duration::from_secs(10))
+                .unwrap();
+        assert!(
+            output.status.success(),
+            "invalid-host subprocess failed: {output:?}"
+        );
+        assert!(!directory.path().join("helper-started").exists());
+    }
+
+    #[test]
+    fn incomplete_pages_stop_without_discarding_the_verified_profile() {
+        use serde_json::json;
+        let profile = json!({"login": "viewer", "name": "Verified person"});
+        let oversized = vec![json!({"login": "must-not-be-accepted"}); 101];
+        for page in [
+            json!({}),
+            json!({"data": {"viewer": {"login": "viewer"}}}),
+            json!({"data": {"viewer": {"login": "viewer", "organizations": {}}}}),
+            json!({"data": {"viewer": {"login": "viewer", "organizations": {"nodes": oversized}}}}),
+            json!({"data": {"viewer": {"login": "viewer", "organizations": {"nodes": []}}}}),
+            json!({"data": {"viewer": {"login": "viewer", "organizations": {
+                "nodes": [], "pageInfo": {"hasNextPage": true, "endCursor": ""}
+            }}}}),
+        ] {
+            let (choices, requests) = collect_responses(profile.clone(), page.clone());
+            assert_eq!(requests.lines().count(), 2, "{page}");
+            assert_eq!(choices.len(), 1, "{page}");
+            assert_eq!(choices[0].name, "Verified person");
+            assert_eq!(
+                choices[0].urls[0].value,
+                "https://enterprise.example/viewer"
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_cursor_stops_after_one_followup_without_repeating_memberships() {
+        use serde_json::json;
+        let page = json!({"data": {"viewer": {"login": "viewer", "organizations": {
+            "nodes": [{"login": "team", "name": "Team"}],
+            "pageInfo": {"hasNextPage": true, "endCursor": "same-cursor"}
+        }}}})
+        .to_string()
+        .into_bytes();
+        let (choices, requests, _) = run_responses(
+            "enterprise.example",
+            vec![
+                Response::profile(Ok(br#"{"login":"viewer"}"#.to_vec())),
+                Response::page(false, None, Ok(page.clone())),
+                Response::page(false, Some("same-cursor"), Ok(page)),
+            ],
+        );
+        assert_eq!(requests.lines().count(), 3);
+        assert!(
+            requests
+                .lines()
+                .last()
+                .unwrap()
+                .contains("-f after=same-cursor")
+        );
+        assert_eq!(choices.len(), 2);
+        assert_eq!(choices[1].name, "Team");
+        assert_eq!(choices[1].urls.len(), 1);
+    }
+
+    #[test]
+    fn invalid_profile_login_never_requests_memberships() {
+        use serde_json::json;
+        for profile in [json!({"name": "No login"}), json!({"login": "bad\nlogin"})] {
+            let (choices, requests, _) = run_responses(
+                "enterprise.example",
+                vec![Response::profile(Ok(profile.to_string().into_bytes()))],
+            );
+            assert!(choices.is_empty());
+            assert_eq!(requests.lines().count(), 1);
+            assert!(requests.contains("user --include"));
+        }
+        assert_eq!(usable_name(&json!({"name": null})).unwrap(), None);
+    }
+
+    #[test]
+    fn closed_request_does_not_configure_or_spawn_a_helper() {
+        let context = Context::for_tests();
+        context.close_for_tests();
+        assert_eq!(
+            request_output(
+                &context,
+                OsStr::new("/nonexistent/closed-gh"),
+                "github.com",
+                &["user", "--include"],
+                &|_| panic!("closed request must not configure a helper"),
+                &mut |_, _| panic!("closed request must not invoke a runner"),
+            ),
+            None,
+        );
+        assert!(context.choices_for_tests().unwrap().is_empty());
     }
 
     #[test]
@@ -533,7 +845,7 @@ esac
     #[test]
     fn contextual_promotion_preserves_permission_safe_membership_and_contact_evidence() {
         use serde_json::json;
-        let (baseline, log) = collect_responses_with_headers(
+        let (baseline, log, diagnostics) = collect_responses_with_diagnostics(
             json!({"login":"operator","name":"Operator","email":"private@example.invalid"}),
             json!({"data":{"viewer":{"login":"operator","email":"unrequested@example.invalid","organizations":{"nodes":[
                 {"login":"team","name":"Team","email":"public-team@example.invalid","websiteUrl":"https://team.invalid"}
@@ -541,6 +853,14 @@ esac
             "github.com",
             "HTTP/2.0 200 OK\r\nX-Oauth-Scopes: repo, read:org\r\n\r\n",
             true,
+        );
+        assert_eq!(
+            baseline
+                .iter()
+                .map(|choice| choice.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Operator", "Team"],
+            "verified profile and membership are required before testing contextual promotion; {diagnostics}",
         );
         let ranked = super::super::contextual_choices(
             baseline
@@ -786,7 +1106,7 @@ esac
     }
 
     #[test]
-    fn fake_gh_explicit_host_selected_auth_fallback_paging_and_grouping() {
+    fn file_backed_real_execution_preserves_host_auth_paging_privacy_and_grouping() {
         let directory = tempfile::tempdir().unwrap();
         let log = directory.path().join("log");
         let gh = fake(
@@ -794,20 +1114,23 @@ esac
             r#"
 printf '%s\n' "$*" >> "$LOG"
 [ "$GH_PROMPT_DISABLED" = 1 ] || exit 9
+[ "$GIT_TERMINAL_PROMPT" = 0 ] || exit 9
 [ "$SELECTED_TEST_CREDENTIAL" = inherited ] || exit 9
 [ "$1 $2 $3" = 'api --hostname enterprise.example' ] || exit 9
 case "$4" in
-user) printf '%s' '{"login":"alex","name":"bad\nname","company":"Not an org"}';;
+user) printf '%s' '{"login":"alex","name":"bad\nname","company":"Not an org","email":"private@example.invalid"}';;
 graphql)
 case "$*" in
-*after=next*) printf '%s' '{"data":{"viewer":{"login":"alex","organizations":{"nodes":[{"login":"a","name":"Alpha"},{"login":"team","name":"Team"}],"pageInfo":{"hasNextPage":false}}}}}';;
-*) printf '%s' '{"data":{"viewer":{"login":"alex","organizations":{"nodes":[{"login":"z","name":"Zulu"},{"login":"fallback","name":"bad\u2028name"}],"pageInfo":{"hasNextPage":true,"endCursor":"next"}}}}}';;
+*after=next*) printf '%s' '{"data":{"viewer":{"login":"alex","email":"unrequested@example.invalid","organizations":{"nodes":[{"login":"a","name":"Alpha"},{"login":"team","name":"Team","email":"team@example.invalid"}],"pageInfo":{"hasNextPage":false}}}}}';;
+*) printf '%s' '{"data":{"viewer":{"login":"alex","email":"unrequested@example.invalid","organizations":{"nodes":[{"login":"z","name":"Zulu"},{"login":"fallback","name":"bad\u2028name"}],"pageInfo":{"hasNextPage":true,"endCursor":"next"}}}}}';;
 esac;;
 *) exit 9;;
 esac
 "#,
         );
-        let context = Context::for_tests();
+        let now = Instant::now();
+        // This test measures file-backed delivery, not preparation expiry.
+        let context = Context::with_clock_for_tests(Arc::new(move || now));
         context
             .publish(
                 "Team",
@@ -817,14 +1140,75 @@ esac
                 },
             )
             .unwrap();
-        collect_with(&context, gh.as_os_str(), "enterprise.example", |command| {
-            command
-                .env_clear()
-                .env("LOG", &log)
-                .env("SELECTED_TEST_CREDENTIAL", "inherited")
-                .env("GH_PROMPT_DISABLED", "1");
-        })
+        // Real executable delivery, not the production capture runner: regular
+        // files isolate command/response checks from pipe-thread scheduling.
+        let query = format!("query={QUERY}");
+        let expected = [
+            vec![
+                "api",
+                "--hostname",
+                "enterprise.example",
+                "user",
+                "--include",
+            ],
+            vec![
+                "api",
+                "--hostname",
+                "enterprise.example",
+                "graphql",
+                "-f",
+                &query,
+                "-F",
+                "after=null",
+            ],
+            vec![
+                "api",
+                "--hostname",
+                "enterprise.example",
+                "graphql",
+                "-f",
+                &query,
+                "-f",
+                "after=next",
+            ],
+        ];
+        let mut delivered = 0;
+        collect_with_runner(
+            &context,
+            gh.as_os_str(),
+            "enterprise.example",
+            |command| {
+                command
+                    .env_clear()
+                    .env("LOG", &log)
+                    .env("SELECTED_TEST_CREDENTIAL", "inherited")
+                    .env("GH_PROMPT_DISABLED", "1")
+                    .env("GIT_TERMINAL_PROMPT", "0");
+            },
+            &mut |command, _| {
+                assert_eq!(command.get_program(), gh.as_os_str());
+                let arguments = expected
+                    .get(delivered)
+                    .expect("unexpected file-backed request");
+                assert_eq!(
+                    command.get_args().collect::<Vec<_>>(),
+                    arguments.iter().map(OsStr::new).collect::<Vec<_>>(),
+                    "exact request arguments and order must match before execution",
+                );
+                delivered += 1;
+                let output =
+                    super::super::identity::tests::fixture_output(command, Duration::from_secs(10))
+                        .expect("file-backed command failed to execute");
+                assert!(
+                    output.status.success(),
+                    "file-backed command status: {}",
+                    output.status
+                );
+                Ok(output.stdout)
+            },
+        )
         .unwrap();
+        assert_eq!(delivered, expected.len());
         let choices = context.choices_for_tests().unwrap();
         assert_eq!(
             choices
@@ -841,88 +1225,203 @@ esac
         );
         assert_eq!(choices[1].hint, "GitHub profile alex on enterprise.example");
         assert!(!choices[2].eligible);
+        assert_eq!(choices[0].emails[0].value, "team@example.invalid");
+        assert!(choices[1].emails.is_empty());
+        assert!(!format!("{choices:?}").contains("private@example.invalid"));
+        assert!(!format!("{choices:?}").contains("unrequested@example.invalid"));
         let log = fs::read_to_string(log).unwrap();
         assert_eq!(log.lines().count(), 3);
         assert!(log.contains("user --include"));
         assert!(!log.contains("viewer { login email"));
         assert!(log.contains("organizations(first: 100"));
         assert!(!log.contains("orgs/"));
+        assert_eq!(
+            log.lines().collect::<Vec<_>>(),
+            [
+                "api --hostname enterprise.example user --include".to_owned(),
+                format!("api --hostname enterprise.example graphql -f query={QUERY} -F after=null"),
+                format!("api --hostname enterprise.example graphql -f query={QUERY} -f after=next"),
+            ],
+        );
+    }
+
+    #[test]
+    fn production_adapter_owned_runner_delivers_profile_and_graphql() {
+        let directory = tempfile::tempdir().unwrap();
+        let request_log = directory.path().join("requests");
+        let gh = fake(
+            directory.path(),
+            r#"
+printf '%s\n' "$*" >> "$REQUEST_LOG"
+[ "$GH_PROMPT_DISABLED" = 1 ] && [ "$GIT_TERMINAL_PROMPT" = 0 ] || exit 9
+case "$4" in
+user) printf '%s' '{"login":"alex","name":"Alex"}';;
+graphql) printf '%s' '{"data":{"viewer":{"login":"alex","websiteUrl":"https://graphql.invalid","organizations":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}}';;
+*) exit 9;;
+esac
+"#,
+        );
+        // This integration deliberately retains the real clock, owned runner,
+        // pipe capture, and cleanup. Unexpected Abandoned is not a passing case.
+        let context = Context::for_tests();
+        let (trace, events) = mpsc::channel();
+        let result = collect_for_tests(
+            &context,
+            gh.as_os_str(),
+            "github.com",
+            |command| {
+                command.env("REQUEST_LOG", &request_log);
+            },
+            trace,
+        );
+        let requests = fs::read_to_string(request_log);
+        let diagnostics = format!(
+            "production owned-runner integration: collection={result:?}; active={}; now={:?}; deadline={:?}; requests={requests:?}; trace={:#?}",
+            context.active(),
+            context.now(),
+            context.effective_deadline(),
+            events.try_iter().collect::<Vec<_>>(),
+        );
+        eprintln!("{diagnostics:.8192}");
+        result.unwrap_or_else(|error| panic!("collection failed: {error}; {diagnostics}"));
+        let choices = context.choices_for_tests().unwrap();
+        assert_eq!(choices.len(), 1, "{diagnostics}");
+        assert_eq!(choices[0].name, "Alex", "{diagnostics}");
+        assert_eq!(
+            choices[0]
+                .urls
+                .iter()
+                .map(|contact| contact.value.as_str())
+                .collect::<Vec<_>>(),
+            ["https://graphql.invalid", "https://github.com/alex"],
+            "both real requests must deliver usable responses; {diagnostics}",
+        );
+        let requests = requests.unwrap_or_else(|error| panic!("{error}; {diagnostics}"));
+        assert_eq!(
+            requests.lines().collect::<Vec<_>>(),
+            [
+                "api --hostname github.com user --include".to_owned(),
+                format!("api --hostname github.com graphql -f query={QUERY} -F after=null"),
+            ],
+            "{diagnostics}",
+        );
     }
 
     #[test]
     fn later_failure_or_viewer_change_retains_prior_complete_records() {
-        for later in [
-            "exit 4",
-            "printf '%s' '{\"data\":{\"viewer\":{\"login\":\"other\",\"organizations\":{\"nodes\":[{\"login\":\"wrong\",\"name\":\"Wrong\"}],\"pageInfo\":{\"hasNextPage\":false}}}}}'",
-            "printf '%s' '{\"errors\":[{\"message\":\"later denied\"}]}'",
+        for (scenario, later) in [
+            ("unavailable", Err(process::Failure::Unavailable)),
+            ("abandoned", Err(process::Failure::Abandoned)),
+            (
+                "viewer change",
+                Ok(br#"{"data":{"viewer":{"login":"other","organizations":{"nodes":[{"login":"wrong","name":"Wrong"}],"pageInfo":{"hasNextPage":false}}}}}"#.to_vec()),
+            ),
+            (
+                "GraphQL errors",
+                Ok(br#"{"errors":[{"message":"later denied"}]}"#.to_vec()),
+            ),
         ] {
-            let directory = tempfile::tempdir().unwrap();
-            let gh = fake(
-                directory.path(),
-                &format!(
-                    r#"
-case "$4" in
-user) printf 'HTTP/2.0 200 OK\r\nX-Oauth-Scopes: read:user\r\n\r\n'; printf '%s' '{{"login":"alex","name":"Alex","blog":"https://early.invalid","html_url":"https://github.com/alex"}}';;
-*) case "$*" in
-*after=next*) {later};;
-*) printf '%s' '{{"data":{{"viewer":{{"login":"alex","email":"public@example.invalid","organizations":{{"nodes":[{{"login":"team","name":"Team","email":"team@example.invalid","websiteUrl":"https://team.invalid","url":"https://github.com/team"}}],"pageInfo":{{"hasNextPage":true,"endCursor":"next"}}}}}}}}}}';;
-esac;; esac
-"#
-                ),
+            let profile = concat!(
+                "HTTP/2.0 200 OK\r\nX-Oauth-Scopes: read:user\r\n\r\n",
+                r#"{"login":"alex","name":"Alex","blog":"https://early.invalid","html_url":"https://github.com/alex"}"#,
             );
-            let context = Context::for_tests();
-            collect_with(&context, gh.as_os_str(), "github.com", |_| {}).unwrap();
+            let (choices, requests, diagnostics) = run_responses(
+                "github.com",
+                vec![
+                    Response::profile(Ok(profile.as_bytes().to_vec())),
+                    Response::page(true, None, Ok(br#"{"data":{"viewer":{"login":"alex","email":"public@example.invalid","organizations":{"nodes":[{"login":"team","name":"Team","email":"team@example.invalid","websiteUrl":"https://team.invalid","url":"https://github.com/team"}],"pageInfo":{"hasNextPage":true,"endCursor":"next"}}}}}"#.to_vec())),
+                    Response::page(true, Some("next"), later),
+                ],
+            );
+            let diagnostics = format!("scenario={scenario}; {diagnostics}");
             assert_eq!(
-                context
-                    .choices_for_tests()
-                    .unwrap()
+                choices
                     .iter()
                     .map(|choice| choice.name.as_str())
                     .collect::<Vec<_>>(),
-                ["Alex", "Team"]
+                ["Alex", "Team"],
+                "{diagnostics}",
             );
-            let choices = context.choices_for_tests().unwrap();
-            assert_eq!(choices[0].emails[0].value, "public@example.invalid");
+            assert_eq!(
+                choices[0]
+                    .emails
+                    .first()
+                    .map(|contact| contact.value.as_str()),
+                Some("public@example.invalid"),
+                "{diagnostics}",
+            );
             assert_eq!(
                 choices[0]
                     .urls
                     .iter()
                     .map(|c| c.value.as_str())
                     .collect::<Vec<_>>(),
-                ["https://early.invalid", "https://github.com/alex"]
+                ["https://early.invalid", "https://github.com/alex"],
+                "{diagnostics}",
             );
-            assert_eq!(choices[1].emails[0].value, "team@example.invalid");
+            assert_eq!(
+                choices[1]
+                    .emails
+                    .first()
+                    .map(|contact| contact.value.as_str()),
+                Some("team@example.invalid"),
+                "{diagnostics}",
+            );
             assert_eq!(
                 choices[1]
                     .urls
                     .iter()
                     .map(|c| c.value.as_str())
                     .collect::<Vec<_>>(),
-                ["https://team.invalid", "https://github.com/team"]
+                ["https://team.invalid", "https://github.com/team"],
+                "{diagnostics}",
+            );
+            assert_eq!(
+                requests.lines().count(),
+                3,
+                "profile, first page, and exactly one later page are required; {diagnostics}",
             );
         }
     }
 
     #[test]
     fn failed_profile_skips_organizations_and_unsafe_hints_never_launch() {
-        let directory = tempfile::tempdir().unwrap();
-        let log = directory.path().join("log");
-        let gh = fake(
-            directory.path(),
-            "printf '%s\\n' \"$*\" >> \"$LOG\"; exit 1",
-        );
-        let context = Context::for_tests();
-        collect_with(&context, gh.as_os_str(), "github.com", |command| {
-            command.env("LOG", &log);
-        })
-        .unwrap();
-        assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1);
-        assert!(context.choices_for_tests().unwrap().is_empty());
-        collect_with(&context, gh.as_os_str(), "bad\nhost", |command| {
-            command.env("LOG", &log);
-        })
-        .unwrap();
-        assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1);
+        for failure in [process::Failure::Unavailable, process::Failure::Abandoned] {
+            let (choices, requests, _) =
+                run_responses("github.com", vec![Response::profile(Err(failure))]);
+            assert_eq!(requests.lines().count(), 1);
+            assert!(choices.is_empty());
+        }
+        let (choices, requests, _) = run_responses("bad\nhost", vec![]);
+        assert!(requests.is_empty());
+        assert!(choices.is_empty());
+    }
+
+    #[test]
+    fn malformed_raw_responses_stop_at_the_failed_exchange_and_keep_prior_records() {
+        for malformed in [
+            vec![0xff],
+            b"not JSON".to_vec(),
+            b"HTTP/2.0 200 OK\r\nX-Oauth-Scopes: read:user".to_vec(),
+        ] {
+            let (choices, requests, _) =
+                run_responses("github.com", vec![Response::profile(Ok(malformed))]);
+            assert!(choices.is_empty());
+            assert_eq!(requests.lines().count(), 1);
+        }
+        for malformed in [vec![0xff], b"not JSON".to_vec()] {
+            let (choices, requests, _) = run_responses(
+                "github.com",
+                vec![
+                    Response::profile(Ok(br#"{"login":"alex","name":"Alex"}"#.to_vec())),
+                    Response::page(false, None, Ok(malformed)),
+                ],
+            );
+            assert_eq!(choices.len(), 1);
+            assert_eq!(choices[0].name, "Alex");
+            assert_eq!(choices[0].urls[0].value, "https://github.com/alex");
+            assert_eq!(requests.lines().count(), 2);
+        }
     }
 
     #[test]
@@ -953,15 +1452,21 @@ esac;; esac
             ))
             .unwrap();
         });
-        let start = Instant::now();
-        while !log.exists() && start.elapsed() < Duration::from_secs(2) {
+        // Allow bounded OS scheduling/setup time independently of the measured
+        // expiry response; the discovery clock remains frozen during startup.
+        let startup = Instant::now();
+        while !log.exists() && startup.elapsed() < Duration::from_secs(10) {
             std::thread::yield_now();
         }
-        assert!(log.exists());
+        assert!(
+            log.exists(),
+            "fake gh did not signal startup within 10 seconds"
+        );
         // Name may take over 1.5 seconds; that must not kill GitHub early.
         elapsed.store(3000, Ordering::SeqCst);
         assert!(context.active());
         assert!(completion.try_recv().is_err());
+        let start = Instant::now();
         elapsed.store(15000, Ordering::SeqCst);
         completion
             .recv_timeout(Duration::from_secs(2))

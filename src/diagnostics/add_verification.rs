@@ -615,6 +615,50 @@ mod tests {
     }
 
     #[test]
+    fn grouped_unsupported_paths_keep_source_spelling_reason_and_native_path_recovery() {
+        let errors = failure(vec![
+            (
+                argument(0, r"C:\layer"),
+                DependencyError::UnsupportedPath {
+                    reference: r"C:\layer".into(),
+                    reason: "Windows drive or backslash paths are not native here",
+                },
+            ),
+            (argument(1, "../missing"), missing()),
+        ]);
+        let model = diagnostic(&errors, Path::new("/work/app"));
+        assert_family(&model);
+        assert_eq!(model.summary, "Dependency checks failed (2 errors).");
+        assert_eq!(model.groups[0].label, r"Source 'C:\layer'");
+        assert_eq!(
+            model.groups[0].summary,
+            "Cannot resolve this local path on this host."
+        );
+        assert!(
+            model.groups[0]
+                .details
+                .iter()
+                .any(|detail| detail.contains("not native here"))
+        );
+        assert!(
+            model.groups[0]
+                .correction
+                .as_deref()
+                .unwrap()
+                .contains("explicit native path")
+        );
+        assert!(
+            model.groups[0]
+                .correction
+                .as_deref()
+                .unwrap()
+                .contains("not expanded")
+        );
+        assert_eq!(model.groups[1].label, "Source '../missing'");
+        assert_eq!(model.body().matches("No files were changed.").count(), 1);
+    }
+
+    #[test]
     fn mixed_batch_preserves_all_failures_order_and_distinct_roles_without_outer_numbering() {
         let errors = failure(vec![
             (SourceOrigin::Current, not_directory()),

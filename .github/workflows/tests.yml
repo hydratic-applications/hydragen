@@ -86,3 +86,70 @@ jobs:
         run: |
           cargo "+$MSRV" build --locked
           cargo "+$MSRV" test --locked
+
+  windows:
+    name: Build and test on Windows (stable and minimum Rust)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out test head (not the PR merge commit)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TEST_HEAD }}
+          persist-credentials: false
+
+      - name: Install and identify stable Rust
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc +stable --version --verbose
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +stable --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build and test stable Rust
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo +stable build --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +stable test --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Validate Python and the declared MSRV
+        id: msrv
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -c 'import sys; sys.exit("MSRV checks require Python 3.11 or newer" if sys.version_info < (3, 11) else 0)'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = python scripts/check_rust_version.py --print-version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($version -isnot [string] -or $version -notmatch '\A(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\z') { throw 'Expected one exact validated Rust version' }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$version"
+
+      - name: Install and identify the declared compiler
+        env:
+          MSRV: ${{ steps.msrv.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup toolchain install "$env:MSRV" --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustc "+$env:MSRV" --version --verbose
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo "+$env:MSRV" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build and test the declared MSRV
+        env:
+          MSRV: ${{ steps.msrv.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo "+$env:MSRV" build --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo "+$env:MSRV" test --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -628,3 +628,126 @@ impl AnswerAdditions {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::error::Error;
+
+    #[test]
+    fn inline_errors_preserve_decode_and_shape_contracts_through_argument_wrapper() {
+        let decode = InlineAnswerError::Decode {
+            message: "unexpected\n\u{1b}[2J".into(),
+        };
+        assert_eq!(
+            decode.to_string(),
+            r"Invalid inline JSON in '--answers': unexpected\n\x1b[2J"
+        );
+        assert!(decode.source().is_none());
+        let wrapped = AnswerArgumentError::Inline(Box::new(decode));
+        assert_eq!(wrapped.to_string(), wrapped.source().unwrap().to_string());
+        assert!(
+            wrapped
+                .source()
+                .unwrap()
+                .downcast_ref::<InlineAnswerError>()
+                .is_some()
+        );
+
+        let shape = decode_inline_answers(r#"{"layer":[]}"#).unwrap_err();
+        assert!(matches!(&shape, InlineAnswerError::Shape { .. }));
+        assert_eq!(
+            shape.to_string(),
+            format!(
+                "Invalid inline answer map in '--answers': {}",
+                shape.source().unwrap()
+            )
+        );
+        assert!(
+            shape
+                .source()
+                .unwrap()
+                .downcast_ref::<maintained::Error>()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn file_errors_escape_raw_fields_and_keep_typed_causes() {
+        let read = AnswerFileError::Read {
+            path: PathBuf::from("answers\n.json"),
+            source: io::Error::other("read\tfailed"),
+        };
+        assert_eq!(
+            read.to_string(),
+            r"Could not read answers 'answers\n.json': read\tfailed"
+        );
+        assert_eq!(
+            read.source()
+                .unwrap()
+                .downcast_ref::<io::Error>()
+                .unwrap()
+                .kind(),
+            io::ErrorKind::Other
+        );
+        let wrapped = AnswerArgumentError::File(Box::new(read));
+        assert_eq!(wrapped.to_string(), wrapped.source().unwrap().to_string());
+        assert!(
+            wrapped
+                .source()
+                .unwrap()
+                .downcast_ref::<AnswerFileError>()
+                .is_some()
+        );
+
+        let decode = AnswerFileError::Decode {
+            path: PathBuf::from("answers\r.json"),
+            message: "bad\nJSON".into(),
+        };
+        assert_eq!(
+            decode.to_string(),
+            r"Invalid JSON answers 'answers\r.json': bad\nJSON"
+        );
+        assert!(decode.source().is_none());
+
+        let shape = SuppliedAnswers::from_value(Value::Null, Some(PathBuf::from("answers\t.json")))
+            .unwrap_err();
+        assert!(matches!(&shape, AnswerFileError::Shape { .. }));
+        assert_eq!(
+            shape.to_string(),
+            format!(
+                r"Invalid answer map 'answers\t.json': {}",
+                shape.source().unwrap()
+            )
+        );
+        assert!(
+            shape
+                .source()
+                .unwrap()
+                .downcast_ref::<maintained::Error>()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn question_failure_reports_actual_issue_count_without_inventing_a_source() {
+        let mut failure = QuestionFailure { issues: Vec::new() };
+        assert_eq!(
+            failure.to_string(),
+            "Question preparation failed (0 issue(s))"
+        );
+        failure.issues.push(QuestionIssue {
+            layer_name: "layer".into(),
+            question_id: Some("required".into()),
+            source_path: None,
+            origin: None,
+            error: QuestionError::Missing,
+        });
+        assert_eq!(
+            failure.to_string(),
+            "Question preparation failed (1 issue(s))"
+        );
+        assert!(failure.source().is_none());
+        assert!(matches!(failure.issues[0].error, QuestionError::Missing));
+    }
+}

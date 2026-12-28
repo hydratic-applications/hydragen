@@ -76,3 +76,55 @@ impl std::error::Error for CliIoError {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::error::Error;
+
+    #[test]
+    fn input_and_cancellation_errors_preserve_causes_and_route_specific_recovery() {
+        for (error, headline, recovery) in [
+            (
+                CliIoError::Input {
+                    source: io::Error::new(io::ErrorKind::BrokenPipe, "terminal\x1b[2J\nfailed"),
+                },
+                "Could not collect initialisation input.",
+                "supply input flags",
+            ),
+            (
+                CliIoError::AddInput {
+                    source: io::Error::new(io::ErrorKind::BrokenPipe, "terminal\x1b[2J\nfailed"),
+                },
+                "Could not collect layer answers.",
+                "--answers VALUE",
+            ),
+            (
+                CliIoError::AddCancellationFeedback {
+                    source: io::Error::new(io::ErrorKind::BrokenPipe, "terminal\x1b[2J\nfailed"),
+                },
+                "Layer addition was cancelled, but cancellation feedback failed.",
+                "terminal output destination",
+            ),
+            (
+                CliIoError::CancellationFeedback {
+                    source: io::Error::new(io::ErrorKind::BrokenPipe, "terminal\x1b[2J\nfailed"),
+                },
+                "Initialisation was cancelled, but cancellation feedback failed.",
+                "terminal output destination",
+            ),
+        ] {
+            let cause = error.source().unwrap().downcast_ref::<io::Error>().unwrap();
+            assert_eq!(cause.kind(), io::ErrorKind::BrokenPipe);
+            assert_eq!(cause.to_string(), "terminal\x1b[2J\nfailed");
+            let body = error.to_string();
+            assert!(body.starts_with(headline), "{body}");
+            assert!(body.contains(r"Cause: terminal\x1b[2J\nfailed"));
+            assert!(body.contains(recovery), "{body}");
+            assert_eq!(body.matches("No files were changed.").count(), 1);
+            let wrapped = error.into_io();
+            assert_eq!(wrapped.kind(), io::ErrorKind::BrokenPipe);
+            assert_eq!(crate::diagnostics::error_message(&wrapped), body);
+        }
+    }
+}
