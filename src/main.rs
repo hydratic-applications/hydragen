@@ -1113,7 +1113,7 @@ mod tests {
                 } else {
                     assert_eq!(*state, diagnostics::AddCompletionState::Updated);
                     assert!(message.contains("was already updated"));
-                    assert!(message.contains(&path.display().to_string()));
+                    assert!(message.contains(&path.canonicalize().unwrap().display().to_string()));
                     assert!(!message.contains("No files were changed"));
                     let loaded = hydragen::discover(&app).unwrap().load().unwrap();
                     assert_eq!(loaded.document["dependencies"][0], "../rules");
@@ -1258,6 +1258,13 @@ mod tests {
                     );
                     assert_eq!(collects.get(), usize::from(mode == Mode::Guided));
                     assert_eq!(result.is_err(), mode == Mode::Guided);
+                    if let Err(error) = &result {
+                        assert!(matches!(error, diagnostics::AddCommandError::Input(_)));
+                        let body = diagnostics::error_message(error);
+                        assert!(body.starts_with("Could not complete the command."));
+                        assert!(body.contains("Cause: observed collector"));
+                        assert!(body.contains("Check the reported cause before retrying"));
+                    }
                     assert_eq!(
                         std::fs::read_to_string(app.join("layer.json")).unwrap(),
                         r#"{"name":"app"}"#
@@ -1364,6 +1371,54 @@ mod tests {
         })
         .unwrap();
         assert_eq!(stdout, message.as_bytes());
+    }
+
+    #[test]
+    fn compact_completion_accepts_successful_write_and_flush_before_later_failure() {
+        let message = "Added rules to app.\n";
+        let mut output = FailingOutput {
+            remaining: message.len(),
+            fail_flush: false,
+        };
+        let guided_calls = std::cell::Cell::new(0);
+        let outro = |_: &str| -> io::Result<()> {
+            guided_calls.set(guided_calls.get() + 1);
+            Ok(())
+        };
+        deliver_add_completion(message, false, &mut output, &outro).unwrap();
+        assert_eq!(output.remaining, 0);
+        assert_eq!(guided_calls.get(), 0);
+        // Guided delivery can still succeed with an exhausted stdout writer:
+        // it must use the supplied terminal callback instead.
+        deliver_add_completion(message, true, &mut output, &outro).unwrap();
+        assert_eq!(guided_calls.get(), 1);
+        // The writer has now exhausted its allowance: a new delivery must retain
+        // the output cause rather than claim the previous delivery did not commit.
+        let source = deliver_add_completion(message, false, &mut output, &outro).unwrap_err();
+        assert_eq!(
+            guided_calls.get(),
+            1,
+            "failed compact completion must not fall back to guided feedback"
+        );
+        let error = diagnostics::AddCommandError::Completion {
+            state: diagnostics::AddCompletionState::Updated,
+            layer: "app".into(),
+            path: "/app/layer.yaml".into(),
+            source,
+        };
+        assert_eq!(
+            error
+                .source()
+                .unwrap()
+                .downcast_ref::<io::Error>()
+                .unwrap()
+                .kind(),
+            io::ErrorKind::BrokenPipe
+        );
+        let body = diagnostics::error_message(&error);
+        assert!(body.starts_with("Could not report completion for 'app'."));
+        assert!(body.contains("was already updated"));
+        assert!(!body.contains("No files were changed"));
     }
 
     #[test]
@@ -1656,7 +1711,7 @@ mod tests {
                             && !non_interactive
                             && terminals == [true; 3]
                             && ci.is_none();
-                        let _ = run_in(
+                        let result = run_in(
                             cli,
                             directory.path(),
                             presentation::Presentation {
@@ -1678,6 +1733,17 @@ mod tests {
                             usize::from(guided),
                             "{arguments:?}, {terminals:?}, {ci:?}"
                         );
+                        if guided {
+                            let error = result.unwrap_err();
+                            let body = diagnostics::error_message(error.as_ref());
+                            assert!(body.starts_with("Could not complete the command."));
+                            assert!(body.contains("Cause: observed discovery startup"));
+                            assert!(body.contains("Check the reported cause before retrying"));
+                            assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+                        } else {
+                            result.unwrap();
+                            assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+                        }
                     }
                 }
             }
@@ -1736,40 +1802,45 @@ mod tests {
             assert!(dispatched.is_err());
         }
         std::fs::write(directory.path().join("layer.json"), "occupied").unwrap();
-        assert!(
-            run_in(
-                Cli::try_parse_from(["hydragen", "init"]).unwrap(),
-                directory.path(),
-                presentation::Presentation {
-                    decorated: false,
-                    basic: true
-                },
-                |_, _| Mode::Guided,
-                |_| {
-                    starts.set(starts.get() + 1);
-                    panic!("preflight must precede startup")
-                },
-                |_, _, _| panic!("preflight must precede input")
-            )
-            .is_err()
-        );
-        assert!(
-            prepare_author(
-                Mode::Guided,
-                Path::new("valid-directory"),
-                || {
-                    Err(hydragen::layer_manifest::schema::Error::Setup {
-                        message: "injected readiness failure".into(),
-                        detail: None,
-                    })
-                },
-                |_| {
-                    starts.set(starts.get() + 1);
-                    panic!("schema readiness must precede startup")
-                }
-            )
-            .is_err()
-        );
+        let error = run_in(
+            Cli::try_parse_from(["hydragen", "init"]).unwrap(),
+            directory.path(),
+            presentation::Presentation {
+                decorated: false,
+                basic: true,
+            },
+            |_, _| Mode::Guided,
+            |_| {
+                starts.set(starts.get() + 1);
+                panic!("preflight must precede startup")
+            },
+            |_, _, _| panic!("preflight must precede input"),
+        )
+        .unwrap_err();
+        let body = diagnostics::error_message(error.as_ref());
+        assert!(body.starts_with("This directory already has a layer manifest (layer.json)."));
+        assert!(body.contains("it won’t overwrite an existing one"));
+        let error = prepare_author(
+            Mode::Guided,
+            Path::new("valid-directory"),
+            || {
+                Err(hydragen::layer_manifest::schema::Error::Setup {
+                    message: "injected readiness failure".into(),
+                    detail: None,
+                })
+            },
+            |_| {
+                starts.set(starts.get() + 1);
+                panic!("schema readiness must precede startup")
+            },
+        )
+        .err()
+        .expect("injected readiness failure");
+        let body = diagnostics::error_message(&error);
+        assert!(body.starts_with("Internal layer manifest schema error."));
+        assert!(body.contains("injected readiness failure"));
+        assert!(body.contains("changing valid input will not resolve it"));
+        assert_eq!(body.matches("No files were changed.").count(), 1);
         assert_eq!(starts.get(), 0);
         assert_eq!(
             std::fs::read_to_string(directory.path().join("layer.json")).unwrap(),

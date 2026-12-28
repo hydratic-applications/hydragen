@@ -385,6 +385,13 @@ object form.
 Supported formats are **YAML** (`layer.yaml` or `layer.yml`), **TOML**
 (`layer.toml`), **JSON** (`layer.json`), and **JSON with comments** (`layer.jsonc`).
 The filename is fixed by the format, not by the layer's name.
+The JSONC decoder limits nesting to 512 arrays/objects, counting the root object;
+property names do not add depth. Content validation can impose tighter limits.
+
+**YAML compatibility change:** Explicit type tags must resolve to standard YAML
+identities. Replace former aliases such as `!str` and `!int` with `!!str` and
+`!!int`; binary data remains unsupported. See the
+[YAML migration reference](docs/yaml-layer-manifests.md), including custom tag handles.
 
 If more than one layer manifest is present, the priority order is:
 
@@ -477,13 +484,17 @@ Product requirements and design decisions live in [OpenSpec](openspec/); those
 documents are not build or runtime inputs.
 
 CI separates **Testing** from coverage. Testing reports **Run tests on stable
-Rust** and **Run tests on minimum supported Rust** independently, using the
-minimum from `Cargo.toml` for the latter.
+Rust** and **Run tests on minimum supported Rust** independently on Linux, using
+the minimum from `Cargo.toml` for the latter. A separate **Build and test on Windows
+(stable and minimum Rust)** job builds and runs ordinary locked tests with both
+compilers, using the same validated minimum. Its automated native process checks
+do not replace manual real-console checks for mode restoration after completion,
+timeout, Escape or Ctrl-C.
 
 PRs use **Coverage**; pushes to `main` use **Coverage on main**. In either,
 **Generate coverage report** retains one shared report even below
 target. **Check total coverage** and **Check changed-line coverage** independently
-require at least **80%**, using unrounded line counts. A PR with no changed measured
+require at least **90%**, using unrounded line counts. A PR with no changed measured
 executable lines reports changed-line coverage as not applicable.
 **Upload main coverage to Codecov** is present only in Coverage on main, sending
 the same report on main pushes or manual runs of that workflow on `main`. It does

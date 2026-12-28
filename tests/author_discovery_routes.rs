@@ -455,7 +455,10 @@ fn explicit_non_interactive_before_or_after_init_does_not_discover_authors() {
 fn directory_suggestions_use_only_the_basename_without_discovering_authors() {
     for (directory, name) in [
         ("HT001", "ht001"),
+        #[cfg(not(windows))]
         (" My__ Project ", "my-project"),
+        #[cfg(windows)]
+        (" My__ Project", "my-project"),
         ("123", "123"),
         ("Café", "cafe"),
         ("Cafe\u{301}", "cafe"),

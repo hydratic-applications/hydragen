@@ -210,6 +210,225 @@ mod tests {
     }
 
     #[test]
+    fn author_error_sources_preserve_validation_facts_and_conflicts_have_no_cause() {
+        use hydragen::layer_manifest::schema;
+        use std::error::Error;
+        let source = schema::validate_field("author.name", "").unwrap_err();
+        let invalid = AuthorInputError::Invalid {
+            flag: "--author",
+            source: source.clone(),
+        };
+        assert_eq!(
+            invalid.source().unwrap().downcast_ref::<schema::Error>(),
+            Some(&source)
+        );
+        let body = invalid.to_string();
+        assert_eq!(error_message(&invalid), body);
+        assert!(body.starts_with("Invalid value for '--author'."));
+        assert!(body.contains("non-blank"));
+        assert_eq!(body.matches("No files were changed.").count(), 1);
+        let conflict = AuthorInputError::Conflict {
+            flag: "--author-email",
+            field: "author.email",
+        };
+        assert!(conflict.source().is_none());
+        assert_eq!(error_message(&conflict), conflict.to_string());
+        assert!(
+            conflict
+                .to_string()
+                .contains("Supply the same contact in both flags")
+        );
+    }
+
+    #[test]
+    fn add_error_sources_retain_the_typed_failure_and_display_dispatch_contract() {
+        use hydragen::layer_manifest::{edit::EditError, schema};
+        use hydragen::questions::{AnswerFileError, InlineAnswerError, QuestionFailure};
+        use std::error::Error;
+        let setup = || schema::Error::Setup {
+            message: "validator unavailable".into(),
+            detail: None,
+        };
+        let missing = || QuestionFailure {
+            issues: vec![hydragen::questions::QuestionIssue {
+                layer_name: "rules".into(),
+                question_id: Some("q".into()),
+                source_path: Some("/rules/layer.yaml".into()),
+                origin: None,
+                error: hydragen::questions::QuestionError::Missing,
+            }],
+        };
+        let root = tempfile::tempdir().unwrap();
+        let replacement = hydragen::replacement::replace_layer_manifest(
+            &root.path().join("missing.yaml"),
+            b"name: app\n",
+        )
+        .unwrap_err();
+        let cases = [
+            (
+                AddCommandError::CurrentDirectory(io::Error::other("directory unavailable")),
+                "Could not determine the current directory.",
+            ),
+            (
+                verification(hydragen::dependencies::AddFailure {
+                    directory: None,
+                    discoveries: vec![],
+                    errors: vec![hydragen::dependencies::DependencyFailure {
+                        origin: hydragen::dependencies::SourceOrigin::Current,
+                        error: hydragen::dependencies::DependencyError::MissingCurrent {
+                            invocation: "/work/app".into(),
+                        },
+                    }],
+                }),
+                "No layer manifest found in this directory or its parents.",
+            ),
+            (
+                AddCommandError::Edit(EditError::UnintendedChange {
+                    path: "/app/layer.yaml".into(),
+                    format: LayerManifestFormat::Yaml,
+                    reason: "unexpected answer removal".into(),
+                }),
+                "Refused unsafe edit",
+            ),
+            (
+                AddCommandError::Questions(missing()),
+                "Missing answer for layer 'rules', question 'q'.",
+            ),
+            (
+                AddCommandError::AnswerInput {
+                    failure: missing(),
+                    origin: hydragen::questions::SuppliedAnswerOrigin::Inline,
+                },
+                "Missing answer for layer 'rules', question 'q'.",
+            ),
+            (
+                AddCommandError::Input(io::Error::other("input unavailable")),
+                "Could not complete the command.",
+            ),
+            (
+                AddCommandError::AnswerFile(AnswerFileError::Shape {
+                    path: "/app/answers.json".into(),
+                    source: setup(),
+                }),
+                "Internal layer manifest schema error.",
+            ),
+            (
+                AddCommandError::AnswerInline(Box::new(InlineAnswerError::Shape {
+                    source: Box::new(setup()),
+                })),
+                "Internal layer manifest schema error.",
+            ),
+            (
+                AddCommandError::Replacement(replacement),
+                "Could not inspect the selected layer manifest",
+            ),
+            (
+                AddCommandError::Completion {
+                    state: AddCompletionState::Updated,
+                    layer: "app".into(),
+                    path: "/app/layer.yaml".into(),
+                    source: io::Error::other("output unavailable"),
+                },
+                "Could not report completion for 'app'.",
+            ),
+        ];
+        for (error, headline) in cases {
+            let source = error.source().expect("every add failure retains its cause");
+            match &error {
+                AddCommandError::CurrentDirectory(expected)
+                | AddCommandError::Input(expected)
+                | AddCommandError::Completion {
+                    source: expected, ..
+                } => {
+                    assert!(std::ptr::eq(
+                        source.downcast_ref::<io::Error>().unwrap(),
+                        expected
+                    ));
+                }
+                AddCommandError::Verification {
+                    failure: expected, ..
+                } => {
+                    assert!(std::ptr::eq(
+                        source
+                            .downcast_ref::<hydragen::dependencies::AddFailure>()
+                            .unwrap(),
+                        expected
+                    ));
+                }
+                AddCommandError::Edit(expected) => {
+                    assert!(std::ptr::eq(
+                        source.downcast_ref::<EditError>().unwrap(),
+                        expected
+                    ));
+                }
+                AddCommandError::Questions(expected)
+                | AddCommandError::AnswerInput {
+                    failure: expected, ..
+                } => {
+                    assert!(std::ptr::eq(
+                        source.downcast_ref::<QuestionFailure>().unwrap(),
+                        expected
+                    ));
+                }
+                AddCommandError::AnswerFile(expected) => {
+                    assert!(std::ptr::eq(
+                        source.downcast_ref::<AnswerFileError>().unwrap(),
+                        expected
+                    ));
+                }
+                AddCommandError::AnswerInline(expected) => {
+                    assert!(std::ptr::eq(
+                        source.downcast_ref::<InlineAnswerError>().unwrap(),
+                        expected.as_ref()
+                    ));
+                }
+                AddCommandError::Replacement(expected) => {
+                    assert!(std::ptr::eq(
+                        source
+                            .downcast_ref::<hydragen::replacement::ReplaceLayerManifestError>()
+                            .unwrap(),
+                        expected
+                    ));
+                }
+            }
+            let body = error.to_string();
+            assert!(body.starts_with(headline), "{body}");
+            assert_eq!(error_message(&error), body);
+            if matches!(
+                error,
+                AddCommandError::AnswerFile(_) | AddCommandError::AnswerInline(_)
+            ) {
+                assert!(body.contains("validator unavailable"));
+                assert!(body.contains("changing valid input will not resolve it"));
+                assert_eq!(body.matches("No files were changed.").count(), 1);
+                assert!(!body.contains("correct the reported field"));
+            }
+        }
+    }
+
+    #[test]
+    fn observation_setup_failure_reports_internal_recovery_after_creation() {
+        let created = CreatedLayerManifest {
+            path: "/app/layer.yaml".into(),
+            observation: Err(hydragen::LayerManifestError::Metadata {
+                path: "/app/layer.yaml".into(),
+                source: hydragen::MetadataError::Schema(
+                    hydragen::layer_manifest::schema::Error::Setup {
+                        message: "validator unavailable".into(),
+                        detail: None,
+                    },
+                ),
+            }),
+        };
+        let warning = observation_warning(&created).unwrap();
+        assert!(warning.starts_with("Layer manifest '/app/layer.yaml' was created"));
+        assert!(warning.contains("Internal layer manifest schema error."));
+        assert!(warning.contains("changing valid input will not resolve it"));
+        assert!(!warning.contains("No files were changed"));
+        assert!(!warning.contains("Inspect the reported paths"));
+    }
+
+    #[test]
     fn supplied_missing_layer_manifest_uses_the_approved_direct_body() {
         use hydragen::dependencies::{
             AddFailure, DependencyError, DependencyFailure, SourceOrigin,

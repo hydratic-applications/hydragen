@@ -133,12 +133,13 @@ fn add_loaded_name_errors_preserve_field_file_and_all_independent_causes() {
             };
             // Supplied/stored references may shorten the directory spelling, but
             // must still identify the actual invalid file, not its parent layer.
+            let expected_path = if origin == "current" {
+                affected.canonicalize().unwrap()
+            } else {
+                std::path::Path::new("../bad").join("layer.json")
+            };
             assert!(
-                text.contains(if origin == "current" {
-                    affected.to_str().unwrap()
-                } else {
-                    "../bad/layer.json"
-                }),
+                text.contains(&expected_path.display().to_string()),
                 "{text}"
             );
             assert_eq!(text.matches("No files were changed.").count(), 1);

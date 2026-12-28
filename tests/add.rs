@@ -460,9 +460,12 @@ fn independent_failures_are_grouped_in_source_order_with_base_and_no_partial_upd
             "Source 'shared@1.2.0'",
         ],
     );
-    assert!(
-        !error.contains("Paths are relative"),
-        "same-directory base is noise: {error}"
+    // The diagnostic suppresses context only for lexically equal paths.
+    // Windows canonical paths carry an extended prefix unlike the invocation.
+    assert_eq!(
+        error.contains("Paths are relative"),
+        fixture.app != fixture.app.canonicalize().unwrap(),
+        "{error}"
     );
     assert!(
         !error.contains(&invalid.display().to_string()),
@@ -567,7 +570,16 @@ fn nearest_occupied_selection_is_not_skipped_for_valid_parent_or_lower_priority(
         let output = run(&nested, &["add", "../missing"], &[]);
         assert!(!output.status.success());
         let error = text(&output.stderr);
-        assert!(error.contains(&nested.join("layer.yaml").display().to_string()));
+        assert!(
+            error.contains(
+                &nested
+                    .canonicalize()
+                    .unwrap()
+                    .join("layer.yaml")
+                    .display()
+                    .to_string()
+            )
+        );
         assert!(
             !error.contains("source argument"),
             "prerequisite must fail alone: {error}"
@@ -1301,7 +1313,15 @@ fn source_definition_profile_alias_and_resource_failures_have_attributed_diagnos
         let error = assert_answer_refusal(&output, &path, original);
         assert!(error.contains(summary), "{error}");
         assert!(error.contains(fact), "{error}");
-        assert!(error.contains("../rules/layer.yaml"), "{error}");
+        assert!(
+            error.contains(
+                &Path::new("../rules")
+                    .join("layer.yaml")
+                    .display()
+                    .to_string()
+            ),
+            "{error}"
+        );
         assert!(
             !error.contains("Internal layer manifest schema error"),
             "{error}"

@@ -1,11 +1,11 @@
 //! Bounded checks for unsupported YAML scalar data before shared-value validation.
 //!
 //! YAML syntax, scalar decoding, styles, and resolved explicit tags come from the
-//! maintained parser. Reject binary tags and overflowing integers, including the
-//! integer spellings already recognized by serde-saphyr 2.0.
+//! maintained parser. Reject legacy type aliases, binary tags and overflowing
+//! integers, including the integer spellings already recognized by serde-saphyr 2.0.
 
 use serde_saphyr::Budget;
-use serde_saphyr::granit_parser::{self as parser, Event, ScalarStyle};
+use serde_saphyr::granit_parser::{self as parser, Event};
 
 pub(super) fn check_scalar_data(text: &str) -> Result<(), String> {
     inspect_scalar_events(text, &Budget::default())
@@ -28,30 +28,39 @@ fn inspect_scalar_events(text: &str, budget: &Budget) -> Result<(), String> {
             return Err("YAML scalar inspection exceeded the parser event budget.".into());
         }
         let (event, span) = item.map_err(|error| error.to_string())?;
-        // Match serde-saphyr 2.0's four resolved binary identities, including
-        // local/legacy compatibility tags. Display joins the parser-resolved
-        // handle and suffix, not the spelling of a source token or directive.
-        if event.tag().is_some_and(|tag| {
-            matches!(
-                tag.to_string().as_str(),
-                "!!binary" | "!binary" | "tag:yaml.org,2002:binary" | "tag:yaml.org,2002:!binary"
-            )
-        }) {
-            return Err(format!(
-                "YAML binary tags are not supported in layer manifests at line {}, column {}; use an ordinary string or !!str for text.",
-                span.start.line(),
-                span.start.col() + 1,
-            ));
+        if let Some(tag) = event.tag() {
+            // Display joins the parser-resolved handle and suffix. Never infer
+            // identity from source spelling: even `!` and `!!` can be rebound.
+            let identity = tag.to_string();
+            let legacy = legacy_type(&identity);
+            if identity == "tag:yaml.org,2002:binary" || legacy == Some("binary") {
+                return Err(format!(
+                    "YAML binary tags are not supported in layer manifests at line {}, column {} (resolved tag {}); use an ordinary string or !<tag:yaml.org,2002:str> for text.",
+                    span.start.line(),
+                    span.start.col() + 1,
+                    crate::diagnostic_text::display(&identity),
+                ));
+            }
+            if let Some(kind) = legacy {
+                return Err(format!(
+                    "YAML tag {} is a local or legacy type alias, which is not supported in layer manifests at line {}, column {}; use !<tag:yaml.org,2002:{kind}> for the standard type.",
+                    crate::diagnostic_text::display(&identity),
+                    span.start.line(),
+                    span.start.col() + 1,
+                ));
+            }
         }
         match event {
-            Event::MappingStart(..) | Event::SequenceStart(..) => {
+            Event::MappingStart { .. } | Event::SequenceStart { .. } => {
                 depth += 1;
                 if depth > budget.max_depth {
                     return Err("YAML scalar inspection exceeded the parser depth budget.".into());
                 }
             }
-            Event::MappingEnd | Event::SequenceEnd => depth -= 1,
-            Event::Scalar(value, style, _, tag) => {
+            Event::MappingEnd { .. } | Event::SequenceEnd { .. } => depth -= 1,
+            Event::Scalar {
+                value, style, tag, ..
+            } => {
                 scalar_bytes = scalar_bytes.saturating_add(value.len());
                 if scalar_bytes > budget.max_total_scalar_bytes {
                     return Err(
@@ -62,11 +71,11 @@ fn inspect_scalar_events(text: &str, budget: &Budget) -> Result<(), String> {
                     // All other explicit tags, especially !!str and !!float,
                     // retain their normal semantics, independently of style.
                     Some(tag) => tag.is_yaml_core_schema_tag("int"),
-                    None => style == ScalarStyle::Plain,
+                    None => style.is_plain(),
                 };
                 if integer_candidate && integer_overflows(&value) {
                     return Err(format!(
-                        "YAML integer is outside the supported i64/u64 range at line {}, column {}; quote it or use !!str to store text.",
+                        "YAML integer is outside the supported i64/u64 range at line {}, column {}; quote it or use !<tag:yaml.org,2002:str> to store text.",
                         span.start.line(),
                         span.start.col() + 1,
                     ));
@@ -76,6 +85,28 @@ fn inspect_scalar_events(text: &str, budget: &Budget) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Known former aliases only; the deserializer still rejects other unsupported
+/// tags. Matching the complete resolved identity also covers split directives.
+fn legacy_type(identity: &str) -> Option<&str> {
+    let kind = identity
+        .strip_prefix("tag:yaml.org,2002:!")
+        .or_else(|| identity.strip_prefix("!!"))
+        .or_else(|| identity.strip_prefix('!'))?;
+    [
+        "int",
+        "float",
+        "bool",
+        "null",
+        "seq",
+        "map",
+        "str",
+        "timestamp",
+        "binary",
+    ]
+    .contains(&kind)
+    .then_some(kind)
 }
 
 fn integer_overflows(value: &str) -> bool {

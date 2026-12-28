@@ -16,7 +16,7 @@ pub(super) fn collect(directory: &Path, context: &Context) -> Result<(), schema:
         |context| {
             let mut command = Command::new("git");
             command.current_dir(directory);
-            collect_git_then(command, context, |deadline| {
+            collect_git_then(command, context, process::run, |deadline| {
                 repository::collect(directory, context, deadline);
             })
         },
@@ -59,11 +59,14 @@ fn collect_with(
 fn collect_git_then(
     command: Command,
     context: &Context,
+    run: impl FnOnce(Command, &Context, Option<std::time::Instant>) -> Result<Vec<u8>, process::Failure>,
     repository: impl FnOnce(std::time::Instant),
 ) -> Result<bool, schema::Error> {
+    // Production supplies the owned process runner. Tests can retain that
+    // runner and its real child while controlling unreliable OS wait reporting.
     // The Git source guard starts here, not while project files were being read.
     let deadline = context.now() + Duration::from_millis(500);
-    if collect_git_until(command, context, deadline)? && context.now() < deadline {
+    if collect_git_until(command, context, deadline, run)? && context.now() < deadline {
         repository(deadline);
     }
     // Abandoned forbids further subprocesses, not the local account fallback.
@@ -74,10 +77,11 @@ fn collect_git_until(
     mut command: Command,
     context: &Context,
     deadline: std::time::Instant,
+    run: impl FnOnce(Command, &Context, Option<std::time::Instant>) -> Result<Vec<u8>, process::Failure>,
 ) -> Result<bool, schema::Error> {
     git_arguments(&mut command);
     command.env("GIT_TERMINAL_PROMPT", "0");
-    match process::run(command, context, Some(deadline)) {
+    match run(command, context, Some(deadline)) {
         Ok(output) => publish_git(&output, context)?,
         Err(process::Failure::Abandoned) => return Ok(false),
         Err(process::Failure::Unavailable) => {}
@@ -302,6 +306,143 @@ pub(super) mod tests {
         let output = fixture_output(command, Duration::from_secs(10)).unwrap();
         assert!(output.status.success(), "Git fixture failed: {output:?}");
         output.stdout
+    }
+
+    #[test]
+    fn fixture_spawn_failure_preserves_the_native_io_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let error = fixture_output(
+            Command::new(directory.path().join("missing-git-fixture")),
+            Duration::from_secs(10),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fixture_timeout_is_reported_and_the_direct_child_is_reaped() {
+        let mut child = Command::new("/bin/sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let error = wait_fixture_child(&mut child, Duration::ZERO).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(
+            error.to_string(),
+            "Git fixture command exceeded its test execution allowance",
+        );
+        assert!(child.try_wait().unwrap().is_some());
+    }
+
+    #[test]
+    fn malformed_git_records_do_not_hide_system_identity_or_its_contact_source() {
+        let context = Context::for_tests();
+        publish_git(
+            b"unknown\0file:private\0user.name\nUnknown\0\
+              global\0file:private\0missing-newline\0\
+              global\0file:private\0core.editor\nIgnored\0\
+              system\0file:private\0user.name\nSystem Person\0\
+              system\0file:private\0user.email\nsystem@example.invalid\0",
+            &context,
+        )
+        .unwrap();
+        let choices = context.choices_for_tests().unwrap();
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].name, "System Person");
+        assert_eq!(choices[0].hint, "Git system user.name");
+        assert_eq!(choices[0].emails[0].value, "system@example.invalid");
+        assert_eq!(choices[0].emails[0].hint, "Git system user.email");
+        assert!(!format!("{choices:?}").contains("file:private"));
+    }
+
+    #[test]
+    fn closed_identity_never_reads_environment_git_or_account() {
+        let context = Context::for_tests();
+        context.close_for_tests();
+        collect_with(
+            &context,
+            |_| panic!("closed identity must not run Git"),
+            || panic!("closed identity must not read realname"),
+            || panic!("closed identity must not read username"),
+            |_| panic!("closed identity must not read environment"),
+        )
+        .unwrap();
+        publish_git(b"system\0file:fixture\0user.name\nLate\0", &context).unwrap();
+        collect_account(
+            &context,
+            || panic!("closed account must not read realname"),
+            || panic!("closed account must not read username"),
+            |_| panic!("closed account must not read environment"),
+        )
+        .unwrap();
+        assert!(context.choices_for_tests().unwrap().is_empty());
+    }
+
+    #[test]
+    fn closure_in_empty_realname_or_environment_fallback_prevents_later_reads() {
+        let context = Context::for_tests();
+        collect_account(
+            &context,
+            || {
+                context.close_for_tests();
+                None
+            },
+            || panic!("username read after empty realname closed context"),
+            |_| panic!("environment read after empty realname closed context"),
+        )
+        .unwrap();
+        assert!(context.choices_for_tests().unwrap().is_empty());
+
+        let context = Context::for_tests();
+        let reads = std::cell::Cell::new(0);
+        collect_account(
+            &context,
+            || None,
+            || None,
+            |_| {
+                reads.set(reads.get() + 1);
+                context.close_for_tests();
+                Some("Late environment name".into())
+            },
+        )
+        .unwrap();
+        #[cfg(any(unix, windows))]
+        assert_eq!(reads.get(), 1);
+        assert!(context.choices_for_tests().unwrap().is_empty());
+    }
+
+    #[test]
+    fn closure_inside_account_providers_stops_later_sources_and_publication() {
+        for during_realname in [false, true] {
+            let context = Context::for_tests();
+            collect_account(
+                &context,
+                || {
+                    if during_realname {
+                        context.close_for_tests();
+                    }
+                    Some("Person".into())
+                },
+                || {
+                    assert!(!during_realname, "username read after closure");
+                    context.close_for_tests();
+                    None
+                },
+                |_| panic!("environment read after provider closed context"),
+            )
+            .unwrap();
+            let choices = context.choices_for_tests().unwrap();
+            if during_realname {
+                assert!(choices.is_empty());
+            } else {
+                assert_eq!(choices.len(), 1);
+                assert_eq!(choices[0].name, "Person");
+            }
+        }
     }
 
     #[test]
@@ -648,6 +789,15 @@ pub(super) mod tests {
         command
     }
 
+    fn git_config_path(path: &Path) -> String {
+        // Git configuration uses quoted slash-separated paths, not native
+        // Windows backslashes (which Git interprets as escape sequences).
+        let text = path.to_str().unwrap();
+        text.strip_prefix(r"\\?\")
+            .unwrap_or(text)
+            .replace('\\', "/")
+    }
+
     #[test]
     fn real_git_honours_scopes_includes_conditions_worktrees_and_command_values() {
         let root = tempfile::tempdir().unwrap();
@@ -667,7 +817,7 @@ pub(super) mod tests {
             "[author]\n name = Conditional\n email = conditional@example.invalid\n",
         )
         .unwrap();
-        fs::write(&global, format!("[user]\n name = Global old\n name = Global new\n email = ambiguous@example.invalid\n[include]\n path = {}\n[includeIf \"gitdir:{}\"]\n path = {}\n[includeIf \"gitdir:/never/hydragen/\"]\n path = /nonexistent/inactive\n", include.display(), repo.join(".git").display(), conditional.display())).unwrap();
+        fs::write(&global, format!("[user]\n name = Global old\n name = Global new\n email = ambiguous@example.invalid\n[include]\n path = {}\n[includeIf {}]\n path = {}\n[includeIf \"gitdir:/never/hydragen/\"]\n path = /nonexistent/inactive\n", serde_json::to_string(&git_config_path(&include)).unwrap(), serde_json::to_string(&format!("gitdir:{}", git_config_path(&repo.join(".git")))).unwrap(), serde_json::to_string(&git_config_path(&conditional)).unwrap())).unwrap();
         let mut command = isolated_git(&repo, root.path(), &global);
         command.args(["init", "--quiet"]);
         git_fixture_output(command);
@@ -742,7 +892,7 @@ pub(super) mod tests {
         let root = tempfile::tempdir().unwrap();
         let global = root.path().join("global");
         let included = root.path().join("included");
-        fs::write(&global, format!("[user]\n name = Split user\n[author]\n email = parent-author@example.invalid\n[include]\n path = {}\n", included.display())).unwrap();
+        fs::write(&global, format!("[user]\n name = Split user\n[author]\n email = parent-author@example.invalid\n[include]\n path = {}\n", serde_json::to_string(&git_config_path(&included)).unwrap())).unwrap();
         fs::write(
             &included,
             "[user]\n email = included-user@example.invalid\n[author]\n name = Split author\n",
@@ -811,6 +961,104 @@ pub(super) mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn abandoned_git_stops_repository_processes_but_keeps_local_account_fallback() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        };
+
+        struct ReleaseOnDrop(Arc<AtomicBool>);
+        impl Drop for ReleaseOnDrop {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let allow = Arc::new(AtomicBool::new(false));
+        let _release = ReleaseOnDrop(allow.clone());
+        let worker_allow = allow.clone();
+        let now = Instant::now();
+        // Hold only the logical clock while the fixture is scheduled. Real
+        // child termination and the production cleanup cutoff remain unchanged.
+        let context = Context::with_clock_for_tests(Arc::new(move || now));
+        let worker_context = context.clone();
+        let (polled, first_poll) = mpsc::channel();
+        let (done, completed) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let mut command = Command::new("/bin/sh");
+            command.args(["-c", "exit 0", "--"]);
+            let result = collect_with(
+                &worker_context,
+                |context| {
+                    collect_git_then(
+                        command,
+                        context,
+                        |command, context, deadline| {
+                            assert_eq!(deadline, Some(now + Duration::from_millis(500)));
+                            let result = process::tests::run_with_held_wait_for_tests(
+                                command,
+                                context,
+                                deadline,
+                                worker_allow,
+                                polled,
+                            );
+                            assert_eq!(result, Err(process::Failure::Abandoned));
+                            result
+                        },
+                        |_| panic!("abandoned identity must not start repository processes"),
+                    )
+                },
+                || Some("Local account".into()),
+                || Some("local-login".into()),
+                |variable| {
+                    assert!(
+                        matches!(variable, "GIT_AUTHOR_NAME" | "GIT_AUTHOR_EMAIL"),
+                        "usable local login must not read username environment"
+                    );
+                    None
+                },
+            );
+            done.send(result).unwrap();
+        });
+        first_poll.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(matches!(
+            completed.recv_timeout(super::super::preparation::CLEANUP + Duration::from_millis(50)),
+            Err(mpsc::RecvTimeoutError::Timeout),
+        ));
+        assert!(context.reserve_process());
+        assert!(
+            !context.reserve_process(),
+            "unacknowledged child lost its reservation"
+        );
+        context.release_process();
+        allow.store(true, Ordering::Release);
+        completed
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap()
+            .unwrap();
+        worker.join().unwrap();
+        assert!(context.active(), "abandonment must not expire preparation");
+        let choices = context.choices_for_tests().unwrap();
+        assert_eq!(
+            choices
+                .iter()
+                .map(|choice| choice.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Local account", "local-login"],
+        );
+        assert!(
+            choices
+                .iter()
+                .all(|choice| choice.emails.is_empty() && choice.urls.is_empty())
+        );
+        assert!(context.reserve_process());
+        assert!(context.reserve_process());
+        context.release_process();
+        context.release_process();
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn git_guard_expiry_preserves_account_fallback_without_expiring_preparation() {
         use std::sync::{
             Arc,
@@ -834,9 +1082,14 @@ pub(super) mod tests {
             command.args(["-c", "printf started > \"$LOG\"; exec /bin/sleep 30", "--"]);
             command.env("LOG", worker_log);
             let result = (|| {
-                assert!(collect_git_then(command, &worker_context, |_| {
-                    panic!("identity exhausted the shared Git deadline; no context may start")
-                })?);
+                assert!(collect_git_then(
+                    command,
+                    &worker_context,
+                    process::run,
+                    |_| {
+                        panic!("identity exhausted the shared Git deadline; no context may start")
+                    }
+                )?);
                 collect_account(
                     &worker_context,
                     || Some("Account".into()),
@@ -897,7 +1150,7 @@ pub(super) mod tests {
                 "-c",
                 "printf 'local\\0file:fixture\\0user.name\\nIdentity\\0'",
             ]);
-            let result = collect_git_then(identity, &worker_context, |deadline| {
+            let result = collect_git_then(identity, &worker_context, process::run, |deadline| {
                 assert_eq!(deadline, base + Duration::from_millis(500));
                 assert_eq!(
                     worker_context.choices_for_tests().unwrap()[0].name,

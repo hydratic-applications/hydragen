@@ -128,13 +128,26 @@ class RepoCase(unittest.TestCase):
 
 class PolicyTests(RepoCase):
     def test_exact_integer_threshold_and_rounding(self):
-        cases = [(4, 5, 0), (799999, 1000000, 1), (8001, 10000, 0)]
+        cases = [(9, 10, 0), (899999, 1000000, 1), (9001, 10000, 0),
+                 (99, 100, 0), (100, 100, 0), (89, 100, 1),
+                 (9 * 10**29, 10**30, 0), (9 * 10**29 - 1, 10**30, 1)]
         for covered, measured, want in cases:
             with self.subTest(covered=covered), contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(gate.decide("Test", covered, measured), want)
-                if covered == 799999:
-                    self.assertIn("80.00%", out.getvalue())
-                    self.assertEqual(round(100 * covered / measured), 80)
+                self.assertIn("at least 90% required", out.getvalue())
+                self.assertIn("PASS" if want == 0 else "FAIL", out.getvalue())
+                if covered == 899999:
+                    self.assertIn("90.00%", out.getvalue())
+                    self.assertEqual(round(100 * covered / measured), 90)
+
+    def test_policy_counts_reject_invalid_values_before_na_or_percentage(self):
+        cases = [(-1, 10), (11, 10), (0, -1), (1, 0),
+                 (True, 1), (0, False), (9.0, 10), (9, 10.0), ("9", 10)]
+        for covered, measured in cases:
+            with self.subTest(covered=covered, measured=measured):
+                with contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(gate.Invalid):
+                    gate.decide("Test", covered, measured)
+                self.assertEqual(out.getvalue(), "")
 
     def test_zero_is_non_numeric_na(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:
@@ -149,13 +162,36 @@ class PolicyTests(RepoCase):
         self.assertNotIn(str(self.repo), (self.artifact / "lcov.info").read_text())
         self.assertEqual(self.run_gate(self.args("total"))[0], 0)
 
-    def test_total_passes_exactly_eighty(self):
+    def test_total_passes_exactly_ninety(self):
         self.prepare({
-            "src/lib.rs": {1: 1, 2: 1, 3: 0, 4: 0},
+            "src/lib.rs": {1: 1, 2: 1, 3: 1, 4: 0},
             "src/main.rs": {1: 1, 2: 1, 3: 1, 4: 1}, "src/old.rs": {1: 1, 2: 1}})
         code, output = self.run_gate(self.args("total"))
         self.assertEqual(code, 0, output)
-        self.assertIn("8/10", output)
+        self.assertIn("9/10", output)
+        self.assertIn("90.00%", output)
+
+    def test_empty_total_evidence_is_error_not_na(self):
+        self.prepare()
+        empty = b"".join(f"SF:{path}\nLF:0\nLH:0\nend_of_record\n".encode()
+                         for path in self.sources)
+        self.replace_report(empty)
+        code, output = self.run_gate(self.args("total"))
+        self.assertEqual(code, 2, output)
+        self.assertIn("No measured lines", output)
+        self.assertNotIn("N/A", output)
+
+    def test_below_target_preparation_retains_report_without_percentage_gate(self):
+        code, output = self.prepare({
+            "src/lib.rs": {1: 1, 2: 0, 3: 0, 4: 0, 5: 0},
+            "src/main.rs": {1: 1, 2: 0, 3: 0, 4: 0, 5: 0},
+            "src/old.rs": {1: 0, 2: 0}})
+        self.assertEqual(code, 0, output)
+        self.assertIn("no percentage gate applied", output)
+        retained = {path.name: path.read_bytes() for path in self.artifact.iterdir()}
+        self.assertEqual(set(retained), {"lcov.info", "manifest.json"})
+        self.assertEqual(self.run_gate(self.args("total"))[0], 1)
+        self.assertEqual({path.name: path.read_bytes() for path in self.artifact.iterdir()}, retained)
 
     def test_missing_report_is_error(self):
         code, output = self.run_gate(self.args("total"))
@@ -333,6 +369,33 @@ class PolicyTests(RepoCase):
 
 
 class DiffIntegrationTests(RepoCase):
+    def test_later_ninety_to_full_reports_pass_both_real_gates(self):
+        self.write("src/lib.rs", "".join(f"// changed library line {n}\n" for n in range(1, 99)))
+        self.write("src/main.rs", "// changed main\n")
+        self.write("src/old.rs", "// changed old\n")
+        self.head = self.commit()
+        for covered in (90, 99, 100, 89):
+            hits = {"src/lib.rs": {n: int(n <= covered - 2) for n in range(1, 99)}}
+            with self.subTest(covered=covered):
+                if not self.artifact.exists():
+                    self.prepare(hits)
+                else:
+                    self.replace_report(report_for(self.sources, hits))
+                for command in ("total", "changed"):
+                    code, output = self.run_gate(self.args(command))
+                    self.assertEqual(code, 0 if covered >= 90 else 1, output)
+                    self.assertIn(f"{covered}/100", output)
+                    self.assertIn("at least 90% required", output)
+
+    def test_full_total_does_not_hide_invalid_changed_comparison(self):
+        self.prepare()
+        self.assertEqual(self.run_gate(self.args("total"))[0], 0)
+        code, output = self.run_gate(self.args("changed", base="f" * 40))
+        self.assertEqual(code, 2, output)
+        self.assertIn("Git cat-file", output)
+        self.assertNotIn("N/A", output)
+        self.assertEqual(self.run_gate(self.args("total"))[0], 0)
+
     def test_independent_total_fail_patch_pass_and_opposite(self):
         self.write("src/lib.rs", "pub fn changed() {}\n// unchanged\n// third\n// fourth\n// fifth\n")
         self.head = self.commit()
@@ -346,15 +409,17 @@ class DiffIntegrationTests(RepoCase):
         self.assertEqual(code, 1, output)
         self.assertIn("0/1", output)
 
-    def test_exact_eighty_and_below_on_real_diff(self):
-        self.write("src/lib.rs", "// a\n// b\n// c\n// d\n// e\n")
+    def test_exact_ninety_and_below_on_real_diff(self):
+        self.write("src/lib.rs", "".join(f"// changed {n}\n" for n in range(1, 11)))
         self.head = self.commit()
-        self.prepare({"src/lib.rs": {1: 1, 2: 1, 3: 1, 4: 1, 5: 0}})
+        self.prepare({"src/lib.rs": {n: int(n <= 9) for n in range(1, 11)}})
         code, output = self.run_gate(self.args("changed"))
         self.assertEqual(code, 0, output)
-        self.assertIn("4/5", output)
-        self.replace_report(report_for(self.sources, {"src/lib.rs": {1: 1, 2: 1, 3: 1, 4: 0, 5: 0}}))
-        self.assertEqual(self.run_gate(self.args("changed"))[0], 1)
+        self.assertIn("9/10", output)
+        self.replace_report(report_for(self.sources, {"src/lib.rs": {n: int(n <= 8) for n in range(1, 11)}}))
+        code, output = self.run_gate(self.args("changed"))
+        self.assertEqual(code, 1, output)
+        self.assertIn("8/10", output)
 
     def test_valid_nonmeasured_change_is_na(self):
         self.write("src/lib.rs", "pub fn library() {}\n// comment changed\n// third\n// fourth\n// fifth\n")
@@ -515,6 +580,15 @@ class UploadValidatorTests(RepoCase):
         self.validate_current()
         self.mutate_manifest(lambda m: m.update(event="workflow_dispatch"))
         self.validate_current(event="workflow_dispatch")
+
+    def test_below_target_main_report_remains_eligible_for_upload(self):
+        self.replace_report(report_for(self.sources, {
+            "src/lib.rs": {1: 1, 2: 0, 3: 0, 4: 0, 5: 0},
+            "src/main.rs": {1: 1, 2: 0, 3: 0, 4: 0, 5: 0},
+            "src/old.rs": {1: 0, 2: 0}}))
+        code, output = self.run_gate(self.args("total", "push"))
+        self.assertEqual(code, 1, output)
+        self.validate_current()
 
     def test_rejects_independently_expected_identity_or_eligibility_mismatch(self):
         for key, value in (("repository", "another/repository"), ("run_id", "124"), ("attempt", "3"),
@@ -728,7 +802,8 @@ class WorkflowTests(unittest.TestCase):
     def test_workflow_membership_and_action_led_names(self):
         for text, workflow, names in [
             (self.testing, "Testing", {
-                "tests": "Run tests on stable Rust", "msrv": "Run tests on minimum supported Rust"}),
+                "tests": "Run tests on stable Rust", "msrv": "Run tests on minimum supported Rust",
+                "windows": "Build and test on Windows (stable and minimum Rust)"}),
             (self.coverage, "Coverage", {
                 "coverage": "Generate coverage report", "total": "Check total coverage",
                 "changed": "Check changed-line coverage"}),
@@ -763,7 +838,8 @@ class WorkflowTests(unittest.TestCase):
                                   "paths-ignore:", "branches-ignore:", "secrets.", "continue-on-error:"):
                     self.assertNotIn(forbidden, text)
                 for job, body in self.jobs(text).items():
-                    self.assertIn("    runs-on: ubuntu-latest\n", body)
+                    runner = "windows-latest" if text == self.testing and job == "windows" else "ubuntu-latest"
+                    self.assertIn(f"    runs-on: {runner}\n", body)
                     self.assertEqual(body.count("timeout-minutes: 30"), 1)
                     permissions = re.search(r"^    permissions:\n((?:      [a-z-]+: [a-z]+\n)+)", body, re.M)
                     self.assertIsNotNone(permissions, job)
@@ -797,6 +873,75 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("run: python3 -m unittest discover -s tests/coverage -v\n", stable)
         self.assertIn("DIFF_COVER: ${{ runner.temp }}/coverage-venv/bin/diff-cover\n", stable)
         self.assertEqual(self.testing.count("-m pip install 'diff-cover[toml]==10.6.0'"), 1)
+
+    def test_windows_is_bounded_read_only_and_uses_the_same_checkout_pin(self):
+        jobs = self.jobs(self.testing)
+        windows = jobs["windows"]
+        self.assertIn("    runs-on: windows-latest\n", windows)
+        self.assertEqual(re.findall(r"^    timeout-minutes: (\d+)$", windows, re.M), ["30"])
+        self.assertIn("    permissions:\n      contents: read\n", windows)
+        self.assertIn("    defaults:\n      run:\n        shell: pwsh\n", windows)
+        pins = [re.findall(r"uses: actions/checkout@([0-9a-f]{40})", body) for body in jobs.values()]
+        self.assertEqual(pins, [["3d3c42e5aac5ba805825da76410c181273ba90b1"]] * 3)
+        self.assertEqual(windows.count("          ref: ${{ env.TEST_HEAD }}\n"), 1)
+        self.assertEqual(windows.count("          persist-credentials: false\n"), 1)
+        for forbidden in ("needs:", "    if:", "continue-on-error:", "strategy:", "matrix:",
+                          "RUST_TEST_THREADS", "--test-threads", "--skip", "--ignored",
+                          "shell: bash", "shell: cmd", "working-directory:"):
+            self.assertNotIn(forbidden, windows)
+
+    def test_windows_native_commands_check_exit_codes_immediately(self):
+        windows = self.jobs(self.testing)["windows"]
+        steps = re.split(r"^      - name: ", windows, flags=re.M)[1:]
+        scripts = [step.split("        run: |\n", 1)[1] for step in steps if "        run: |\n" in step]
+        self.assertEqual(len(scripts), 5)
+        native_commands = []
+        guard = "if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }"
+        version_check = (
+            r"if ($version -isnot [string] -or $version -notmatch "
+            r"'\A(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\z') "
+            "{ throw 'Expected one exact validated Rust version' }")
+        output_line = 'Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$version"'
+        for script in scripts:
+            lines = [line.strip() for line in script.splitlines() if line.strip()]
+            self.assertEqual(lines[0], "$ErrorActionPreference = 'Stop'")
+            commands = []
+            for index, line in enumerate(lines):
+                if re.match(r"(?:rustup|rustc|cargo|python)\b|\$version = python\b", line):
+                    commands.append(line)
+                    self.assertLess(index + 1, len(lines), line)
+                    self.assertEqual(lines[index + 1], guard, line)
+                else:
+                    self.assertIn(line, ("$ErrorActionPreference = 'Stop'", guard,
+                                         version_check, output_line),
+                                  "Review every new PowerShell command for failure propagation")
+            self.assertTrue(commands)
+            self.assertEqual(lines.count(guard), len(commands))
+            native_commands.extend(commands)
+        self.assertEqual(native_commands, [
+            "rustup toolchain install stable --profile minimal",
+            "rustc +stable --version --verbose",
+            "cargo +stable --version",
+            "cargo +stable build --locked",
+            "cargo +stable test --locked --no-fail-fast",
+            'python -c \'import sys; sys.exit("MSRV checks require Python 3.11 or newer" if sys.version_info < (3, 11) else 0)\'',
+            "$version = python scripts/check_rust_version.py --print-version",
+            'rustup toolchain install "$env:MSRV" --profile minimal',
+            'rustc "+$env:MSRV" --version --verbose',
+            'cargo "+$env:MSRV" --version',
+            'cargo "+$env:MSRV" build --locked',
+            'cargo "+$env:MSRV" test --locked --no-fail-fast',
+        ])
+        validation = steps[3]
+        self.assertIn("        id: msrv\n", validation)
+        helper = validation.index("$version = python scripts/check_rust_version.py --print-version")
+        check = validation.index(version_check)
+        output = validation.index(output_line)
+        self.assertLess(helper, check)
+        self.assertLess(check, output)
+        self.assertIn(r"'\A(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\z'", validation)
+        self.assertEqual(windows.count("GITHUB_OUTPUT"), 1)
+        self.assertEqual(windows.count("          MSRV: ${{ steps.msrv.outputs.version }}\n"), 2)
 
     def test_pr_has_no_upload_and_entry_points_share_read_only_jobs(self):
         self.assertNotIn("id-token:", self.coverage)
@@ -833,6 +978,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn(f"        name: {artifact}\n", self.report_action)
         self.assertIn(f"        name: {artifact}\n", self.check_action)
         self.assertIn("scripts/coverage_gate.py prepare", self.report_action)
+        self.assertNotIn("--fail-under", self.report_action)
         self.assertIn("--component llvm-tools-preview", self.report_action)
         self.assertIn("        tool: cargo-llvm-cov@0.9.1\n", self.report_action)
         self.assertIn("        fallback: none\n", self.report_action)

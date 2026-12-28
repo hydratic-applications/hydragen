@@ -96,6 +96,61 @@ impl Drop for TestPollScope {
     }
 }
 
+// Only these fallible operations are replaceable in controlled PTY unit tests.
+// Cleanup still uses the real console/crossterm operations and the same guard.
+#[cfg(all(test, unix))]
+type TestRawEnable = Box<dyn FnOnce() -> io::Result<()>>;
+
+#[cfg(all(test, unix))]
+thread_local! {
+    static TEST_PLAIN_WRITE_ERROR: std::cell::RefCell<Option<io::Error>> = const { std::cell::RefCell::new(None) };
+    static TEST_RAW_ENABLE: std::cell::RefCell<Option<TestRawEnable>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(all(test, unix))]
+pub(super) struct TestTerminalOperations;
+
+#[cfg(all(test, unix))]
+pub(super) fn inject_terminal_operations_for_tests(
+    plain_write_error: Option<io::Error>,
+    raw_enable: Option<TestRawEnable>,
+) -> TestTerminalOperations {
+    TEST_PLAIN_WRITE_ERROR.with(|slot| {
+        assert!(slot.borrow().is_none());
+        *slot.borrow_mut() = plain_write_error;
+    });
+    TEST_RAW_ENABLE.with(|slot| {
+        assert!(slot.borrow().is_none());
+        *slot.borrow_mut() = raw_enable;
+    });
+    TestTerminalOperations
+}
+
+#[cfg(all(test, unix))]
+impl Drop for TestTerminalOperations {
+    fn drop(&mut self) {
+        TEST_PLAIN_WRITE_ERROR.with(|slot| *slot.borrow_mut() = None);
+        TEST_RAW_ENABLE.with(|slot| *slot.borrow_mut() = None);
+    }
+}
+
+fn write_plain_wait_line() -> io::Result<()> {
+    #[cfg(all(test, unix))]
+    if let Some(error) = TEST_PLAIN_WRITE_ERROR.with(|slot| slot.borrow_mut().take()) {
+        return Err(error);
+    }
+    console::Term::stderr().write_line("│  Finding author suggestions…")
+}
+
+#[cfg(not(windows))]
+fn enable_wait_raw_mode() -> io::Result<()> {
+    #[cfg(all(test, unix))]
+    if let Some(enable) = TEST_RAW_ENABLE.with(|slot| slot.borrow_mut().take()) {
+        return enable();
+    }
+    crossterm::terminal::enable_raw_mode()
+}
+
 fn wait_failure(action: &str, error: io::Error) -> io::Error {
     // Keep an operational Interrupted distinguishable from the bare Interrupted
     // returned for an observed key, even if clearing/restoring failed after it.
@@ -120,8 +175,7 @@ impl Spinner {
         if guard.plain_line {
             // Indicatif hides its native spinner for TERM=dumb. Keep the same
             // meaningful message as a temporary plain line in that case.
-            if let Err(error) = console::Term::stderr().write_line("│  Finding author suggestions…")
-            {
+            if let Err(error) = write_plain_wait_line() {
                 guard.clear()?;
                 return Err(error);
             }
@@ -161,7 +215,7 @@ impl RawMode {
         if guard.restore {
             // Crossterm retains the complete previous Unix termios, not merely
             // an approximation of cooked mode.
-            if let Err(error) = crossterm::terminal::enable_raw_mode() {
+            if let Err(error) = enable_wait_raw_mode() {
                 guard.restore()?;
                 return Err(error);
             }
@@ -231,6 +285,80 @@ impl Drop for RawMode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn terminal_operation_overrides_are_one_shot_and_scoped_even_when_unused() {
+        let directory = tempfile::tempdir().unwrap();
+        let error = std::fs::File::open(directory.path().join("missing")).unwrap_err();
+        let kind = error.kind();
+        let code = error.raw_os_error();
+        {
+            let _scope = inject_terminal_operations_for_tests(
+                Some(error),
+                Some(Box::new(|| {
+                    Err(io::Error::new(io::ErrorKind::Interrupted, "enable failed"))
+                })),
+            );
+            let error = write_plain_wait_line().unwrap_err();
+            assert_eq!(error.kind(), kind);
+            assert_eq!(error.raw_os_error(), code);
+            let error = enable_wait_raw_mode().unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+            assert_eq!(error.to_string(), "enable failed");
+            TEST_PLAIN_WRITE_ERROR.with(|slot| assert!(slot.borrow().is_none()));
+            TEST_RAW_ENABLE.with(|slot| assert!(slot.borrow().is_none()));
+        }
+        let invoked = std::rc::Rc::new(std::cell::Cell::new(false));
+        let callback_invoked = invoked.clone();
+        {
+            let _scope = inject_terminal_operations_for_tests(
+                Some(io::ErrorKind::BrokenPipe.into()),
+                Some(Box::new(move || {
+                    callback_invoked.set(true);
+                    Ok(())
+                })),
+            );
+        }
+        assert!(!invoked.get());
+        TEST_PLAIN_WRITE_ERROR.with(|slot| assert!(slot.borrow().is_none()));
+        TEST_RAW_ENABLE.with(|slot| assert!(slot.borrow().is_none()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn injected_poll_scope_releases_its_callback_and_can_be_reinstalled() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let calls = Rc::new(Cell::new(0));
+        let observed = calls.clone();
+        {
+            let _scope = inject_poll_for_tests(Box::new(move |timeout| {
+                assert_eq!(timeout, Duration::from_millis(20));
+                observed.set(observed.get() + 1);
+                Ok(true)
+            }));
+            assert!(poll_events(Duration::from_millis(20)).unwrap());
+            assert_eq!(calls.get(), 1);
+        }
+        TEST_POLL.with(|slot| assert!(slot.borrow().is_none()));
+        let _scope = inject_poll_for_tests(Box::new(|_| Ok(false)));
+        assert!(!poll_events(Duration::ZERO).unwrap());
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn already_ready_wait_indicator_has_no_native_or_plain_output_to_clear() {
+        for basic in [false, true] {
+            let mut spinner = Spinner::new(false, basic).unwrap();
+            assert!(spinner.native.is_none());
+            assert!(!spinner.plain_line);
+            spinner.clear().unwrap();
+            spinner.clear().unwrap();
+            assert!(!spinner.plain_line);
+        }
+    }
 
     #[test]
     fn terminal_interruption_after_an_observed_key_is_not_reported_as_deliberate_cancellation() {

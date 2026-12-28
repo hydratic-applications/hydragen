@@ -318,6 +318,45 @@ mod tests {
     }
 
     #[test]
+    fn malformed_or_unresolvable_root_paths_cannot_corroborate_a_repository() {
+        let directory = tempfile::tempdir().unwrap();
+        for output in [
+            "true\nfalse\nrelative/root\n".to_owned(),
+            format!("true\nfalse\n{}\nextra\n", directory.path().display()),
+            format!(
+                "true\nfalse\n{}\n",
+                directory.path().join("missing").display()
+            ),
+        ] {
+            assert!(
+                !working_tree_root(directory.path(), output.as_bytes()),
+                "{output:?}"
+            );
+        }
+        let output = format!("true\nfalse\n{}\n", directory.path().display());
+        assert!(working_tree_root(directory.path(), output.as_bytes()));
+        assert!(!working_tree_root(
+            &directory.path().join("missing"),
+            output.as_bytes(),
+        ));
+    }
+
+    #[test]
+    fn ipv6_host_validation_requires_an_address_and_unambiguous_port_suffix() {
+        assert!(valid_host("[::1]"));
+        assert!(valid_host("[2001:db8::1]:8443"));
+        for host in [
+            "[::1",
+            "[not-an-address]",
+            "[::1]suffix",
+            "[::1]:",
+            "[::1]:0",
+        ] {
+            assert!(!valid_host(host), "{host}");
+        }
+    }
+
+    #[test]
     fn unsafe_unsupported_and_ambiguous_urls_reject_the_whole_set() {
         let accepted = "https://github.com/team/repo.git\n";
         for url in [

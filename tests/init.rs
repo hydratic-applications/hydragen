@@ -904,7 +904,10 @@ fn transformed_directory_suggestions_are_shared_by_flag_only_routes() {
             ("HT001", "ht001"),
             ("MyProject", "myproject"),
             ("My_Project", "my-project"),
+            #[cfg(not(windows))]
             (" My__ Project ", "my-project"),
+            #[cfg(windows)]
+            (" My__ Project", "my-project"),
             ("Café", "cafe"),
             ("Cafe\u{301}", "cafe"),
             ("Crème_Brûlée", "creme-brulee"),
@@ -931,7 +934,10 @@ fn transformed_directory_suggestions_are_shared_by_flag_only_routes() {
 #[test]
 fn unavailable_directory_suggestions_allow_explicit_overrides() {
     for name in [
+        #[cfg(not(windows))]
         " My Project 配置 🦀 ",
+        #[cfg(windows)]
+        " My Project 配置 🦀",
         ".project",
         "東京-project",
         "straße",
@@ -1406,7 +1412,16 @@ fn every_format_retains_exact_full_output_and_invalid_input_diagnostics() {
 #[test]
 fn every_format_rejects_schema_invalid_defaults_but_preserves_explicit_overrides() {
     for format in LayerManifestFormat::ALL {
-        for name in ["   ", "\u{85}", "配置", ".project", "straße"] {
+        for name in [
+            #[cfg(not(windows))]
+            "   ",
+            // Windows trims all-space names in ordinary filesystem paths.
+            // Pure name-suggestion unit tests still exercise those inputs.
+            "\u{85}",
+            "配置",
+            ".project",
+            "straße",
+        ] {
             let parent = tempdir().unwrap();
             let directory = parent.path().join(name);
             fs::create_dir(&directory).unwrap();

@@ -19,6 +19,7 @@ pub const DEFAULT_AUTHOR: &str = "Terminal fixture author";
 pub struct IdentityFixture {
     directory: TempDir,
     github_host: Option<String>,
+    git_trace: bool,
 }
 
 impl IdentityFixture {
@@ -26,6 +27,7 @@ impl IdentityFixture {
         let fixture = Self {
             directory: tempdir().unwrap(),
             github_host: None,
+            git_trace: false,
         };
         for directory in ["bin", "home", "xdg", "gh"] {
             fs::create_dir(fixture.path().join(directory)).unwrap();
@@ -43,6 +45,36 @@ impl IdentityFixture {
     pub fn with_github_host(mut self, host: &str) -> Self {
         self.github_host = Some(host.into());
         self
+    }
+
+    pub fn with_git_trace(mut self) -> Self {
+        self.git_trace = true;
+        self
+    }
+
+    pub fn git_diagnostics(&self) -> String {
+        // Failure evidence is bounded and contains only fixture-owned Git
+        // invocations/timing, never an inherited trace file or response payload.
+        [
+            "git-lifecycle",
+            "git-trace.json",
+            "identity-pid",
+            "context-pid",
+            "git-rejected",
+        ]
+        .into_iter()
+        .map(|name| {
+            let result = (|| -> io::Result<String> {
+                let mut text = String::new();
+                fs::File::open(self.path().join(name))?
+                    .take(16 * 1024)
+                    .read_to_string(&mut text)?;
+                Ok(text)
+            })();
+            format!("{name} (first 16 KiB): {result:?}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
     }
 
     fn executable(&self, name: &str, body: &str) {
@@ -258,7 +290,7 @@ impl IdentityFixture {
         command.env("GIT_CONFIG_GLOBAL", self.path().join("gitconfig"));
         // Diagnostic-only, fixture-owned tracing. Never inherit an ambient Git
         // trace target or include it in an ordinary terminal run.
-        if std::env::var_os("HYDRAGEN_CONTEXT_TRACE").is_some() {
+        if self.git_trace || std::env::var_os("HYDRAGEN_CONTEXT_TRACE").is_some() {
             command.env("GIT_TRACE2_EVENT", self.path().join("git-trace.json"));
         }
         command.env("GIT_AUTHOR_NAME", DEFAULT_AUTHOR);
@@ -317,7 +349,9 @@ fn main() -> io::Result<()> {
     };
     if let Ok(delay) = fs::read_to_string(root.join(format!("delay-{kind}"))) {
         fs::write(root.join(format!("{kind}-pid")), format!("{}\n", std::process::id()))?;
+        trace(&root, "delay-start", &args)?;
         thread::sleep(Duration::from_secs_f64(delay.trim().parse().unwrap()));
+        trace(&root, "delay-finished", &args)?;
     }
     let git = std::ffi::OsString::from_vec(fs::read(root.join("git-executable"))?);
     trace(&root, "git-exec", &args)?;

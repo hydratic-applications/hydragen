@@ -615,6 +615,50 @@ mod tests {
     }
 
     #[test]
+    fn grouped_unsupported_paths_keep_source_spelling_reason_and_native_path_recovery() {
+        let errors = failure(vec![
+            (
+                argument(0, r"C:\layer"),
+                DependencyError::UnsupportedPath {
+                    reference: r"C:\layer".into(),
+                    reason: "Windows drive or backslash paths are not native here",
+                },
+            ),
+            (argument(1, "../missing"), missing()),
+        ]);
+        let model = diagnostic(&errors, Path::new("/work/app"));
+        assert_family(&model);
+        assert_eq!(model.summary, "Dependency checks failed (2 errors).");
+        assert_eq!(model.groups[0].label, r"Source 'C:\layer'");
+        assert_eq!(
+            model.groups[0].summary,
+            "Cannot resolve this local path on this host."
+        );
+        assert!(
+            model.groups[0]
+                .details
+                .iter()
+                .any(|detail| detail.contains("not native here"))
+        );
+        assert!(
+            model.groups[0]
+                .correction
+                .as_deref()
+                .unwrap()
+                .contains("explicit native path")
+        );
+        assert!(
+            model.groups[0]
+                .correction
+                .as_deref()
+                .unwrap()
+                .contains("not expanded")
+        );
+        assert_eq!(model.groups[1].label, "Source '../missing'");
+        assert_eq!(model.body().matches("No files were changed.").count(), 1);
+    }
+
+    #[test]
     fn mixed_batch_preserves_all_failures_order_and_distinct_roles_without_outer_numbering() {
         let errors = failure(vec![
             (SourceOrigin::Current, not_directory()),
@@ -734,7 +778,17 @@ mod tests {
             }
         }
         for (origin, error) in [
-            (argument(0, "/work/layer-b"), missing()),
+            (
+                argument(
+                    0,
+                    if cfg!(windows) {
+                        "C:/work/layer-b"
+                    } else {
+                        "/work/layer-b"
+                    },
+                ),
+                missing(),
+            ),
             (
                 argument(0, "published@1.2.3"),
                 DependencyError::PublishedAdditionUnsupported {
@@ -779,7 +833,14 @@ mod tests {
             ),
         ] {
             let errors = failure(vec![(
-                argument(0, "/work/incoming"),
+                argument(
+                    0,
+                    if cfg!(windows) {
+                        "C:/work/incoming"
+                    } else {
+                        "/work/incoming"
+                    },
+                ),
                 DependencyError::NameConflict {
                     name: "shared".into(),
                     previous,
@@ -829,7 +890,10 @@ mod tests {
         });
         assert_eq!(
             selected_path(&path, &origin, &errors),
-            "../alias/./layer/layer.jsonc"
+            Path::new("../alias/./layer")
+                .join("layer.jsonc")
+                .display()
+                .to_string()
         );
         assert_eq!(
             selected_path(&path, &SourceOrigin::Current, &errors),
@@ -875,8 +939,8 @@ mod tests {
             assert_family(&model);
             assert!(
                 text.starts_with(&format!(
-                    "Could not decode {format} layer manifest '../layer-b/{}'.",
-                    format.filename()
+                    "Could not decode {format} layer manifest '{}'.",
+                    Path::new("../layer-b").join(format.filename()).display()
                 )),
                 "{text}"
             );
@@ -1670,7 +1734,9 @@ mod tests {
             assert_family(&model);
             let text = model.body();
             assert!(text.starts_with(expected), "{text}");
-            assert!(text.contains(&display(selected.display()).to_string()));
+            assert!(
+                text.contains(&display(selected.canonicalize().unwrap().display()).to_string())
+            );
             assert!(!text.contains("Dependency checks failed"));
             assert!(!text.contains("Source '../unused'"));
             assert!(!text.contains("hydragen init"));
@@ -1829,9 +1895,10 @@ mod tests {
         let model = diagnostic(&errors, Path::new("/work/app/nested"));
         assert_family(&model);
         let text = model.body();
-        assert!(text.starts_with(
-            "Invalid dependency reference in layer manifest '../alias/./dependency/layer.yaml'."
-        ));
+        assert!(text.starts_with(&format!(
+            "Invalid dependency reference in layer manifest '{}'.",
+            Path::new("../alias/./dependency").join("layer.yaml").display()
+        )));
         assert!(text.contains("Paths are relative to '/work/app'."));
         assert!(text.contains("Field: /dependencies/12"));
         assert!(text.contains(DECLARED_REFERENCE_CORRECTION));

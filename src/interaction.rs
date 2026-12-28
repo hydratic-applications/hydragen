@@ -1080,6 +1080,162 @@ mod tests {
     }
 
     #[test]
+    fn native_init_multiline_frames_preserve_trailing_blank_lines_and_prompt_context() {
+        let theme = theme();
+        assert_eq!(
+            theme.format_intro("Initialise a layer"),
+            "Initialise a layer"
+        );
+        assert_eq!(
+            theme.format_header(&ThemeState::Active, "Author\nDeclared in project metadata"),
+            "◆  Author\n│  Declared in project metadata\n"
+        );
+        let mut cursor = StringCursor::default();
+        cursor.extend("first\nsecond\n");
+        for state in [ThemeState::Submit, ThemeState::Cancel] {
+            assert_eq!(
+                theme.format_input(&state, &cursor),
+                "│  first\n│  second\n│  \n"
+            );
+            assert_eq!(cursor.to_string(), "first\nsecond\n");
+        }
+    }
+
+    #[test]
+    fn optional_answer_empty_input_is_skipped_without_using_the_placeholder_payload() {
+        let mut theme = theme();
+        theme.answers = true;
+        *theme.question.lock().unwrap() = Some(QuestionDisplay {
+            label: "Optional answer".into(),
+            layer: "rules".into(),
+            id: None,
+            optional: true,
+            rows: vec![],
+        });
+        let cursor = StringCursor::default();
+        assert_eq!(
+            theme.format_input(&ThemeState::Submit, &cursor),
+            "│  Skipped\n"
+        );
+        assert!(cursor.is_empty());
+        theme.question.lock().unwrap().as_mut().unwrap().optional = false;
+        assert_eq!(
+            theme.format_input(&ThemeState::Submit, &cursor),
+            "│  \"\"\n"
+        );
+    }
+
+    #[test]
+    fn prompt_fallback_feedback_preserves_the_actual_error_and_required_contact_correction() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("missing");
+        let source = std::fs::File::open(&path).unwrap_err();
+        let error = InitError::Io {
+            action: "read layer manifest",
+            path,
+            source,
+        };
+        let expected = error.to_string();
+        assert_eq!(answer_error_message(error, true), expected);
+        for (field, value, expected) in [
+            (
+                "author.email",
+                "bad",
+                "Enter a valid author email address, such as alex@example.com.",
+            ),
+            (
+                "author.url",
+                "relative/path",
+                "Enter a valid author URL with an explicit scheme, such as 'https:'.",
+            ),
+        ] {
+            let validation = PromptValidation::default();
+            assert_eq!(
+                validation
+                    .check(validate_answer(field, value, false), false)
+                    .unwrap_err(),
+                expected
+            );
+            assert_eq!(
+                validation.finish(Ok("corrected".into())).unwrap(),
+                "corrected"
+            );
+        }
+    }
+
+    #[test]
+    fn nested_type_failures_keep_schema_facts_instead_of_claiming_nonblank_or_format() {
+        let validation = PromptValidation::default();
+        let error = schema::validate_value("author.email", &serde_json::json!(42)).unwrap_err();
+        let schema::Error::Content(violation) = error else {
+            panic!("expected a content failure")
+        };
+        assert_eq!(violation.instance_path, "/author/email");
+        assert_eq!(violation.kind, schema::ViolationKind::Type);
+        let expected = format!("Correct author email: {violation}.");
+        assert_eq!(
+            validation
+                .check(
+                    Err(InitError::Schema(schema::Error::Content(violation))),
+                    false
+                )
+                .unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            validation.finish(Ok("corrected".into())).unwrap(),
+            "corrected"
+        );
+    }
+
+    #[test]
+    fn generic_author_format_feedback_uses_typed_format_facts_and_optional_recovery() {
+        // Current contact definitions use email/uri. Exercise the compatibility
+        // fallback with an explicit typed diagnostic, not a changed acceptance
+        // schema or a claim that today's contact validator emits this format.
+        for format in ["date-time", "future\x1b[2J\n\u{202e}"] {
+            for optional in [false, true] {
+                let validation = PromptValidation::default();
+                let violation = schema::Violation {
+                    instance_path: "/author/url".into(),
+                    schema_path: "/$defs/authorUrl/format".into(),
+                    keyword: "format".into(),
+                    message: "the value does not match its declared format".into(),
+                    kind: schema::ViolationKind::Format {
+                        format: format.into(),
+                    },
+                };
+                let feedback = validation
+                    .check(
+                        Err(InitError::Schema(schema::Error::Content(Box::new(
+                            violation,
+                        )))),
+                        optional,
+                    )
+                    .unwrap_err();
+                let suffix = if optional {
+                    ", or clear the field and press Enter to skip."
+                } else {
+                    "."
+                };
+                assert_eq!(
+                    feedback,
+                    format!(
+                        "Enter a valid author URL in {} format{suffix}",
+                        display(format)
+                    )
+                );
+                assert!(!feedback.contains(['\x1b', '\n', '\u{202e}']));
+                assert!(!feedback.contains("--author"));
+                assert_eq!(
+                    validation.finish(Ok("corrected".into())).unwrap(),
+                    "corrected"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn failed_guided_completion_reports_the_created_layer_manifest_not_cancellation() {
         let layer_manifest = Path::new("/project/shared-rules/layer.jsonc");
         let message = "Layer initialised, layer manifest created at: layer.jsonc";

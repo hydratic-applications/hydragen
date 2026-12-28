@@ -101,7 +101,19 @@ design everything upfront.
      and [discovery/loading separation](changes/archive/2026-10-17-support-layer-manifest-formats/design.md#separate-discovery-loading-validation-and-presentation).
      This supersedes the JSON-only part of the historical
      [layer manifest location decision](changes/archive/2026-10-16-define-layer-manifest/design.md#agreed-layer-manifest-filename-location-and-format),
-     not its repository-root location.
+      not its repository-root location.
+    - **YAML tag compatibility refinement:** The latest YAML-parser migration
+      requires standard type-tag identities such as `!!str` and `!!int`, including
+      handles that resolve to their standard URIs. Former local/legacy aliases
+      such as `!str` and `!int` are explicitly rejected with migration guidance;
+      binary data remains unsupported. The user chose this bounded input change
+      rather than a compatibility adapter or retaining an outdated parser. See the
+       [tag migration decision](changes/update-dependencies-full-coverage/design.md#require-standard-yaml-tag-identities-rather-than-retain-legacy-aliases).
+    - **JSONC depth refinement:** Count actual array/object containers toward the
+      upgraded parser's 512-container limit, not object-property ranges. The user
+      approved expanded deep-object acceptance and changed depth-error locations;
+      strict JSON token checks and schema limits remain. See the
+      [JSONC depth decision](changes/update-dependencies-full-coverage/design.md#adopt-the-jsonc-parsers-consistent-container-depth-limit).
    - **Partial resolution:** The CLI renders the layer result of a dependent layer
      into its workspace. The layer result is the files and directory structure
      produced by applying its contributions to inherited content; the workspace

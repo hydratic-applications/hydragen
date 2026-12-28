@@ -221,8 +221,9 @@ fn replace_with(
         })
     });
     if let Err((operation, source)) = result {
-        // Explicit close reports removal failures (including read-only staging
-        // files on Windows). Do not relax permissions or hide a cleanup error.
+        // Explicit close reports removal failures. Whether Windows can remove
+        // a read-only staging file depends on the filesystem and Rust runtime.
+        // Do not relax permissions ourselves or hide a cleanup error.
         let cleanup_error = cleanup(staged).err();
         return Err(ReplaceLayerManifestError {
             layer_manifest_path: path.to_owned(),
@@ -259,6 +260,51 @@ mod tests {
 
     const ORIGINAL: &[u8] = b"name: original\n# retain on failure\n";
     const REPLACEMENT: &[u8] = b"name: original\ndependencies: [../shared]\n";
+
+    #[test]
+    fn replacement_display_propagates_primary_and_cleanup_output_failures() {
+        use std::fmt::Write as _;
+
+        struct LimitedOutput {
+            text: String,
+            limit: usize,
+        }
+        impl fmt::Write for LimitedOutput {
+            fn write_str(&mut self, text: &str) -> fmt::Result {
+                if self.text.len() + text.len() > self.limit {
+                    return Err(fmt::Error);
+                }
+                self.text.push_str(text);
+                Ok(())
+            }
+        }
+
+        let mut error = ReplaceLayerManifestError {
+            layer_manifest_path: "layer.yaml".into(),
+            operation: Operation::Rename,
+            source: io::Error::other("rename failure"),
+            staging_path: Some(".staging".into()),
+            cleanup_error: None,
+        };
+        let primary = error.to_string();
+        error.cleanup_error = Some(io::Error::other("cleanup failure"));
+        let full = error.to_string();
+        assert!(full.starts_with(&primary));
+        assert!(full.contains("A staging file may remain"));
+        for limit in [0, primary.len()] {
+            let mut output = LimitedOutput {
+                text: String::new(),
+                limit,
+            };
+            assert!(write!(&mut output, "{error}").is_err());
+            assert_eq!(output.text, if limit == 0 { "" } else { &primary });
+            assert_eq!(error.io_error().to_string(), "rename failure");
+            assert_eq!(
+                error.cleanup_error().unwrap().to_string(),
+                "cleanup failure"
+            );
+        }
+    }
 
     #[test]
     fn every_operation_and_cleanup_display_escapes_raw_paths_and_io_causes() {
@@ -783,28 +829,48 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn windows_read_only_target_refusal_retains_permissions_and_cleanup_error() {
+    fn windows_read_only_target_refusal_retains_permissions_and_reports_cleanup() {
         let (directory, path) = fixture();
         let mut permissions = fs::metadata(&path).unwrap().permissions();
         permissions.set_readonly(true);
         fs::set_permissions(&path, permissions).unwrap();
 
-        let error = replace_layer_manifest(&path, REPLACEMENT).unwrap_err();
+        let mut checked_staging = false;
+        let error = replace_with(
+            &path,
+            REPLACEMENT,
+            |operation, staging| {
+                if operation == Operation::SyncStaging {
+                    assert!(fs::metadata(staging)?.permissions().readonly());
+                    assert_eq!(fs::read(staging)?, REPLACEMENT);
+                    checked_staging = true;
+                }
+                Ok(())
+            },
+            TempPath::close,
+        )
+        .unwrap_err();
+        assert!(checked_staging);
         assert_eq!(error.operation(), Operation::Rename);
         assert!(fs::metadata(&path).unwrap().permissions().readonly());
         assert_eq!(fs::read(&path).unwrap(), ORIGINAL);
-        // The copied read-only attribute also prevents remove_file on Windows.
-        assert!(error.cleanup_failed());
-        assert!(error.cleanup_error().is_some());
         let staged = error.staging_path().unwrap();
-        assert!(fs::metadata(staged).unwrap().permissions().readonly());
-        assert_eq!(fs::read(staged).unwrap(), REPLACEMENT);
-        for file in [path.as_path(), staged] {
-            let mut permissions = fs::metadata(file).unwrap().permissions();
+        assert_eq!(error.cleanup_failed(), error.cleanup_error().is_some());
+        if error.cleanup_failed() {
+            // Older runtimes/filesystems can refuse read-only removal. Retain
+            // the actual cleanup error and the intact staging file in that case.
+            assert!(fs::metadata(staged).unwrap().permissions().readonly());
+            assert_eq!(fs::read(staged).unwrap(), REPLACEMENT);
+            let mut permissions = fs::metadata(staged).unwrap().permissions();
             permissions.set_readonly(false);
-            fs::set_permissions(file, permissions).unwrap();
+            fs::set_permissions(staged, permissions).unwrap();
+            fs::remove_file(staged).unwrap();
+        } else {
+            assert!(!staged.exists());
         }
-        fs::remove_file(staged).unwrap();
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+        permissions.set_readonly(false);
+        fs::set_permissions(&path, permissions).unwrap();
         assert_eq!(entries(directory.path()), [path]);
     }
 

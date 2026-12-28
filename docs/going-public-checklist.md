@@ -21,7 +21,8 @@ applicable if they are not in use when publication happens.
   published and that there is permission to publish it.
 - [ ] Review GitHub Actions workflows for public contributions: fork PRs must not
   receive secrets or run contributed code in a privileged context. **Testing** runs
-  **Run tests on stable Rust** and **Run tests on minimum supported Rust** independently.
+  **Run tests on stable Rust**, **Run tests on minimum supported Rust**, and
+  **Build and test on Windows (stable and minimum Rust)** independently.
   **Coverage** runs **Generate coverage report**, **Check total coverage**, and
   **Check changed-line coverage** on fork PRs with no upload job or skipped upload
   result. **Coverage on main** adds **Upload main coverage to Codecov** for main
@@ -29,12 +30,15 @@ applicable if they are not in use when publication happens.
   request OIDC; it must not execute repository or artifact code.
   Publication does not automatically change that policy.
 - [ ] Verify the candidate's separate **Run tests on stable Rust**,
-  **Run tests on minimum supported Rust**, **Check total coverage**, and
+  **Run tests on minimum supported Rust**,
+  **Build and test on Windows (stable and minimum Rust)**, **Check total coverage**, and
   **Check changed-line coverage** results and retained report.
-  Both applicable coverage gates require inclusive, unrounded 80%. Changed-line
+  Both applicable coverage gates require inclusive, unrounded 90%. Changed-line
   N/A requires valid evidence of no applicable measured PR lines, not a missing
   report/ref or skipped producer.
   Do not use Codecov project/patch statuses as substitutes for these local gates.
+  Automated Windows process checks do not establish real interactive-console mode
+  restoration after completion, timeout, Escape or Ctrl-C; verify those separately.
 
 ## After changing visibility
 
@@ -53,8 +57,9 @@ applicable if they are not in use when publication happens.
   revocation. This is the badge-access token, not an upload token or GitHub token.
   The current coverage setup deliberately uses no badge token, so this cleanup
   applies only if one is added later.
-- [ ] Verify the next eligible PR receives independent **Run tests on stable Rust**
-  and **Run tests on minimum supported Rust** results in **Testing**, plus both
+- [ ] Verify the next eligible PR receives independent **Run tests on stable Rust**,
+  **Run tests on minimum supported Rust**, and **Build and test on Windows (stable
+  and minimum Rust)** results in **Testing**, plus both
   Actions-owned coverage gates in **Coverage**, including forks without upload
   credentials and without an upload check. Confirm Codecov project/patch statuses remain disabled rather than
   becoming duplicate percentage policies. Review any old check-name or workflow-path

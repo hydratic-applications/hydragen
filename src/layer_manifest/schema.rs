@@ -5,7 +5,8 @@ use std::fmt::Write;
 use std::sync::OnceLock;
 
 use jsonschema::{
-    Draft, Registry, Retrieve, Uri, ValidationError, Validator, error::ValidationErrorKind,
+    Draft, PatternOptions, PatternSyntax, Registry, Retrieve, Uri, ValidationError, Validator,
+    error::ValidationErrorKind,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -303,6 +304,9 @@ impl Validators {
         let options = jsonschema::options()
             .with_draft(Draft::Draft202012)
             .should_validate_formats(true)
+            // The shared schema's non-blank rule uses the engine's Unicode
+            // whitespace classes, not ECMA-262's different whitespace set.
+            .with_pattern_options(PatternOptions::fancy_regex().syntax(PatternSyntax::Engine))
             .offline()
             .with_registry(&registry);
         let root = options
@@ -490,6 +494,152 @@ pub enum Reference<'a> {
 /// Classify a portable reference offline, preserving its complete accepted spelling.
 pub fn classify_reference(value: &str) -> Result<Reference<'_>, Error> {
     cached(&VALIDATORS, SCHEMA)?.classify_reference(value)
+}
+
+#[cfg(test)]
+mod coverage_contracts {
+    use super::*;
+    use std::error::Error as _;
+
+    #[test]
+    fn setup_display_stops_before_detail_when_the_opening_output_fails() {
+        use std::fmt::Write as _;
+
+        struct LimitedOutput {
+            text: String,
+            limit: usize,
+            failures: usize,
+        }
+        impl fmt::Write for LimitedOutput {
+            fn write_str(&mut self, text: &str) -> fmt::Result {
+                if self.text.len() + text.len() > self.limit {
+                    self.failures += 1;
+                    return Err(fmt::Error);
+                }
+                self.text.push_str(text);
+                Ok(())
+            }
+        }
+
+        let error = Validators::compile(r#"{"type":42}"#)
+            .err()
+            .expect("invalid bundled-schema shape must produce a real setup error");
+        let Error::Setup {
+            detail: Some(detail),
+            ..
+        } = &error
+        else {
+            panic!("the setup error must retain its standard-validator detail");
+        };
+        assert_eq!(detail.instance_path, "/type");
+        let complete = error.to_string();
+        let heading = "Internal layer manifest schema error: ";
+        assert!(complete.starts_with(heading));
+        for prefix in ["", heading] {
+            let mut output = LimitedOutput {
+                text: String::new(),
+                limit: prefix.len(),
+                failures: 0,
+            };
+            assert!(write!(&mut output, "{error}").is_err());
+            assert_eq!(output.text, prefix);
+            assert_eq!(output.failures, 1, "detail must not render after failure");
+            assert!(!output.text.contains("/type"));
+            assert_eq!(error.to_string(), complete);
+            assert_eq!(
+                error.source().unwrap().downcast_ref::<Violation>(),
+                Some(detail.as_ref())
+            );
+        }
+    }
+
+    #[test]
+    fn setup_diagnostics_preserve_optional_detail_and_escape_raw_message() {
+        let detail = Violation {
+            instance_path: "/type\n".into(),
+            schema_path: "/type".into(),
+            keyword: "type".into(),
+            message: "invalid\tdefinition".into(),
+            kind: ViolationKind::Type,
+        };
+        let error = Error::Setup {
+            message: "bad\nschema".into(),
+            detail: Some(Box::new(detail.clone())),
+        };
+        assert_eq!(
+            error.to_string(),
+            r"Internal layer manifest schema error: bad\nschema: /type\n (type): invalid\tdefinition"
+        );
+        assert_eq!(
+            error.source().unwrap().downcast_ref::<Violation>(),
+            Some(&detail)
+        );
+        let error = Error::Setup {
+            message: "unavailable".into(),
+            detail: None,
+        };
+        assert_eq!(
+            error.to_string(),
+            "Internal layer manifest schema error: unavailable"
+        );
+        assert!(error.source().is_none());
+    }
+
+    #[test]
+    fn reference_classifier_defends_against_drifting_schema_branch_guarantees() {
+        let mut changed: Value = serde_json::from_str(SCHEMA).unwrap();
+        // These deliberate private-constructor variations verify that Rust does
+        // not substitute a second acceptance grammar when schema rules change.
+        changed["$defs"]["reference"] = json!({"type": "string"});
+        changed["$defs"]["localReference"] = json!(false);
+        changed["$defs"]["publishedReference"] = json!({"const": "allowed@1.0.0"});
+        let validators = Validators::compile(&changed.to_string()).unwrap();
+        let Error::Content(violation) = validators.classify_reference("other@1.0.0").unwrap_err()
+        else {
+            panic!("published branch rejection must remain a content failure");
+        };
+        assert_eq!(violation.keyword, "const");
+        assert!(violation.instance_path.is_empty());
+        assert_eq!(
+            validators.classify_reference("allowed@1.0.0").unwrap(),
+            Reference::Published {
+                name: "allowed",
+                version: "1.0.0"
+            }
+        );
+
+        changed["$defs"]["publishedReference"] = json!(true);
+        let validators = Validators::compile(&changed.to_string()).unwrap();
+        let error = validators
+            .classify_reference("missing-separator")
+            .unwrap_err();
+        assert!(matches!(&error, Error::Setup { detail: None, .. }));
+        assert_eq!(
+            error.to_string(),
+            "Internal layer manifest schema error: Published reference schema no longer guarantees a name/version separator"
+        );
+    }
+
+    #[test]
+    fn answer_value_selector_delegates_to_the_maintained_container_definition() {
+        for value in [
+            json!({}),
+            json!({"@scope/layer": {"q/~": [false, 0, null, ""]}}),
+        ] {
+            assert_eq!(validate_value("answers", &value), Ok(()));
+            assert_eq!(validate_definition("answers", &value), Ok(()));
+        }
+        for value in [json!([]), json!({"layer": []}), json!({"UPPER": {}})] {
+            assert_eq!(
+                validate_value("answers", &value),
+                validate_definition("answers", &value)
+            );
+            assert!(matches!(
+                validate_value("answers", &value),
+                Err(Error::Content(_))
+            ));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1098,8 +1248,10 @@ mod tests {
             " Hydragène 水 🦀 ",
         ];
         for options in [
-            jsonschema::options().with_pattern_options(jsonschema::PatternOptions::fancy_regex()),
-            jsonschema::options().with_pattern_options(jsonschema::PatternOptions::regex()),
+            jsonschema::options()
+                .with_pattern_options(PatternOptions::fancy_regex().syntax(PatternSyntax::Engine)),
+            jsonschema::options()
+                .with_pattern_options(PatternOptions::regex().syntax(PatternSyntax::Engine)),
         ] {
             let validator = options
                 .offline()
@@ -1376,7 +1528,22 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("external.schema.json");
         std::fs::write(&path, r#"{"type":"string"}"#).unwrap();
-        let existing_file_uri = format!("file://{}", path.display());
+        // A Windows path needs forward slashes and a leading slash before its
+        // drive letter. Encode spaces and other URI-sensitive path characters
+        // so this tests retrieval refusal, not malformed-reference rejection.
+        let native_path = path.to_str().unwrap().replace('\\', "/");
+        let mut existing_file_uri = String::from("file://");
+        if !native_path.starts_with('/') {
+            existing_file_uri.push('/');
+        }
+        for byte in native_path.bytes() {
+            if byte.is_ascii_alphanumeric() || b"/:-._~".contains(&byte) {
+                existing_file_uri.push(char::from(byte));
+            } else {
+                use std::fmt::Write as _;
+                write!(existing_file_uri, "%{byte:02X}").unwrap();
+            }
+        }
         for uri in [
             "http://unavailable.invalid/schema.json",
             "https://unavailable.invalid/schema.json",
@@ -1393,7 +1560,8 @@ mod tests {
             assert!(
                 error
                     .to_string()
-                    .contains("External schema retrieval is disabled")
+                    .contains("External schema retrieval is disabled"),
+                "{uri}: {error}"
             );
         }
     }

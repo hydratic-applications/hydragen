@@ -5,7 +5,7 @@ use std::fmt;
 use std::io::{self, Write};
 use std::sync::Arc;
 
-use jsonschema::{Draft, PatternOptions, Registry, Retrieve, Uri, Validator};
+use jsonschema::{Draft, PatternOptions, PatternSyntax, Registry, Retrieve, Uri, Validator};
 use serde_json::Value;
 
 use crate::layer_manifest::schema;
@@ -181,7 +181,9 @@ impl QuestionSchema {
 fn evaluation_failure(kind: &jsonschema::error::ValidationErrorKind) -> bool {
     use jsonschema::error::ValidationErrorKind as K;
     match kind {
-        K::BacktrackLimitExceeded { .. } | K::RegexEngineFailure { .. } | K::Referencing(_) => true,
+        // jsonschema 0.62+ reports all fancy-regex runtime failures through
+        // BacktrackLimitExceeded; they remain fatal, not editable rejections.
+        K::BacktrackLimitExceeded { .. } | K::Referencing(_) => true,
         K::AnyOf { context } | K::OneOfNotValid { context } | K::OneOfMultipleValid { context } => {
             context
                 .iter()
@@ -766,7 +768,13 @@ pub fn compile(authored: &Value) -> Result<QuestionSchema, DefinitionError> {
         .should_validate_formats(true)
         .offline()
         .with_registry(&registry)
-        .with_pattern_options(PatternOptions::fancy_regex().backtrack_limit(10_000))
+        // Keep the established engine syntax and Unicode classes rather than
+        // adopting the library's new default ECMA-262 translation.
+        .with_pattern_options(
+            PatternOptions::fancy_regex()
+                .syntax(PatternSyntax::Engine)
+                .backtrack_limit(10_000),
+        )
         .with_base_uri(BASE)
         .build(&canonical)
         .map_err(|e| {
@@ -819,4 +827,252 @@ pub(crate) fn compile_map(document: &Value) -> Result<CompiledQuestions, schema:
         result.insert(id.clone(), Arc::new(compiled));
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::error::Error;
+
+    #[test]
+    fn definition_display_escapes_all_untrusted_fields() {
+        let error = fail(
+            "/properties/a\nb",
+            "type\t",
+            "invalid\u{1b}[2J",
+            DefinitionErrorKind::InvalidSchema,
+        );
+        assert_eq!(
+            error.to_string(),
+            r"/properties/a\nb (type\t): invalid\x1b[2J"
+        );
+        assert!(error.source().is_none());
+    }
+
+    #[test]
+    fn answer_resource_errors_are_fatal_and_retain_metric_path_and_observation() {
+        let question = compile(&json!(true)).unwrap();
+        let value = json!({"a~/b": vec![Value::Null; ANSWER_NODES]});
+        let error = question.validate(&value).unwrap_err();
+        assert_eq!(
+            error,
+            AnswerValidationError::Resource {
+                path: "/a~0~1b".into(),
+                metric: "nodes",
+                limit: ANSWER_NODES,
+                observed: ANSWER_NODES + 1,
+            }
+        );
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "/a~0~1b: answer nodes exceeds limit {ANSWER_NODES} (observed {})",
+                ANSWER_NODES + 1
+            )
+        );
+        assert!(!error.is_retryable());
+        assert!(error.source().is_none());
+        let escaped = AnswerValidationError::Resource {
+            path: "/unsafe\npath".into(),
+            metric: "bytes",
+            limit: 2,
+            observed: 3,
+        };
+        assert_eq!(
+            escaped.to_string(),
+            r"/unsafe\npath: answer bytes exceeds limit 2 (observed 3)"
+        );
+    }
+
+    #[test]
+    fn value_budget_counts_root_and_object_members_and_accepts_exact_bounds() {
+        assert_eq!(
+            check_value(&Value::Null, 4, 1, 0),
+            Err((String::new(), "nodes", 0, 1))
+        );
+        assert_eq!(
+            check_value(&json!({"a": null, "b": null}), 100, 2, 2),
+            Err((String::new(), "nodes", 2, 3))
+        );
+        assert_eq!(check_value(&json!({"a": null}), 10, 2, 2), Ok(()));
+        assert_eq!(
+            check_value(&json!({"a": null}), 9, 2, 2),
+            Err((String::new(), "bytes", 9, 10))
+        );
+    }
+
+    #[test]
+    fn canonical_budget_refuses_punctuation_and_escaped_bytes_before_copying() {
+        let mut budget = CanonicalBudget {
+            bytes: SCHEMA_BYTES,
+            nodes: 0,
+        };
+        let error = budget.reserve(1, "/const").unwrap_err();
+        assert_eq!(error.path, "/const");
+        assert_eq!(error.keyword, "bytes");
+        assert_eq!(
+            error.kind,
+            DefinitionErrorKind::Resource {
+                limit: SCHEMA_BYTES,
+                observed: SCHEMA_BYTES + 1,
+            }
+        );
+        assert_eq!(budget.bytes, SCHEMA_BYTES);
+
+        // The raw length fits, but JSON escaping must also fit the budget.
+        let mut budget = CanonicalBudget {
+            bytes: SCHEMA_BYTES - 3,
+            nodes: 0,
+        };
+        let error = budget.encoded(&"\n", 3, "/const").unwrap_err();
+        assert_eq!(error.path, "/const");
+        assert_eq!(
+            error.kind,
+            DefinitionErrorKind::Resource {
+                limit: SCHEMA_BYTES,
+                observed: SCHEMA_BYTES + 1,
+            }
+        );
+        assert_eq!(budget.bytes, SCHEMA_BYTES - 3);
+    }
+
+    #[test]
+    fn retrieval_is_denied_even_when_called_directly() {
+        let uri = Uri::parse("https://example.invalid/private-schema".to_owned()).unwrap();
+        let error = NoRetrieval.retrieve(&uri).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "External question schema retrieval is disabled: https://example.invalid/private-schema"
+        );
+    }
+
+    #[test]
+    fn duplicate_anchors_are_attributed_to_the_second_schema_position() {
+        let error = compile(&json!({
+            "$defs": {
+                "a": {"$anchor": "duplicate"},
+                "b": {"$dynamicAnchor": "duplicate"}
+            }
+        }))
+        .unwrap_err();
+        assert_eq!(error.kind, DefinitionErrorKind::UnsupportedProfile);
+        assert_eq!(error.path, "/$defs/a/$anchor");
+        assert_eq!(error.keyword, "$anchor");
+        assert!(error.message.contains("/$defs/b"));
+
+        // Two spellings for the same position do not create another resource.
+        compile(&json!({"$anchor": "same", "$dynamicAnchor": "same"})).unwrap();
+    }
+
+    #[test]
+    fn invalid_engine_pattern_is_an_attributed_definition_failure() {
+        let error = compile(&json!({"type": "string", "pattern": "["})).unwrap_err();
+        assert_eq!(error.kind, DefinitionErrorKind::InvalidSchema);
+        assert_eq!(error.path, "/pattern");
+        assert!(matches!(error.keyword.as_str(), "pattern" | "format"));
+        assert!(!error.message.is_empty());
+    }
+
+    #[test]
+    fn compile_map_prefixes_both_alias_conflict_locations_with_escaped_question_id() {
+        let error = compile_map(&json!({
+            "questions": {"a~/b": {"prompt": "First", "title": "Second"}}
+        }))
+        .unwrap_err();
+        let schema::Error::Content(violation) = error else {
+            panic!("source-authored conflict must not be a bundled schema setup error");
+        };
+        assert_eq!(violation.instance_path, "/questions/a~0~1b/prompt");
+        assert_eq!(violation.schema_path, violation.instance_path);
+        let schema::ViolationKind::QuestionDefinition(definition) = violation.kind else {
+            panic!("definition provenance must be retained");
+        };
+        assert_eq!(
+            definition.kind,
+            DefinitionErrorKind::AliasConflict {
+                canonical_path: "/questions/a~0~1b/title".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn evaluation_classification_descends_combinators_and_property_names() {
+        // Use actual engine errors for the nested representation; ordinary
+        // rejected alternatives must remain editable, not become fatal.
+        for (definition, value) in [
+            (
+                json!({"anyOf": [{"type": "string"}, {"type": "boolean"}]}),
+                json!(2),
+            ),
+            (
+                json!({"oneOf": [{"type": "string"}, {"type": "boolean"}]}),
+                json!(2),
+            ),
+            (json!({"oneOf": [true, true]}), json!(2)),
+            (json!({"propertyNames": {"pattern": "^a"}}), json!({"b": 1})),
+        ] {
+            let validator = jsonschema::validator_for(&definition).unwrap();
+            let error = validator.validate(&value).unwrap_err();
+            assert!(!evaluation_failure(error.kind()), "{error}");
+            let question = compile(&definition).unwrap();
+            let error = question.validate(&value).unwrap_err();
+            assert!(matches!(error, AnswerValidationError::Rejected(_)));
+            assert!(error.is_retryable());
+            assert!(!error.to_string().is_empty());
+        }
+    }
+
+    #[test]
+    fn nested_runtime_pattern_failures_remain_fatal_instead_of_editable() {
+        // Reuse the established failed-lookbehind case at the production
+        // backtrack limit, including a property-name evaluation rather than
+        // manufacturing a library error or lowering the limit for this test.
+        let pattern = json!({"pattern": "(?<=x)c"});
+        for (definition, value) in [
+            (
+                json!({"oneOf": [pattern.clone(), {"type": "number"}]}),
+                json!("c".repeat(20_000)),
+            ),
+            (
+                json!({"propertyNames": pattern}),
+                json!({("c".repeat(20_000)): null}),
+            ),
+        ] {
+            let question = compile(&definition).unwrap();
+            let error = question.validate(&value).unwrap_err();
+            assert!(
+                matches!(error, AnswerValidationError::Evaluation(_)),
+                "{error:?}"
+            );
+            assert!(!error.is_retryable());
+            assert!(!error.to_string().is_empty());
+        }
+    }
+
+    #[test]
+    fn required_presence_is_separate_from_local_references_and_optional_value_constraints() {
+        for optional in [false, true] {
+            let question = compile(&json!({
+                "optional": optional,
+                "$defs": {"value": {"type": ["string", "boolean", "number", "null"]}},
+                "$ref": "#/$defs/value"
+            }))
+            .unwrap();
+            for value in [json!(false), json!(0), Value::Null, json!(" ")] {
+                assert_eq!(question.validate(&value), Ok(()), "{value}");
+            }
+            if optional {
+                assert_eq!(question.validate(&json!("")), Ok(()));
+            } else {
+                let error = question.validate(&json!("")).unwrap_err();
+                assert!(matches!(error, AnswerValidationError::RequiredEmpty(_)));
+                assert!(error.is_retryable());
+                assert!(!error.to_string().is_empty());
+            }
+            let error = question.validate(&json!([])).unwrap_err();
+            assert!(matches!(error, AnswerValidationError::Rejected(_)));
+            assert!(error.is_retryable());
+        }
+    }
 }
