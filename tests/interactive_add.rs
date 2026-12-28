@@ -6,6 +6,7 @@ use std::path::PathBuf;
 mod add_diagnostic_support;
 mod add_pty_support;
 mod diagnostic_body_support;
+mod diagnostic_style_support;
 mod permission_support;
 use add_pty_support::{Output, Settings, run};
 
@@ -55,15 +56,7 @@ fn verification_family_at_review_widths_uses_same_public_contract_as_captured_ou
                     assert!(!output.raw.contains('\x1b'), "{}", output.raw);
                     assert!(output.plain().starts_with("\nError:"));
                 }
-                assert!(
-                    output
-                        .raw
-                        .lines()
-                        .skip(2)
-                        .all(|line| !line.contains('\x1b')),
-                    "details must remain neutral: {}",
-                    output.raw
-                );
+                diagnostic_style_support::assert_compact_roles(&output.raw, mode == "styled");
                 case.assert_diagnostic(&output.plain());
                 output.evidence(&format!("phase2-{label}-{mode}-{width}"));
             }
@@ -492,7 +485,7 @@ fn all_terminal_mixed_success_and_noop_are_compact_with_normal_foreground_detail
                     line.trim_end_matches('\r'),
                     format!(
                         "{} {}",
-                        style.clone().bold().apply_to(label),
+                        diagnostic_style_support::authored_label(label),
                         style.clone().dim().apply_to(format!("({count}"))
                     )
                 );
@@ -634,12 +627,7 @@ fn missing_current_layer_is_concise_in_styled_and_plain_terminals() {
             if mode == "styled" {
                 assert_eq!(plain, format!("\n✕ {expected}"));
                 assert!(output.raw.lines().nth(1).unwrap().contains("\x1b[31m"));
-                for line in output.raw.lines().skip(2) {
-                    assert!(
-                        !line.contains('\x1b'),
-                        "details must stay neutral: {line:?}"
-                    );
-                }
+                diagnostic_style_support::assert_compact_roles(&output.raw, true);
             } else {
                 assert_eq!(
                     plain,
@@ -679,9 +667,7 @@ fn all_terminal_errors_are_grouped_in_order_and_only_the_headline_is_red() {
         plain.starts_with("\n✕ Error: Dependency checks failed (4 errors).\n"),
         "{plain}"
     );
-    for line in output.raw.lines().skip(2) {
-        assert!(!line.contains('\x1b'));
-    }
+    diagnostic_style_support::assert_compact_roles(&output.raw, true);
     let mut last = 0;
     for phrase in [
         "Source '../missing'",
@@ -860,26 +846,7 @@ fn terminal_help_and_usage_failures_share_style_gates_without_discovery() {
             assert_eq!(output.status.exit_code(), 2);
             assert!(output.raw.contains("\x1b[31m"), "{}", output.raw);
             assert!(output.plain().starts_with("\n✕ Error:"));
-            let mut syntax = false;
-            for line in output.raw.lines().skip(2) {
-                let plain = console::strip_ansi_codes(line);
-                if plain.trim_start().starts_with("Usage:") {
-                    syntax = true;
-                }
-                if plain.trim().is_empty() {
-                    syntax = false;
-                }
-                if plain.trim_start().starts_with("Example:") {
-                    assert!(line.contains("\x1b[1m\x1b[36mExample:"), "{line:?}");
-                    assert!(!line.contains("\x1b[31m"), "{line:?}");
-                    continue;
-                }
-                if syntax {
-                    assert!(!line.contains("\x1b[31m"), "{line:?}");
-                } else {
-                    assert!(!line.contains('\x1b'), "{line:?}");
-                }
-            }
+            diagnostic_style_support::assert_compact_roles(&output.raw, true);
         }
         assert!(!output.plain().contains("Warning:"));
         assert!(!output.plain().contains("Could not add dependencies"));
@@ -958,5 +925,6 @@ fn duplicate_warning_uses_shared_yellow_headline_once_before_red_errors() {
     assert!(plain.find("▲ Warning:").unwrap() < plain.find("✕ Error:").unwrap());
     assert!(plain.contains("layer.yaml, layer.json."));
     assert!(plain.contains("layer.yaml takes priority"));
+    diagnostic_style_support::assert_compact_roles(&output.raw, true);
     output.evidence("warning-before-errors-80");
 }

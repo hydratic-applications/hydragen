@@ -1,7 +1,7 @@
 //! Shared schema and metadata facts for init, loading and add diagnostics.
 //! This adapts existing validation results; it never validates input itself.
 
-use crate::diagnostic_body::Diagnostic;
+use crate::diagnostic_body::{Diagnostic, Row};
 use hydragen::diagnostic_text::display;
 use hydragen::layer_manifest::{MetadataError, schema};
 
@@ -19,14 +19,16 @@ pub(super) fn metadata_diagnostic(source: &MetadataError, path: &str) -> Diagnos
         model.summary = format!("Invalid dependency reference in layer manifest '{}'.", path);
         model
             .details
-            .push(format!("Field: {}", display(&violation.instance_path)));
+            .field("Field:", display(&violation.instance_path).to_string());
         model.correction = Some(DECLARED_REFERENCE_CORRECTION.into());
     } else {
         metadata_details(source, &mut model);
     }
     if matches!(source, MetadataError::Schema(schema::Error::Setup { .. })) {
         model.summary = "Internal layer manifest schema error.".into();
-        model.details.insert(0, format!("Layer manifest: '{path}'"));
+        model
+            .details
+            .prepend_field("Layer manifest:", format!("'{path}'"));
     }
     if let MetadataError::Schema(schema::Error::Content(violation)) = source
         && let schema::ViolationKind::QuestionDefinition(error) = &violation.kind
@@ -99,7 +101,9 @@ pub(super) fn schema_details(source: &schema::Error, model: &mut Diagnostic) {
             association_details(error, model);
         }
         schema::Error::Setup { message, detail } => {
-            model.details.push(format!("Details: {}", display(message)));
+            model
+                .details
+                .field("Details:", display(message).to_string());
             if let Some(detail) = detail {
                 violation_details(detail, model);
             }
@@ -122,16 +126,11 @@ pub(super) fn schema_details(source: &schema::Error, model: &mut Diagnostic) {
             {
                 // The approved explanation replaces the opaque regex dump, not
                 // the field/rule locations needed to find and fix loaded data.
-                model.details.push(format!(
-                    "{} ({}): {}",
-                    display(&violation.instance_path),
-                    display(&violation.keyword),
-                    display(guidance)
-                ));
-                model.details.push(format!(
-                    "Schema rule: '{}'",
-                    display(&violation.schema_path)
-                ));
+                constraint_details(violation, guidance, model);
+                model.details.field(
+                    "Schema rule:",
+                    format!("'{}'", display(&violation.schema_path)),
+                );
             } else {
                 violation_details(violation, model);
             }
@@ -152,13 +151,18 @@ fn association_details(error: &schema::AssociationError, model: &mut Diagnostic)
     use schema::AssociationError;
     match error {
         AssociationError::Collision { key, first, second } => {
-            model.details.push(format!("Duplicate answer key: '{key}'"));
+            model
+                .details
+                .field("Duplicate answer key:", format!("'{key}'"));
             for declaration in [first, second] {
-                model.details.push(format!(
-                    "Declaration: /dependencies/{} ('{}')",
-                    declaration.index,
-                    display(&declaration.reference)
-                ));
+                model.details.field(
+                    "Declaration:",
+                    format!(
+                        "/dependencies/{} ('{}')",
+                        declaration.index,
+                        display(&declaration.reference)
+                    ),
+                );
             }
             model.correction = Some(
                 "Keep only one dependency declaration for each answer key; different published versions of the same name share one key.".into()
@@ -169,13 +173,12 @@ fn association_details(error: &schema::AssociationError, model: &mut Diagnostic)
             key,
             available_keys,
         } => {
-            model.details.push(format!(
-                "Answer group: '{}' at {}",
-                display(key),
-                display(instance_path)
-            ));
-            model.details.push(format!(
-                "Available answer keys: {}",
+            model.details.field(
+                "Answer group:",
+                format!("'{}' at {}", display(key), display(instance_path)),
+            );
+            model.details.field(
+                "Available answer keys:",
                 if available_keys.is_empty() {
                     "(none)".into()
                 } else {
@@ -184,23 +187,37 @@ fn association_details(error: &schema::AssociationError, model: &mut Diagnostic)
                         .map(|key| format!("'{key}'"))
                         .collect::<Vec<_>>()
                         .join(", ")
-                }
-            ));
-            model.correction = Some(
-                "Match the outer answer-group key to its dependency's exact stored local path or versionless published name. Confirm the intended declaration before moving a legacy local-name group; preserve its question IDs and values.".into()
+                },
             );
         }
     }
 }
 
+pub(super) fn constraint_details(
+    violation: &schema::Violation,
+    message: &str,
+    model: &mut Diagnostic,
+) {
+    let path = if violation.instance_path.is_empty() {
+        "<root>"
+    } else {
+        &violation.instance_path
+    };
+    model.details.rows(vec![
+        Row::field("Field:", display(path).to_string()),
+        Row::field(
+            "Constraint:",
+            format!("({}): {}", display(&violation.keyword), display(message)),
+        ),
+    ]);
+}
+
 fn violation_details(violation: &schema::Violation, model: &mut Diagnostic) {
-    // Violation's Display escapes its instance path, keyword and opaque message.
-    // Retain the schema location too; never dump a Debug representation of fields.
-    model.details.push(violation.to_string());
-    model.details.push(format!(
-        "Schema rule: '{}'",
-        display(&violation.schema_path)
-    ));
+    constraint_details(violation, &violation.message, model);
+    model.details.field(
+        "Schema rule:",
+        format!("'{}'", display(&violation.schema_path)),
+    );
 }
 
 #[cfg(test)]
@@ -224,7 +241,7 @@ mod tests {
             "Invalid answer association in layer manifest 'layer.yaml'."
         );
         assert_eq!(
-            model.details,
+            model.details.plain_blocks(),
             [
                 "Duplicate answer key: '@team/ui'",
                 "Declaration: /dependencies/0 ('@team/ui@1.0.0')",
@@ -241,13 +258,13 @@ mod tests {
     }
 
     #[test]
-    fn association_diagnostics_escape_orphans_and_explain_manual_outer_key_correction() {
+    fn association_diagnostics_escape_orphans_and_show_separated_fields_without_a_tip() {
         let model = association_model(json!({
             "name":"app", "dependencies":["../ui\n~old", "z@1.0.0"],
             "answers":{"../orphan\n~group":{}}
         }));
         assert_eq!(
-            model.details,
+            model.details.plain_blocks(),
             [
                 r"Answer group: '../orphan\n~group' at /answers/..~1orphan\n~0group",
                 r"Available answer keys: '../ui\n~old', 'z'",
@@ -256,13 +273,11 @@ mod tests {
         let body = model.body();
         assert!(!body.contains("Schema rule"));
         assert!(!body.contains("question schema"));
-        assert!(body.contains("preserve its question IDs and values"));
+        assert!(body.contains(r"/answers/..~1orphan\n~0group"));
+        assert!(body.contains("\n\nAvailable answer keys: "));
+        assert!(!body.contains("Tip:"));
+        assert!(model.correction.is_none());
         let model = association_model(json!({"name":"app", "answers":{"legacy":{}}}));
-        assert!(
-            model
-                .details
-                .iter()
-                .any(|line| line == "Available answer keys: (none)")
-        );
+        assert!(model.body().contains("Available answer keys: (none)"));
     }
 }

@@ -255,9 +255,28 @@ pub(crate) fn diagnostic_width() -> usize {
 /// Authored examples are trusted command text, never diagnostic input data.
 pub(crate) fn diagnostic_example(text: &'static str, decorated: bool) -> String {
     let styles = styles(decorated);
-    let heading = styles.get_header();
     let command = styles.get_literal();
-    format!("{heading}Example:{heading:#} {command}{text}{command:#}")
+    let label = diagnostic_label("Example:", decorated);
+    format!("{label} {command}{text}{command:#}")
+}
+
+pub(crate) fn diagnostic_label(text: &'static str, decorated: bool) -> String {
+    let styles = styles(decorated);
+    let heading = styles.get_header();
+    format!("{heading}{text}{heading:#}")
+}
+
+/// Neutral authored section title with a typed, secondary count. Values never
+/// enter the label style; callers choose punctuation after the complete heading.
+pub(crate) fn diagnostic_counted_label(
+    text: &'static str,
+    count: usize,
+    decorated: bool,
+) -> String {
+    let label = diagnostic_label(text, decorated);
+    let styles = styles(decorated);
+    let secondary = styles.get_placeholder();
+    format!("{label} {secondary}({count}){secondary:#}")
 }
 
 fn authored(blocks: &[Block], decorated: bool) -> StyledStr {
@@ -461,6 +480,20 @@ pub fn explicit(plain: String, command: &Command, presentation: Presentation) ->
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn neutral_counted_headings_accent_authored_labels_and_dim_only_the_count() {
+        for label in ["Added", "Already present", "Removed", "Answers saved"] {
+            assert_eq!(
+                super::diagnostic_counted_label(label, 3, false),
+                format!("{label} (3)")
+            );
+            let styled = super::diagnostic_counted_label(label, 3, true);
+            assert_eq!(console::strip_ansi_codes(&styled), format!("{label} (3)"));
+            assert!(styled.contains(&format!("\x1b[1m\x1b[36m{label}\x1b[0m")));
+            assert!(styled.ends_with("\x1b[2m(3)\x1b[0m"));
+        }
+    }
+
     use super::*;
     use clap::{Arg, ArgAction, CommandFactory};
 

@@ -1741,10 +1741,8 @@ fn legacy_or_old_plus_new_groups_fail_before_supplied_input_without_migration_in
                 assert!(error.contains("Answer group: 'rules'"), "{error}");
                 assert!(error.contains("/answers/rules"), "{error}");
                 assert!(error.contains("../rules"), "{error}");
-                assert!(
-                    error.contains("preserve its question IDs and values"),
-                    "{error}"
-                );
+                assert!(error.contains("\n\n  Available answer keys: "), "{error}");
+                assert!(!error.contains("Tip:"), "{error}");
                 assert!(!error.contains("Could not decode inline"), "{error}");
                 assert!(!error.contains("Could not read answer file"), "{error}");
             }

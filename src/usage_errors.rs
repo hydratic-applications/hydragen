@@ -8,7 +8,7 @@ use std::error::Error as _;
 use clap::error::{ContextKind, ContextValue, ErrorFormatter, ErrorKind, RichFormatter};
 use hydragen::diagnostic_text::display;
 
-use crate::diagnostic_body::Diagnostic;
+use crate::diagnostic_body::{Diagnostic, Supporting};
 use crate::presentation::Presentation;
 use catalog::{Catalog, Origin};
 
@@ -17,7 +17,6 @@ impl Diagnostic {
         let entry = catalog.entry(origin);
         Self {
             summary,
-            details: Vec::new(),
             usage: entry.map(|entry| entry.usage.clone()),
             syntax: entry.map(|entry| entry.syntax()),
             example: None,
@@ -147,10 +146,11 @@ fn opaque(error: &clap::Error, catalog: &Catalog<'_>, origin: Origin) -> Diagnos
     );
     model
         .details
-        .push(format!("Details: {}", display(error.render().ansi())));
+        .field("Details:", display(error.render().ansi()).to_string());
     // A raw payload or unsupported formatter can ignore even known contexts.
     // Preserve every context as opaque data, reading styled content before any
     // ANSI-stripping Display. Debug is only for future non-exhaustive variants.
+    let mut recovery = Supporting::default();
     for (kind, value) in error.context() {
         let payload = match value {
             ContextValue::String(value) => value.clone(),
@@ -167,28 +167,41 @@ fn opaque(error: &clap::Error, catalog: &Catalog<'_>, origin: Origin) -> Diagnos
             _ => format!("{value:?}"),
         };
         let label = match kind {
-            ContextKind::InvalidArg | ContextKind::PriorArg => "Arguments",
-            ContextKind::InvalidSubcommand => "Command",
-            ContextKind::InvalidValue => "Value",
-            ContextKind::ValidValue => "Possible values",
-            ContextKind::ValidSubcommand => "Commands",
-            ContextKind::ActualNumValues => "Values supplied",
-            ContextKind::ExpectedNumValues => "Values required",
-            ContextKind::MinValues => "Minimum values",
+            ContextKind::InvalidArg | ContextKind::PriorArg => "Arguments:",
+            ContextKind::InvalidSubcommand => "Command:",
+            ContextKind::InvalidValue => "Value:",
+            ContextKind::ValidValue => "Possible values:",
+            ContextKind::ValidSubcommand => "Commands:",
+            ContextKind::ActualNumValues => "Values supplied:",
+            ContextKind::ExpectedNumValues => "Values required:",
+            ContextKind::MinValues => "Minimum values:",
             ContextKind::Suggested
             | ContextKind::SuggestedArg
             | ContextKind::SuggestedValue
             | ContextKind::SuggestedSubcommand
-            | ContextKind::SuggestedCommand => "Tip",
-            _ => "Details",
+            | ContextKind::SuggestedCommand => "Tip:",
+            _ => "Details:",
         };
         if !payload.is_empty() {
-            model.details.push(format!("{label}: {}", display(payload)));
+            let target = if matches!(
+                kind,
+                ContextKind::Suggested
+                    | ContextKind::SuggestedArg
+                    | ContextKind::SuggestedValue
+                    | ContextKind::SuggestedSubcommand
+                    | ContextKind::SuggestedCommand
+            ) {
+                &mut recovery
+            } else {
+                &mut model.details
+            };
+            target.field(label, display(payload).to_string());
         }
     }
     if let Some(source) = error.source() {
-        model.details.push(format!("Cause: {}", display(source)));
+        model.details.field("Cause:", display(source).to_string());
     }
+    model.details.extend(recovery);
     model
 }
 
@@ -204,7 +217,8 @@ mod tests {
         }
     }
 
-    fn assert_neutral_usage_only(text: &str) {
+    fn assert_neutral_supporting_and_usage(text: &str) {
+        crate::diagnostic_body::assert_neutral_supporting(text);
         let mut saw_usage = false;
         for line in text.lines().skip(1) {
             let plain = console::strip_ansi_codes(line);
@@ -215,8 +229,6 @@ mod tests {
                 assert!(line.contains("\x1b[36m"), "{line:?}");
                 assert!(line.contains("\x1b[1m"), "{line:?}");
                 assert!(!line.contains("\x1b[31m"), "{line:?}");
-            } else {
-                assert!(!line.contains('\x1b'), "{line:?}");
             }
         }
         assert!(saw_usage);
@@ -372,7 +384,7 @@ mod tests {
             let mut expected_details = vec![format!("Details: {}", display(&raw))];
             expected_details.extend(retained_facts.into_iter().map(str::to_owned));
             let model = opaque(&error, &catalog, Origin::Unknown);
-            assert_eq!(model.details, expected_details, "{kind:?}");
+            assert_eq!(model.details.plain_blocks(), expected_details, "{kind:?}");
             assert!(model.usage.is_none());
             assert!(model.example.is_none());
             assert!(model.correction.is_none());
@@ -386,7 +398,7 @@ mod tests {
                         .iter()
                         .map(|detail| format!("  {detail}"))
                         .collect::<Vec<_>>()
-                        .join("\n")
+                        .join("\n\n")
                 ),
                 "{kind:?}"
             );
@@ -483,7 +495,7 @@ mod tests {
             ),
             (
                 vec!["hydragen", "init", "--format", "yam"],
-                "Error: Invalid value 'yam' for '--format <FORMAT>'.\n\n  Possible values: yaml, yml, toml, json, jsonc\n  Tip: Did you mean 'yaml'?\n\n  Usage: hydragen init [OPTIONS]\n  Example: hydragen init --format yaml\n\n  For more information, try 'hydragen init --help'.\n",
+                "Error: Invalid value 'yam' for '--format <FORMAT>'.\n\n  Possible values: yaml, yml, toml, json, jsonc\n\n  Tip: Did you mean 'yaml'?\n\n  Usage: hydragen init [OPTIONS]\n  Example: hydragen init --format yaml\n\n  For more information, try 'hydragen init --help'.\n",
             ),
         ] {
             let (error, command) = failure(&arguments);
@@ -631,7 +643,7 @@ mod tests {
             console::strip_ansi_codes(&styled),
             format!("✕ {plain_text}")
         );
-        assert_neutral_usage_only(&styled);
+        assert_neutral_supporting_and_usage(&styled);
     }
 
     #[test]
@@ -1003,7 +1015,7 @@ mod tests {
                 },
             );
             assert_eq!(console::strip_ansi_codes(&styled), format!("✕ {text}"));
-            assert_neutral_usage_only(&styled);
+            assert_neutral_supporting_and_usage(&styled);
         }
         let (error, command) = failure(&["hydragen"]);
         assert_eq!(error.kind(), E::DisplayHelpOnMissingArgumentOrSubcommand);
@@ -1024,13 +1036,11 @@ mod tests {
         }
         model.usage = Some("Usage: hydragen [OPTIONS] <COMMAND>".into());
         model.example = Some("hydragen init --format yaml");
-        model.details = vec![
-            "Possible values: yaml, json".into(),
-            "Tip: Did you mean 'yaml'?".into(),
-        ];
+        model.details.field("Possible values:", "yaml, json");
+        model.details.field("Tip:", "Did you mean 'yaml'?");
         let text = model.render(plain());
         assert_family(&text);
-        assert_eq!(text.strip_suffix('\n').unwrap().split("\n\n").count(), 4);
+        assert_eq!(text.strip_suffix('\n').unwrap().split("\n\n").count(), 5);
         assert!(text.contains("<COMMAND>\n  Example:"));
     }
 

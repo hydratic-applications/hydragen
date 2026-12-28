@@ -158,6 +158,35 @@ overwhelming.
 
 ## Schemas and implementation assets
 
+### Operation-specific validation policy
+
+Follow the foundations' distinction between checking validity and requiring it
+for an operation. In new or revised command designs, identify the facts that must
+be valid to execute safely. Configuration issues outside those prerequisites
+produce actionable warnings, not an automatic refusal of the requested operation.
+Issues that prevent safe interpretation, selection, preservation or execution
+remain blocking errors. Successful work must not certify unrelated configuration.
+
+Keep the maintained schema and shared validators authoritative; this policy
+changes the consequence of a finding, not its validity or the schema's acceptance
+rules. Do not silently skip checks, normalize invalid values, migrate ambiguous
+answer groups, discard unrelated data, or bypass parse/resource/filesystem safety.
+When continuing with issues, preserve unrelated decoded values and distinguish
+existing findings from problems introduced by the planned change. Do not require
+a wholly valid final document merely as a proxy for proving a targeted safe edit.
+
+Warnings should identify the layer manifest and useful issue locations. Once a
+dedicated checking command exists, point to its implemented command path for a
+complete report; until then, do not advertise a nonexistent command or settle its
+name here. Keep schema machinery/setup failures distinct from content findings.
+
+This is an agreed product direction, not yet implemented in the current full-load
+and final-candidate gates below. A focused OpenSpec refinement must reconcile the
+operation's prerequisites, preservation proof and warning/error behavior before
+changing those gates; do not turn this rule into an unchecked validation bypass.
+
+### Maintained schema and assets
+
 Source code, tests, and build scripts must never load or embed files from
 `openspec/`. Required implementation assets, including schemas and test fixtures,
 must live in maintained project locations outside it. Documentation may still link
@@ -637,7 +666,22 @@ layout and passing snapshots alone do not establish clear, useful wording.
 Use green `✓` success, blue `ℹ` info for neutral outcomes, yellow `▲ Warning:`
 headlines, and red `✕ Error:` headlines where styled. Info has no automatic `Info:`
 prefix and does not imply failure or change an operation's stream or exit status.
-Keep ordinary supporting details and recovery guidance in the normal foreground.
+Keep ordinary supporting details, escaped values and recovery prose in the normal
+foreground. Application-authored context, choice, recovery and source-role labels
+use help's shared bold-cyan palette, including their authored delimiters; keep
+source identities and occurrence/field numbers normal. Compact result section
+labels share that palette with their existing dim counts. Compose explicit
+related rows and separate logical blocks; keep context before the final useful
+Tip and every source-group continuation indented within its group.
+Use static authored labels and typed counts, escaping raw external leaves exactly
+once before composition; already-escaped AnswerKey Display must not be escaped
+again. Do not infer roles from colons, English strings or ANSI. Keep structured
+roles through actual error and warning delivery rather than flattening `.body()`
+before styling. Plain Display and plain summary/value uses remain appropriate.
+Native controls/help/provenance and opaque payload contents retain their narrow
+boundaries; they do not exempt adjacent application labels. Follow the reference's
+construction conventions and maintained family matrix, and extend positive
+role-aware assertions and the bounded production-boundary guard for future fields.
 Trusted usage syntax shares help's neutral hierarchy: bold cyan labels, bold
 command syntax and dim placeholders, using native wrapping and one maintained
 metadata-derived presentation. Display the root overview with `[ARGS]` in help

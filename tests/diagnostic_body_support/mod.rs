@@ -87,6 +87,16 @@ fn assert_status<'a>(text: &'a str, icon: &str, label: &str) -> Vec<Vec<&'a str>
         1,
         "summary must be its own block: {text:?}"
     );
+    for block in &blocks[1..] {
+        for (index, line) in block.iter().enumerate() {
+            if line.trim_start().starts_with("Tip:") {
+                assert_eq!(
+                    index, 0,
+                    "Tip must start a separate recovery block: {text:?}"
+                );
+            }
+        }
+    }
     blocks
 }
 
@@ -163,6 +173,27 @@ pub fn assert_verification(text: &str, failures: usize, labels: &[&str]) {
                     line.starts_with("    ") && !line.starts_with("     "),
                     "group indent: {line:?}"
                 );
+            }
+        }
+        // Context and correction now have their own blocks. They still belong
+        // to the preceding source until another heading or report state begins.
+        let mut in_group = false;
+        for block in blocks.iter().skip(1) {
+            let heading = labels.iter().any(|label| block[0] == format!("  {label}"));
+            if heading {
+                in_group = true;
+                continue;
+            }
+            if block[0] == "  No files were changed." {
+                in_group = false;
+            }
+            if in_group {
+                for line in block {
+                    assert!(
+                        line.starts_with("    ") && !line.starts_with("     "),
+                        "source continuation escaped its group: {line:?}"
+                    );
+                }
             }
         }
     }

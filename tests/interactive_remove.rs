@@ -4,6 +4,7 @@ use std::fs;
 use std::path::Path;
 
 mod add_pty_support;
+mod diagnostic_style_support;
 use add_pty_support::{Settings, run};
 
 fn fixture(directory: &Path) {
@@ -45,6 +46,19 @@ fn prompt_free_plain_and_styled_remove_results_errors_and_help_at_review_widths(
                 format!("\n{prefix}Removed layers from app.\n\nRemoved (2):\n  ../absent\n  pub\n")
             );
             assert_eq!(output.raw.contains('\x1b'), environment.is_empty());
+            if environment.is_empty() {
+                let style = console::Style::new().force_styling(true);
+                assert!(
+                    output.raw.contains(&format!(
+                        "{} {}{}",
+                        diagnostic_style_support::authored_label("Removed"),
+                        style.clone().dim().apply_to("(2)"),
+                        diagnostic_style_support::authored_label(":")
+                    )),
+                    "{:?}",
+                    output.raw
+                );
+            }
             no_session(&output.plain());
             let output = run(
                 root.path(),
@@ -60,6 +74,7 @@ fn prompt_free_plain_and_styled_remove_results_errors_and_help_at_review_widths(
             assert!(output.plain().contains("No files were changed."));
             assert!(output.plain().starts_with('\n'));
             assert!(!output.plain().starts_with("\n\n"));
+            diagnostic_style_support::assert_compact_roles(&output.raw, environment.is_empty());
             no_session(&output.plain());
             for arguments in [vec!["remove", "-h"], vec!["remove", "--help"]] {
                 let output = run(
@@ -96,6 +111,59 @@ fn prompt_free_plain_and_styled_remove_results_errors_and_help_at_review_widths(
                 no_session(&output.plain());
                 assert!(!output.plain().contains("--answers"));
             }
+        }
+    }
+}
+
+#[test]
+fn invalid_answer_association_uses_spaced_neutral_labels_without_a_tip() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("layer.yaml");
+    let original =
+        "name: layer-b\ndependencies: [../layer-a]\nanswers:\n  layer-a:\n    variant: primary\n";
+    fs::write(&path, original).unwrap();
+    for width in [40, 80] {
+        for (environment, decorated) in [
+            (vec![], true),
+            (vec![("NO_COLOR", "1"), ("FORCE_COLOR", "1")], false),
+            (vec![("CLICOLOR", "0"), ("FORCE_COLOR", "1")], false),
+            (vec![("TERM", "dumb"), ("FORCE_COLOR", "1")], false),
+            (vec![("CI", "true"), ("FORCE_COLOR", "1")], false),
+        ] {
+            let output = run(
+                root.path(),
+                &["remove", "layer-a"],
+                Settings {
+                    width,
+                    environment: &environment,
+                    ..Settings::default()
+                },
+            );
+            output.evidence(&format!("remove-orphan-{width}-{environment:?}"));
+            assert_eq!(output.status.exit_code(), 1);
+            let plain = output.plain();
+            assert!(
+                plain.contains(
+                    "\n\n  Answer group: 'layer-a' at /answers/layer-a\n\n  Available answer keys: '../layer-a'\n\n  No files were changed.\n"
+                ),
+                "{plain:?}"
+            );
+            assert!(!plain.contains("Tip:"));
+            if decorated {
+                for label in ["Answer group:", "Available answer keys:"] {
+                    assert!(
+                        output
+                            .raw
+                            .contains(&format!("\x1b[1m\x1b[36m{label}\x1b[0m ")),
+                        "{:?}",
+                        output.raw
+                    );
+                }
+            } else {
+                assert!(!output.raw.contains('\x1b'), "{:?}", output.raw);
+            }
+            no_session(&plain);
+            assert_eq!(fs::read_to_string(&path).unwrap(), original);
         }
     }
 }

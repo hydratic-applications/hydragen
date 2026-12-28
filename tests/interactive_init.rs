@@ -14,6 +14,7 @@ use portable_pty::{
 };
 use serde_json::{Value, json};
 mod diagnostic_body_support;
+mod diagnostic_style_support;
 mod support;
 use support::tempdir;
 
@@ -2853,26 +2854,7 @@ fn terminal_version_stays_plain_and_argument_errors_use_shared_style_without_wri
                 let stderr = String::from_utf8_lossy(&session.stderr);
                 assert!(stderr.contains("\x1b[31m"), "{stderr:?}");
                 assert!(visible_text(&session.stderr).starts_with("\r\n✕ Error:"));
-                let mut syntax = false;
-                for line in stderr.lines().skip(2) {
-                    let plain = console::strip_ansi_codes(line);
-                    if plain.trim_start().starts_with("Usage:") {
-                        syntax = true;
-                    }
-                    if plain.trim().is_empty() {
-                        syntax = false;
-                    }
-                    if plain.trim_start().starts_with("Example:") {
-                        assert!(line.contains("\x1b[1m\x1b[36mExample:"), "{line:?}");
-                        assert!(!line.contains("\x1b[31m"), "{line:?}");
-                        continue;
-                    }
-                    if syntax {
-                        assert!(!line.contains("\x1b[31m"), "{line:?}");
-                    } else {
-                        assert!(!line.contains('\x1b'), "{line:?}");
-                    }
-                }
+                diagnostic_style_support::assert_compact_roles(&stderr, true);
                 assert!(visible_text(&session.stderr).contains("help"));
             }
             assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);

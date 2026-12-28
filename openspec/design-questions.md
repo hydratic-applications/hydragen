@@ -106,6 +106,18 @@ design everything upfront.
       initial always-prompt-free rule and is not implemented. See the
       [route decision](changes/guide-dependency-removal/design.md#select-the-route-before-project-access)
       and [selection design](changes/guide-dependency-removal/design.md#make-selection-deliberate-and-native).
+    - **Agreed operation-specific validation policy (not implemented):** Check
+      configuration, but warn and continue when the requested operation can be
+      completed safely without full validity; error and stop when its required
+      facts cannot be established. Do not silently discard data or guess ambiguous
+      answer ownership. Once a checking command exists, warnings should direct
+      developers to it; its name and interface remain undecided. This supersedes
+      blanket full-validity gating as a product rule, not the schema's definition
+      of valid content. Exact removal prerequisites, legacy answer cleanup,
+      preservation of invalid unrelated values and final-candidate checks need a
+      focused implementation design. See the
+      [product scenario](../FOUNDATIONS.md#repairing-configuration-without-unrelated-blockers)
+      and [guided-removal design boundary](changes/guide-dependency-removal/design.md#respect-the-operation-specific-validation-policy).
 3. **Files and tool dependency.** Are shared files committed into a consumer's
    repository, or created or linked by Hydragen when needed? What project layout
    does this require? Can collaborators and continuous integration (CI) build,
@@ -499,7 +511,19 @@ design everything upfront.
       new-error checklist require family-wide tests and wording review without
       changing operation or safety rules. See the
       [shared composition decision](changes/archive/2026-10-19-unify-cli-diagnostics/design.md#compose-structured-facts-once-at-the-cli-boundary)
-      and [new-error contract](changes/archive/2026-10-19-unify-cli-diagnostics/design.md#make-new-errors-join-the-same-contract).
+       and [new-error contract](changes/archive/2026-10-19-unify-cli-diagnostics/design.md#make-new-errors-join-the-same-contract).
+    - **Implemented diagnostic hierarchy refinement:**
+      Application-owned context, choice, recovery and source-role labels share
+      help's neutral bold-cyan palette; escaped values and ordinary prose remain
+      normal. Explicit related rows/blocks govern spacing, and structured roles
+      must survive actual error and warning delivery. Compact result section
+      headings share the palette with dim counts; native controls and opaque
+      payloads retain their own boundaries. The audit and regression guard must
+      cover all production families, not just the reported answer-group error.
+      See the [shared label decision](changes/unify-diagnostic-context-presentation/design.md#2-share-one-authored-label-palette-not-one-layout-for-every-output)
+      and [audit closure contract](changes/unify-diagnostic-context-presentation/design.md#7-require-a-closed-audit-disposition-and-a-durable-regression-guard).
+      Stable and Rust 1.89.0 full suites each passed 1,017 tests with one existing
+      ignored test; see the [verification and limitations](changes/unify-diagnostic-context-presentation/verification.md).
     - **Approved review reporting clarification:** Completion write/flush errors
       returned by the established fallible path remain fatal and retain the actual
       created, updated or unchanged state. Warning/error diagnostic delivery stays

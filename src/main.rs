@@ -151,13 +151,10 @@ fn main() -> ExitCode {
             if !interaction::is_reported_cancellation(error.as_ref()) {
                 let mut stderr = io::stderr().lock();
                 let _ = invocation.begin(&mut stderr).and_then(|()| {
-                    writeln!(
+                    write!(
                         stderr,
                         "{}",
-                        presentation.diagnostic(
-                            presentation::Severity::Error,
-                            &diagnostics::error_message(error.as_ref())
-                        )
+                        diagnostics::render_error(error.as_ref(), presentation)
                     )
                 });
             }

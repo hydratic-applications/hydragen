@@ -102,12 +102,23 @@ impl std::error::Error for AddCommandError {
     }
 }
 
+#[cfg(test)]
 pub fn error_message(error: &(dyn std::error::Error + 'static)) -> String {
     operations::diagnostic(error).body()
 }
 
+/// Keep roles intact through the terminal boundary; Display/body is plain only.
+pub fn render_error(
+    error: &(dyn std::error::Error + 'static),
+    presentation: Presentation,
+) -> String {
+    operations::diagnostic(error).render(presentation)
+}
+
 /// Shared by init and future layer manifest readers, before refusing or loading a candidate.
-fn duplicate_warning(discovery: &LayerManifestDiscovery) -> Option<String> {
+fn duplicate_warning(
+    discovery: &LayerManifestDiscovery,
+) -> Option<crate::diagnostic_body::Diagnostic> {
     if !discovery.has_duplicates() {
         return None;
     }
@@ -130,7 +141,7 @@ fn duplicate_warning(discovery: &LayerManifestDiscovery) -> Option<String> {
         .push(format!("{selected} takes priority (priority: {priority})."));
     model.correction =
         Some("Layer manifests are not merged; keep only the intended layer manifest.".into());
-    Some(model.body())
+    Some(model)
 }
 
 pub fn warn_duplicates(
@@ -144,7 +155,9 @@ pub fn warn_duplicates(
     }
 }
 
-fn observation_warning(created: &CreatedLayerManifest) -> Option<String> {
+fn observation_warning(
+    created: &CreatedLayerManifest,
+) -> Option<crate::diagnostic_body::Diagnostic> {
     match &created.observation {
         Ok(discovery) => duplicate_warning(discovery),
         Err(error) => {
@@ -169,7 +182,7 @@ fn observation_warning(created: &CreatedLayerManifest) -> Option<String> {
             } else {
                 Some("Inspect the reported paths and resolve the duplicate-checking failure; the layer manifest was already created.".into())
             };
-            Some(model.body())
+            Some(model)
         }
     }
 }
@@ -179,22 +192,43 @@ pub fn report_observation(
     presentation: Presentation,
     invocation: &crate::presentation::InvocationOutput,
 ) {
+    report_observation_to(created, presentation, invocation, &mut io::stderr().lock());
+}
+
+/// The production stderr boundary, with an injected writer for bounded delivery
+/// tests. It neither re-observes the filesystem nor changes creation state.
+fn report_observation_to(
+    created: &CreatedLayerManifest,
+    presentation: Presentation,
+    invocation: &crate::presentation::InvocationOutput,
+    stderr: &mut impl Write,
+) {
     if let Some(warning) = observation_warning(created) {
-        report_warning(&warning, presentation, invocation);
+        report_warning_to(&warning, presentation, invocation, stderr);
     }
 }
 
 fn report_warning(
-    warning: &str,
+    warning: &crate::diagnostic_body::Diagnostic,
     presentation: Presentation,
     invocation: &crate::presentation::InvocationOutput,
 ) {
-    let mut stderr = io::stderr().lock();
-    let _ = invocation.begin(&mut stderr).and_then(|()| {
-        writeln!(
+    report_warning_to(warning, presentation, invocation, &mut io::stderr().lock());
+}
+
+fn report_warning_to(
+    warning: &crate::diagnostic_body::Diagnostic,
+    presentation: Presentation,
+    invocation: &crate::presentation::InvocationOutput,
+    stderr: &mut impl Write,
+) {
+    // Warning delivery is deliberately best effort, including a failed opening
+    // gap. Do not convert a completed creation into failure or retry its prefix.
+    let _ = invocation.begin(stderr).and_then(|()| {
+        write!(
             stderr,
             "{}",
-            presentation.diagnostic(Severity::Warning, warning)
+            warning.render_severity(presentation, Severity::Warning)
         )
     });
 }
@@ -204,6 +238,242 @@ mod tests {
     use super::*;
     use hydragen::{InitCreationError, InitError};
     use std::fs;
+
+    fn failed_observation(path: PathBuf) -> CreatedLayerManifest {
+        use hydragen::layer_manifest::schema;
+        CreatedLayerManifest {
+            path: path.clone(),
+            observation: Err(hydragen::LayerManifestError::Metadata {
+                path,
+                source: hydragen::MetadataError::Schema(schema::Error::Setup {
+                    message: "配置\\literal\x1b[2J\nsetup".into(),
+                    detail: Some(Box::new(schema::Violation {
+                        instance_path: "/name\nfield".into(),
+                        keyword: "type".into(),
+                        schema_path: "/$defs/name/type".into(),
+                        message: "opaque\x1b[2J\nconstraint".into(),
+                        kind: schema::ViolationKind::Other,
+                    })),
+                }),
+            }),
+        }
+    }
+
+    #[test]
+    fn failed_observation_delivery_keeps_roles_blocks_stderr_and_one_shared_opening_gap() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("layer.yaml");
+        let bytes = b"name: app\n";
+        fs::write(&path, bytes).unwrap();
+        let created = failed_observation(path.clone());
+        for decorated in [false, true] {
+            for stdout_first in [false, true] {
+                let presentation = Presentation {
+                    decorated,
+                    basic: false,
+                };
+                let invocation = crate::presentation::InvocationOutput::new(true);
+                let mut stdout = Vec::new();
+                if stdout_first {
+                    invocation.begin(&mut stdout).unwrap();
+                    writeln!(stdout, "Layer initialised.").unwrap();
+                }
+                let before_warning = stdout.clone();
+                let mut stderr = Vec::new();
+                report_observation_to(&created, presentation, &invocation, &mut stderr);
+                assert_eq!(
+                    stdout, before_warning,
+                    "warnings use only their stderr writer"
+                );
+                let delivered = String::from_utf8(stderr).unwrap();
+                assert_eq!(delivered.starts_with('\n'), !stdout_first);
+                let delivered = delivered.strip_prefix('\n').unwrap_or(&delivered);
+                let plain = console::strip_ansi_codes(delivered);
+                let prefix = if decorated {
+                    "▲ Warning:"
+                } else {
+                    "Warning:"
+                };
+                assert!(plain.starts_with(prefix));
+                assert_eq!(plain.matches("Warning:").count(), 1);
+                assert!(plain.contains("was created, but duplicate checking failed."));
+                assert!(plain.contains(
+                    "\n\n  Details: 配置\\literal\\x1b[2J\\nsetup\n\n  Field: /name\\nfield\n  Constraint: (type): opaque\\x1b[2J\\nconstraint\n\n  Schema rule: '/$defs/name/type'\n\n  Tip:"
+                ), "{plain}");
+                let mut previous = 0;
+                for label in [
+                    "Layer manifest:",
+                    "Details:",
+                    "Field:",
+                    "Constraint:",
+                    "Schema rule:",
+                    "Tip:",
+                ] {
+                    let at = plain.find(label).unwrap();
+                    assert!(at > previous, "{plain}");
+                    previous = at;
+                    if decorated {
+                        assert!(delivered.contains(&crate::help::diagnostic_label(label, true)));
+                    }
+                }
+                assert!(!plain.contains("No files were changed"));
+                assert!(!plain.contains("\n\n\n"));
+                assert!(
+                    plain
+                        .lines()
+                        .all(|line| line.is_empty() || !line.chars().all(char::is_whitespace))
+                );
+                assert!(!delivered.contains("\x1b[2J"));
+                crate::diagnostic_body::assert_neutral_supporting(delivered);
+                invocation.begin(&mut stdout).unwrap();
+                writeln!(stdout, "Completion remains successful.").unwrap();
+                let stdout = String::from_utf8(stdout).unwrap();
+                assert!(!stdout.contains("Warning:"));
+                assert_eq!(stdout.starts_with('\n'), stdout_first);
+                assert!(!stdout.contains("\n\n"));
+                assert_eq!(created.path, path);
+                assert!(created.observation.is_err());
+                assert_eq!(fs::read(&path).unwrap(), bytes);
+            }
+        }
+    }
+
+    #[test]
+    fn failed_observation_delivery_is_best_effort_even_when_gap_or_body_writes_fail() {
+        struct FailingStderr {
+            budget: usize,
+            bytes: Vec<u8>,
+            calls: usize,
+        }
+        impl Write for FailingStderr {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.calls += 1;
+                if self.budget == 0 {
+                    return Err(io::ErrorKind::BrokenPipe.into());
+                }
+                let count = self.budget.min(bytes.len());
+                self.bytes.extend_from_slice(&bytes[..count]);
+                self.budget -= count;
+                Ok(count)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                panic!("warning delivery must not add a flush or recovery probe");
+            }
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("layer.yaml");
+        fs::write(&path, b"name: app\n").unwrap();
+        let created = failed_observation(path.clone());
+        for budget in [0, 1, 40] {
+            let invocation = crate::presentation::InvocationOutput::new(true);
+            let mut stderr = FailingStderr {
+                budget,
+                bytes: Vec::new(),
+                calls: 0,
+            };
+            // The actual report boundary returns (), not an error that could
+            // change the completed operation's status.
+            report_observation_to(
+                &created,
+                Presentation {
+                    decorated: true,
+                    basic: false,
+                },
+                &invocation,
+                &mut stderr,
+            );
+            assert!(stderr.calls > 0);
+            assert_eq!(stderr.bytes.len(), budget);
+            let mut stdout = Vec::new();
+            invocation.begin(&mut stdout).unwrap();
+            writeln!(stdout, "Completion remains successful.").unwrap();
+            assert_eq!(
+                stdout, b"Completion remains successful.\n",
+                "a failed warning attempt still owns the opening gap"
+            );
+            assert_eq!(created.path, path);
+            assert!(created.observation.is_err());
+            assert_eq!(fs::read(&path).unwrap(), b"name: app\n");
+        }
+    }
+
+    #[test]
+    fn terminal_error_delivery_retains_authored_roles_and_plain_display_is_unstyled() {
+        let error = AuthorInputError::Conflict {
+            flag: "--author-email",
+            field: "author.email",
+        };
+        let presentation = Presentation {
+            decorated: true,
+            basic: false,
+        };
+        let styled = render_error(&error, presentation);
+        let label = crate::help::diagnostic_label("Field:", true);
+        assert!(styled.contains(&format!("{label} author.email\n\n")));
+        assert!(styled.contains(&crate::help::diagnostic_label("Tip:", true)));
+        assert!(!styled.contains("\x1b[36mauthor.email"));
+        assert_eq!(
+            console::strip_ansi_codes(&styled),
+            format!(
+                "✕ {}",
+                render_error(
+                    &error,
+                    Presentation {
+                        decorated: false,
+                        basic: false
+                    }
+                )
+            )
+        );
+        assert!(!error.to_string().contains('\x1b'));
+        assert_eq!(styled.matches("No files were changed.").count(), 1);
+        crate::diagnostic_body::assert_neutral_supporting(&styled);
+    }
+
+    #[test]
+    fn structured_observation_warning_keeps_neutral_context_and_completed_write_state() {
+        let raw = "配置\\literal\x1b[2J\n\u{202e}";
+        let created = CreatedLayerManifest {
+            path: "/app/layer.yaml".into(),
+            observation: Err(hydragen::LayerManifestError::Io {
+                action: "inspect layer manifest path",
+                path: "/app/layer.yaml".into(),
+                source: io::Error::other(raw),
+            }),
+        };
+        let model = observation_warning(&created).unwrap();
+        let styled = model.render_severity(
+            Presentation {
+                decorated: true,
+                basic: false,
+            },
+            Severity::Warning,
+        );
+        assert!(styled.starts_with("\x1b[33m▲ Warning:"));
+        assert!(styled.contains(&format!(
+            "{} {}",
+            crate::help::diagnostic_label("Cause:", true),
+            display(raw)
+        )));
+        assert!(styled.contains(&crate::help::diagnostic_label("Tip:", true)));
+        assert!(!styled.contains("\x1b[2J"));
+        assert_eq!(
+            console::strip_ansi_codes(&styled),
+            format!(
+                "▲ {}",
+                model.render_severity(
+                    Presentation {
+                        decorated: false,
+                        basic: false
+                    },
+                    Severity::Warning
+                )
+            )
+        );
+        assert!(styled.contains("was created"));
+        assert!(!styled.contains("No files were changed"));
+        crate::diagnostic_body::assert_neutral_supporting(&styled);
+    }
 
     fn verification(failure: hydragen::dependencies::AddFailure) -> AddCommandError {
         AddCommandError::Verification {
@@ -424,7 +694,7 @@ mod tests {
                 ),
             }),
         };
-        let warning = observation_warning(&created).unwrap();
+        let warning = observation_warning(&created).unwrap().body();
         assert!(warning.starts_with("Layer manifest '/app/layer.yaml' was created"));
         assert!(warning.contains("Internal layer manifest schema error."));
         assert!(warning.contains("changing valid input will not resolve it"));
@@ -601,7 +871,7 @@ mod tests {
                 source: io::Error::other(raw.to_owned()),
             }),
         };
-        let warning = observation_warning(&created).unwrap();
+        let warning = observation_warning(&created).unwrap().body();
         assert_eq!(warning.matches(escaped).count(), 3, "{warning:?}");
         assert!(warning.contains("\n\n"), "{warning:?}");
         assert!(warning.contains("Tip:"), "{warning:?}");
@@ -671,7 +941,7 @@ mod tests {
         fs::write(directory.path().join("layer.json"), "{}").unwrap();
         fs::write(directory.path().join("layer.yaml"), "[").unwrap();
         let discovery = hydragen::discover(directory.path()).unwrap();
-        let warning = duplicate_warning(&discovery).unwrap();
+        let warning = duplicate_warning(&discovery).unwrap().body();
         let error = discovery.load().unwrap_err();
         let output = format!(
             "{}\nError: {error}\n",
@@ -712,7 +982,7 @@ mod tests {
                 source: io::ErrorKind::PermissionDenied.into(),
             }),
         };
-        let warning = observation_warning(&created).unwrap();
+        let warning = observation_warning(&created).unwrap().body();
         assert!(warning.contains("Layer manifest '/project/layer.jsonc' was created"));
         assert!(warning.contains("duplicate checking failed"));
         assert!(!warning.contains("No files were changed"));
@@ -727,7 +997,7 @@ mod tests {
                 directory: "/project".into(),
             }),
         };
-        let warning = observation_warning(&created).unwrap();
+        let warning = observation_warning(&created).unwrap().body();
         assert!(warning.contains("was created, but duplicate checking failed."));
         assert!(warning.contains("No layer manifest found in '/project'."));
         assert!(warning.contains("Inspect the reported paths"));
@@ -768,7 +1038,7 @@ mod tests {
                 created_format,
             )
             .unwrap();
-            let warning = observation_warning(&created).unwrap();
+            let warning = observation_warning(&created).unwrap().body();
             assert!(warning.contains("layer.yaml, layer.json."));
             assert!(warning.contains("layer.yaml takes priority"));
             assert_eq!(warning.matches("Multiple layer manifests found").count(), 1);

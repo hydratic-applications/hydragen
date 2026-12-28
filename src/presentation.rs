@@ -189,12 +189,12 @@ impl Presentation {
             );
         }
         let mut output = format!(
-            "{}{}{}\n\n{} {}:",
+            "{}{}{}\n\n{}{}",
             green.apply_to(format!("{prefix}layers from ")),
             green.clone().bold().apply_to(destination),
             green.apply_to("."),
-            self.style().bold().apply_to("Removed"),
-            self.style().dim().apply_to(format!("({})", labels.len()))
+            crate::help::diagnostic_counted_label("Removed", labels.len(), self.decorated),
+            crate::help::diagnostic_label(":", self.decorated)
         );
         for label in labels {
             output.push_str("\n  ");
@@ -268,7 +268,7 @@ impl Presentation {
             self.add_group(&mut output, "Already present", &names);
             output
         } else {
-            // Actual dependency additions already use the green legacy layout.
+            // Actual dependency additions retain their green status headline.
             self.add_success(plan).trim_end_matches('\n').to_owned()
         };
         self.add_group(&mut output, "Answers saved", &saved);
@@ -276,14 +276,13 @@ impl Presentation {
         output
     }
 
-    fn add_group(self, output: &mut String, label: &str, names: &[&str]) {
+    fn add_group(self, output: &mut String, label: &'static str, names: &[&str]) {
         if names.is_empty() {
             return;
         }
         output.push_str(&format!(
-            "\n\n{} {}",
-            self.style().bold().apply_to(label),
-            self.style().dim().apply_to(format!("({})", names.len()))
+            "\n\n{}",
+            crate::help::diagnostic_counted_label(label, names.len(), self.decorated)
         ));
         for name in names {
             output.push_str("\n  ");
@@ -352,9 +351,8 @@ impl Presentation {
                 continue;
             }
             output.push_str(&format!(
-                "\n\n{} {}",
-                self.style().bold().apply_to(label),
-                self.style().dim().apply_to(format!("({})", entries.len()))
+                "\n\n{}",
+                crate::help::diagnostic_counted_label(label, entries.len(), self.decorated)
             ));
             for entry in entries {
                 output.push_str("\n  ");
@@ -635,9 +633,8 @@ mod tests {
                 let count = format!("({})", entries.len());
                 plain.push_str(&format!("\n\n{label} {count}"));
                 styled.push_str(&format!(
-                    "\n\n{} {}",
-                    style.clone().bold().apply_to(label),
-                    style.clone().dim().apply_to(count)
+                    "\n\n{}",
+                    crate::help::diagnostic_counted_label(label, entries.len(), true)
                 ));
                 for name in entries {
                     plain.push_str(&format!("\n  {name}"));

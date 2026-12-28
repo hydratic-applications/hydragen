@@ -64,7 +64,7 @@ pub(super) fn diagnostic(error: &(dyn Error + 'static)) -> Diagnostic {
         return diagnostic(source);
     }
     let mut model = Diagnostic::new("Could not complete the command.");
-    model.details.push(format!("Cause: {}", display(error)));
+    model.details.field("Cause:", display(error).to_string());
     model.correction =
         Some("Check the reported cause before retrying. Report this error if it persists.".into());
     model
@@ -84,7 +84,7 @@ pub(super) fn author_input(error: &AuthorInputError) -> Diagnostic {
                     .push("The value must contain at least one non-whitespace character.".into());
                 model
                     .details
-                    .push(format!("Field: {}", display(&violation.instance_path)));
+                    .field("Field:", display(&violation.instance_path).to_string());
             } else {
                 schema_details(source, &mut model);
             }
@@ -108,7 +108,7 @@ pub(super) fn author_input(error: &AuthorInputError) -> Diagnostic {
         AuthorInputError::Conflict { flag, field } => {
             let mut model =
                 Diagnostic::new(format!("Conflicting values in '--author' and '{flag}'."));
-            model.details.push(format!("Field: {}", display(field)));
+            model.details.field("Field:", display(field).to_string());
             model.correction = Some(format!(
                 "Supply the same contact in both flags, or omit '{flag}' to use the shorthand contact."
             ));
@@ -120,7 +120,7 @@ pub(super) fn author_input(error: &AuthorInputError) -> Diagnostic {
 
 pub(super) fn current_directory(source: &io::Error) -> Diagnostic {
     let mut model = Diagnostic::new("Could not determine the current directory.");
-    model.details.push(format!("Cause: {}", display(source)));
+    model.details.field("Cause:", display(source).to_string());
     model.correction = Some("Check that the working directory still exists and is accessible, then run the command from an accessible directory.".into());
     unchanged(model)
 }
@@ -199,14 +199,14 @@ pub(super) fn io_context(error: &CliIoError) -> Diagnostic {
                 return model;
             }
             let mut model = Diagnostic::new("Could not collect initialisation input.");
-            model.details.push(format!("Cause: {}", display(source)));
+            model.details.field("Cause:", display(source).to_string());
             model.correction = Some("Check the terminal and input stream, or supply input flags to run without questions.".into());
             unchanged(model)
         }
         CliIoError::CancellationFeedback { source } => {
             let mut model =
                 Diagnostic::new("Initialisation was cancelled, but cancellation feedback failed.");
-            model.details.push(format!("Cause: {}", display(source)));
+            model.details.field("Cause:", display(source).to_string());
             model.correction =
                 Some("Check the terminal output destination before retrying.".into());
             unchanged(model)
@@ -218,14 +218,14 @@ pub(super) fn io_context(error: &CliIoError) -> Diagnostic {
                 return diagnostic(inner);
             }
             let mut model = Diagnostic::new("Could not collect layer answers.");
-            model.details.push(format!("Cause: {}", display(source)));
+            model.details.field("Cause:", display(source).to_string());
             model.correction = Some("Check the terminal and input stream, or supply a complete strict-JSON map with --answers VALUE.".into());
             unchanged(model)
         }
         CliIoError::AddCancellationFeedback { source } => {
             let mut model =
                 Diagnostic::new("Layer addition was cancelled, but cancellation feedback failed.");
-            model.details.push(format!("Cause: {}", display(source)));
+            model.details.field("Cause:", display(source).to_string());
             model.correction =
                 Some("Check the terminal output destination before retrying.".into());
             unchanged(model)
@@ -241,7 +241,7 @@ pub(super) fn io_context(error: &CliIoError) -> Diagnostic {
                     "Could not deliver initialisation terminal feedback."
                 }
             });
-            model.details.push(format!("Cause: {}", display(source)));
+            model.details.field("Cause:", display(source).to_string());
             model.correction =
                 Some("Check the output destination before running the command again.".into());
             model.state = Some(format!(
@@ -268,7 +268,7 @@ fn schema_error(error: &schema::Error) -> Diagnostic {
             _ => None,
         };
         if let Some(flag) = flag {
-            model.details.insert(0, format!("Input flag: {flag}"));
+            model.details.prepend_field("Input flag:", flag);
         }
     }
     model
@@ -332,7 +332,7 @@ pub(super) fn init(error: &InitError) -> Diagnostic {
         } => io_failure(action, path, source),
         InitError::Serialization(source) => {
             let mut model = Diagnostic::new("Could not serialise layer metadata.");
-            model.details.push(format!("Cause: {}", display(source)));
+            model.details.field("Cause:", display(source).to_string());
             model.correction = Some("Report this metadata-encoding error before retrying.".into());
             model
         }
@@ -373,7 +373,7 @@ fn encoding(error: &EncodeError) -> Diagnostic {
         EncodeError::Serialization { format, message } => {
             let mut model =
                 Diagnostic::new(format!("Could not serialise {format} layer metadata."));
-            model.details.push(format!("Cause: {}", display(message)));
+            model.details.field("Cause:", display(message).to_string());
             model.correction = Some("Report this metadata-encoding error before retrying.".into());
             model
         }
@@ -386,7 +386,7 @@ pub(super) fn io_failure(action: &str, path: &Path, source: &io::Error) -> Diagn
         display(action),
         display(path.display())
     ));
-    model.details.push(format!("Cause: {}", display(source)));
+    model.details.field("Cause:", display(source).to_string());
     model.correction = Some(match source.kind() {
         io::ErrorKind::NotFound => "Check that the reported path and its parent directories exist and are accessible.",
         io::ErrorKind::PermissionDenied => "Check access permissions for the reported path and its parent directories before retrying.",
@@ -437,7 +437,9 @@ pub(super) fn load(error: &LayerManifestError) -> Diagnostic {
                 "Could not decode {format} layer manifest '{}'.",
                 display(path.display())
             ));
-            model.details.push(format!("Details: {}", display(message)));
+            model
+                .details
+                .field("Details:", display(message).to_string());
             model.correction = Some(format!(
                 "Correct the {format} syntax in the selected layer manifest; lower-priority files and parent layers are not fallbacks."
             ));
@@ -489,7 +491,7 @@ pub(super) fn add(error: &AddCommandError) -> Diagnostic {
             });
             model
                 .details
-                .push(format!("Completion output failed: {}", display(source)));
+                .field("Completion output failed:", display(source).to_string());
             model.correction =
                 Some("Check the output destination before running the command again.".into());
             model.state = Some(match state {
@@ -513,7 +515,7 @@ pub(super) fn edit(error: &hydragen::layer_manifest::edit::EditError) -> Diagnos
                 "Could not safely edit {format} layer manifest '{}'.",
                 display(path.display())
             ));
-            model.details.push(format!("Details: {}", display(reason)));
+            model.details.field("Details:", display(reason).to_string());
             model.correction = Some("Adjust the value or source construct identified above without changing its intended meaning.".into());
             model
         }
@@ -556,7 +558,7 @@ pub(super) fn edit(error: &hydragen::layer_manifest::edit::EditError) -> Diagnos
                 "Refused unsafe edit to {format} layer manifest '{}'.",
                 display(path.display())
             ));
-            model.details.push(format!("Details: {}", display(reason)));
+            model.details.field("Details:", display(reason).to_string());
             model.correction = Some(
                 "Report this edit-safety failure; the original layer manifest has been retained."
                     .into(),
@@ -580,25 +582,29 @@ pub(super) fn replacement_parts(
         "Could not {operation} at '{}'.",
         display(path.display())
     ));
-    model.details.push(format!("Cause: {}", display(source)));
+    model.details.field("Cause:", display(source).to_string());
     if let Some(cleanup) = cleanup {
-        model.details.push(match staging {
-            Some(path) => format!(
+        match staging {
+            Some(path) => model.details.push(format!(
                 "Could not remove staging file '{}': {}",
                 display(path.display()),
                 display(cleanup)
-            ),
-            None => format!("Staging-file cleanup failed: {}", display(cleanup)),
-        });
+            )),
+            None => {
+                model
+                    .details
+                    .field("Staging-file cleanup failed:", display(cleanup).to_string());
+            }
+        }
         model.correction = Some("Inspect the reported staging path before removing anything, then resolve the cleanup failure before retrying.".into());
     } else {
         if let Some(staging) = staging
             && staging != path
         {
-            model.details.push(format!(
-                "Staging file: '{}' (cleanup completed).",
-                display(staging.display())
-            ));
+            model.details.field(
+                "Staging file:",
+                format!("'{}' (cleanup completed).", display(staging.display())),
+            );
         }
         model.correction = Some(match operation {
             hydragen::replacement::ReplaceLayerManifestOperation::InspectTarget => "Check that the selected layer manifest exists, is accessible and is a regular file rather than a symlink.",
@@ -655,7 +661,7 @@ mod tests {
             basic: false,
         });
         assert_eq!(console::strip_ansi_codes(&styled), format!("✕ {plain}"));
-        assert!(styled.lines().skip(1).all(|line| !line.contains('\x1b')));
+        crate::diagnostic_body::assert_neutral_supporting(&styled);
     }
 
     fn violation() -> schema::Violation {
@@ -909,7 +915,7 @@ mod tests {
             assert_family(&model);
             let text = model.body();
             assert!(text.contains("Input flag: --name"));
-            assert!(text.contains("/name (pattern)"));
+            assert!(text.contains("Field: /name\nConstraint: (pattern):"));
             assert!(text.contains("Schema rule: '/$defs/layerNameSyntax/pattern'"));
             for raw in ["does not match", "^(?:", "[a-z0-9", "optionally as"] {
                 assert!(!text.contains(raw), "{text}");
@@ -1031,7 +1037,7 @@ mod tests {
         let body = model.body();
         for fact in [
             "Input flag: --author",
-            "/author (pattern)",
+            "Field: /author\nConstraint: (pattern):",
             "/future/pattern",
             &display(RAW).to_string(),
         ] {

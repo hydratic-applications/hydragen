@@ -52,6 +52,24 @@ Alternative: make missing arguments an operational error after loading. Rejected
 automation currently gets a usage failure without filesystem side effects, and
 there is no reason for guided convenience to weaken that boundary.
 
+### Respect the operation-specific validation policy
+
+The subsequent agreed product rule distinguishes checking configuration from
+requiring full validity for an operation. Warn and proceed when the requested
+operation is safe despite configuration issues; stop when its prerequisites
+cannot be established. Once a checking command exists, warnings should point to
+it, without choosing or advertising an unimplemented command now.
+
+The preparation and specification below were written against the current
+full-validity removal baseline. They do not yet implement this refinement.
+Before using them to implement guided removal, reconcile its shared preparation
+with a focused operation-specific validation design: define which findings block
+selection or cleanup, how unrelated invalid values survive canonical replacement,
+and how ambiguous legacy answer groups are handled without guessing. Do not
+silently bypass existing gates or treat full validity as a permanent prerequisite
+merely because the current loader requires it. This affects explicit removal too,
+not just the picker; it must remain one shared policy.
+
 ### Prepare choices from the destination only
 
 Refactor removal's existing current-layer preparation into a reusable read-only
@@ -166,7 +184,9 @@ stored data, but cannot restore answers already explicitly removed.
 
 ## Open Questions
 
-No product decision blocks this bounded increment. Source-name enrichment,
+Operation-specific validation is now an agreed product direction. Its concrete
+removal prerequisites and legacy-answer cleanup need a focused design before
+reconciling the earlier full-validity requirements in this proposal. Source-name enrichment,
 search/filter controls, remembered choices, and concurrent-edit safeguards remain
 outside scope. Exact native multi-select configuration and suitable small shared
 helpers must be checked against the installed cliclack version during implementation.

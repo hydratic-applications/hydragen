@@ -6,6 +6,7 @@ use std::path::Path;
 
 mod add_pty_support;
 use add_pty_support::{Output, Settings, run, run_os};
+mod diagnostic_style_support;
 mod usage_body_support;
 use usage_body_support::{CASES, assert_body, assert_case};
 mod help_output_support;
@@ -35,40 +36,7 @@ fn assert_styled_failure(output: &Output) {
         "{:?}",
         output.raw
     );
-    let mut usage = false;
-    for line in output.raw.lines().skip(2) {
-        let plain = console::strip_ansi_codes(line);
-        if plain.trim_start().starts_with("Usage:") {
-            usage = true;
-        }
-        if plain.trim().is_empty() {
-            usage = false;
-        }
-        if let Some(example) = plain.trim_start().strip_prefix("Example: ") {
-            usage = false;
-            assert!(
-                line.contains(&format!("\x1b[1m{example}")),
-                "example command is not bold: {line:?}"
-            );
-            assert!(
-                line.contains("\x1b[1m\x1b[36mExample:"),
-                "example label does not share the usage palette: {line:?}"
-            );
-            assert!(!line.contains("\x1b[31m"), "{line:?}");
-            continue;
-        }
-        if usage {
-            assert!(
-                !line.contains("\x1b[31m"),
-                "severity leaked into syntax: {line:?}"
-            );
-        } else {
-            assert!(
-                !line.contains('\x1b'),
-                "ordinary supporting text is styled: {line:?}"
-            );
-        }
-    }
+    diagnostic_style_support::assert_compact_roles(&output.raw, true);
     assert_no_session(&plain);
     assert_body(&plain, None);
 }

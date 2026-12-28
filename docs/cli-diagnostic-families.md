@@ -1,0 +1,76 @@
+# CLI diagnostic family coverage
+
+This is the maintained presentation audit map. “Migrated” describes construction
+and delivery, not a claim that validation behavior changed. Existing blocking
+checks, source access, file-state rules and exit/stream policies remain unchanged.
+Test names below identify coverage to run; their presence is not a passing-run
+record. Record actual commands and results separately when validating a change.
+
+## Migrated application-owned families
+
+| Family and production location | Role and trust boundary | Coverage |
+| --- | --- | --- |
+| Metadata, decoding, schema setup and typed violations — `src/diagnostics/content.rs` | Static field/schema labels; escaped file, instance path, keyword, guidance and opaque cause. Related Field/Constraint rows stay adjacent; root location remains `<root>`. | `tests/add_diagnostics.rs`, `tests/operation_diagnostics.rs`, `tests/interactive_operation_diagnostics.rs`; content source units; `tests/interactive_diagnostic_roles.rs` |
+| Answer association — `content.rs` | Separate Answer group/Available answer keys blocks, retained location, no generic migration Tip. `AnswerKey` Display already escapes; do not escape twice. | `tests/add.rs`, `tests/interactive_remove.rs::invalid_answer_association_uses_spaced_neutral_labels_without_a_tip`, `tests/answer_associations.rs` |
+| Source question definitions — `src/diagnostics/questions.rs` | Origin/location, related Field/Constraint, conflicts, details, setup/resource facts and final useful Tip. Source schema owns validity, not presentation. | `tests/interactive_diagnostic_roles.rs`, question source units, `tests/questions_schema.rs` |
+| Saved/supplied answers and answer files/inline maps — `questions.rs` | Effective keys, saved/file/inline/collected locations, resource/limit/observed rows, presence/source-schema rules and causes are escaped values. Keep optional omission, saved nonreplacement and no-fallback correction facts. | `tests/interactive_questions.rs`, `tests/interactive_diagnostic_roles.rs`, `tests/answer_keys_collection.rs`, `tests/questions_optional.rs`; questions source units |
+| Add verification, bases and conflicts — `src/diagnostics/add_verification.rs` | Typed Source/Existing dependency/Current layer role, escaped identity, normal typed occurrence. Field/path/reason/conflict context precedes recovery; relative-base text remains prose. A conflicting source may deliberately be a plain heading used as a normal field value. | `tests/add_diagnostics.rs`, `tests/interactive_add.rs`, shared `tests/add_diagnostic_support` and `tests/diagnostic_body_support`; source units |
+| Remove selection and identity lookup — `src/diagnostics/removal.rs` | Typed Layer/Existing dependency/Current layer headings; numbered Matching declaration separates authored label/colon from normal number and escaped reference. Exact references need no source lookup. | `tests/remove_cli.rs`, `tests/interactive_remove.rs`, `tests/removal.rs`; removal source units |
+| Init metadata, flags, name suggestions and prerequisites — `src/diagnostics/operations.rs` | Field/input flag/cause labels; rejected names/components are not filesystem paths. Preserve occupied-target, cause-specific correction and schema-policy fallback. | `tests/init.rs`, `tests/operation_diagnostics.rs`, `tests/interactive_operation_diagnostics.rs`, `tests/author_metadata.rs`; operations source units |
+| Edit, encoding, replacement, staging and cleanup — `operations.rs`, `removal.rs` | Escaped details/cause/staging path/cleanup failure. Outer wrappers own recovery and truthful operation state; do not inherit a child's no-change claim. | operation fixtures and source-unit deterministic replacement/edit seams; `tests/questions_persistence_edit.rs`, `tests/remove_cli.rs` |
+| Completion/reporting — `operations.rs`, `removal.rs` | Completion failure is labelled; created/updated/unchanged state comes from typed flow. One truthful report state, no rollback or cancellation claim. | `tests/operation_diagnostics.rs`, `tests/interactive_operation_diagnostics.rs`, `tests/remove_cli.rs`, `tests/output_failure_support`; source units |
+| Known root/init/add/remove parser failures — `src/usage_errors/facts.rs` | Choices, commands, conflicts, required inputs and Tip use authored labels. Clap values/suggestions are escaped; usage/help comes only from verified command metadata. | `tests/usage_errors.rs`, `tests/interactive_usage_errors.rs`, init/add parser PTY cases; facts/catalog source units |
+| Unknown parser context/fallback — `src/usage_errors.rs` | Outer Arguments/Command/Value/Details/Cause/count/Tip labels are authored. Payload contents remain opaque even when they spell labels. Unknown ownership must not invent usage/examples. | usage source units, `tests/diagnostic_safety.rs`, parser hostile-value PTY cases |
+| Central Tip, explicit blocks and groups — `src/diagnostic_body.rs` | Ordered `Supporting` blocks and typed `Row`; related rows adjacent, distinct blocks exactly one literally empty line, all group continuation lines four-space indented. No independent fields bucket. | diagnostic-body source units; `tests/diagnostic_body_support`, `tests/diagnostic_style_support`; captured and PTY families |
+| Actual operational error delivery — `src/main.rs`, `src/diagnostics.rs` | Main calls `render_error`, retaining roles through final `Diagnostic::render`, not plain `.body()` followed by headline decoration. | actual CLI operation/add/remove/question PTY cases; `terminal_error_delivery_retains_authored_roles_and_plain_display_is_unstyled`; structural guard |
+| Duplicate discovery warning — `src/diagnostics.rs` | Yellow headline, normal priority prose, typed neutral Tip, deduplicated before dependent failure; stderr/best effort and one invocation gap remain. | `tests/interactive_add.rs::duplicate_warning_uses_shared_yellow_headline_once_before_red_errors`, duplicate-warning operation fixture, `tests/interactive_questions.rs` warning-first cases |
+| Failed post-creation observation warning — `diagnostics.rs` observation/warning delivery helpers | Same production composition, `render_severity`, invocation gap and best-effort writer logic. Escaped rich context and Tip retain roles without inheriting no-change state. | Source units `failed_observation_delivery_keeps_roles_blocks_stderr_and_one_shared_opening_gap` and `failed_observation_delivery_is_best_effort_even_when_gap_or_body_writes_fail` |
+| Compact result section headings — `src/presentation.rs`, `src/help.rs` counted-label helper | Added/Already present/Removed/Answers saved neutral bold cyan, typed dim count; Removed trailing colon separately accented. Item order/plain words/single-result severity emphasis unchanged. | `tests/interactive_add.rs` grouped results, `tests/interactive_remove.rs`, `tests/interactive_diagnostic_roles.rs::recorded_answer_result_heading_has_neutral_role_dim_count_and_normal_items`; presentation source units |
+
+The failed-observation tests inject a writer into the same production delivery
+path; they do **not** exercise OS stderr handle acquisition or a public CLI
+failed-observation process end to end. Their later completion output is simulated
+writer output, not actual command completion/exit. Duplicate-warning PTY/process
+tests independently cover real stderr/process routing, warning ordering and
+subsequent command outcomes. Keep these evidence boundaries explicit.
+
+## Already consistent and intentional boundaries
+
+| Disposition and location | Why retained; narrow boundary | Coverage |
+| --- | --- | --- |
+| Already consistent — help palette and usage/example syntax in `src/help.rs` | Same neutral hierarchy; native width-aware wrapping, bold trusted syntax and dim placeholders. Not a universal body renderer. Usage/Example stay adjacent. | `tests/interactive_usage_errors.rs`, `tests/help_output_support`, `tests/usage_body_support` |
+| Already consistent — severity/status headlines and invocation gates in `src/presentation.rs` | Red/yellow/green/blue semantics, single-result name emphasis, opening gap, CI/redirect/colour controls remain established. | presentation source units; operation/parser/init/add/remove/question PTY gates and opening tests |
+| Native — explicit help and version | Successful stdout, parser-first, help document layout; version unstyled. No diagnostic frame or footer migration. | `tests/interactive_usage_errors.rs` hostile-layer/help/version and redirect-mask tests |
+| Native — guided prompts, optional controls, rejection/cancellation in `src/interaction.rs` | Cliclack owns input/redraw/retry/Skip/completed rows. Do not replace controls or style their strings as compact fields. | `tests/interactive_init.rs`, `tests/interactive_questions.rs` required/optional/retry/Skip/cancel and no-early-write cases |
+| Native — dynamic headers/JSON-entry prose in `src/question_prompts.rs` | Source/question attribution is quiet native context, not a compact source heading. Preserve payloads and escaping. | question prompt source units; interactive question narrow/native frames |
+| Native — provenance and progress in `src/author_discovery`, interaction and author-wait code | Stable dim source summaries and native progress have their own supported hooks and resource/cancellation rules. Adjacent compact diagnostics still follow the shared model. | `tests/interactive_init.rs`, `tests/author_discovery_routes.rs`, source discovery/wait units |
+| Opaque — library `Display`, external parser/schema/I/O and unexpected causes | Keep escaped useful data, not inferred internal labels. An authored outer Field/Details/Cause label is **not** exempt. Plain Display and SourceHeading plain summary/value uses are legitimate. | `tests/diagnostic_safety.rs`, hostile parser/operation/source cases, source fallback units and guard synthetic adjacent-label cases |
+
+## Regression guard and review obligations
+
+`tests/diagnostic_style_support` replaces blanket supporting-ANSI bans with
+positive expected-role checks: neutral labels must be accented, while identities,
+numbers, data and ordinary prose must not acquire styles. Trusted syntax has a
+narrow separately checked palette. New fields need corresponding expectations.
+
+`tests/diagnostic_presentation_guard.rs` is an executable, bounded structural
+backstop. It checks production prose sinks in diagnostic adapters for new
+preformatted authored-label strings without depending on a fixed English label
+whitelist. It checks named production error/warning delivery boundaries, including
+writer-injection wrappers, against plain `.body()` flattening. Synthetic new labels
+and a delivery bypass must fail; nearby native controls or explicitly escaped
+opaque data must not exempt an adjacent application label. Static authored fields,
+ordinary prose and a plain source heading as a field value remain allowed.
+
+This focused token guard is not a full Rust parser or arbitrary data-flow proof.
+Review new modules/output paths, update its bounded scope and this matrix, and
+retain actual delivery tests. Do not broadly exempt whole files or permit all
+ANSI/colon-bearing strings. No guard, fixture, source or build script loads
+planning artifacts.
+
+Cross-family validation must retain normal/narrow terminal widths, plain/styled
+equivalence, hostile controls and label-like data, ordinary Unicode/backslashes,
+all redirect masks, CI, dumb terminals, explicit disables over force, and
+non-interactive styling. Preserve no-write, exact-reference/source-independent
+selection, alias handling, parser-first ordering, streams/exits, opening gaps,
+child cleanup and partial/completed-write state assertions.

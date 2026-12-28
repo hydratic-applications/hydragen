@@ -233,8 +233,8 @@ pub fn assert_body(text: &str, expected_scope: Option<Scope>) {
         }
     }
     assert!(
-        matches!(blocks.len(), 3 | 4),
-        "expected headline, optional details, usage/example, footer: {blocks:?}"
+        matches!(blocks.len(), 3..=5),
+        "expected headline, optional context and correction blocks, usage/example, footer: {blocks:?}"
     );
     let usage_block = &blocks[blocks.len() - 2];
     assert!(
@@ -262,13 +262,18 @@ pub fn assert_body(text: &str, expected_scope: Option<Scope>) {
             .count()
             <= 1
     );
-    if blocks.len() == 4 {
-        let mut saw_correction = false;
-        for line in &blocks[1] {
+    let mut saw_correction = false;
+    for block in &blocks[1..blocks.len() - 2] {
+        for line in block {
             assert!(!line.trim_start().starts_with("Usage:"));
             assert!(!line.trim_start().starts_with("Example:"));
             assert!(!line.contains("For more information,"));
             if line.trim_start().starts_with("Tip:") {
+                assert!(
+                    block[0].trim_start().starts_with("Tip:"),
+                    "correction must be a separate block: {text:?}"
+                );
+                assert!(!saw_correction, "duplicate correction block: {text:?}");
                 saw_correction = true;
             }
             if line.trim_start().starts_with("Possible values:")

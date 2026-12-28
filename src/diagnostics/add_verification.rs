@@ -10,7 +10,7 @@ use hydragen::diagnostic_text::display;
 use hydragen::layer_manifest::MetadataError;
 use hydragen::layer_manifest::{LayerManifestError, schema};
 
-use crate::diagnostic_body::{Diagnostic, SourceGroup};
+use crate::diagnostic_body::{Diagnostic, SourceGroup, SourceHeading};
 
 use super::content::{
     DECLARED_REFERENCE_CORRECTION, known_reference_rule, metadata_diagnostic, schema_details,
@@ -129,7 +129,7 @@ fn ambiguous_labels(failure: &AddFailure) -> HashSet<String> {
                     *index
                 }
             };
-            let label = unpositioned_label(origin);
+            let label = unpositioned_label(origin).plain();
             if let Some(first) = positions.get(&label) {
                 if *first != index {
                     ambiguous.insert(label);
@@ -142,26 +142,29 @@ fn ambiguous_labels(failure: &AddFailure) -> HashSet<String> {
     ambiguous
 }
 
-fn unpositioned_label(origin: &SourceOrigin) -> String {
+fn unpositioned_label(origin: &SourceOrigin) -> SourceHeading {
     match origin {
-        SourceOrigin::Current => "Current layer".into(),
-        SourceOrigin::Argument { reference, .. } => format!("Source '{}'", display(reference)),
-        SourceOrigin::Existing { reference, .. } => {
-            format!("Existing dependency '{}'", display(reference))
+        SourceOrigin::Current => SourceHeading::new("Current layer", None),
+        SourceOrigin::Argument { reference, .. } => {
+            SourceHeading::new("Source", Some(format!("'{}'", display(reference))))
         }
+        SourceOrigin::Existing { reference, .. } => SourceHeading::new(
+            "Existing dependency",
+            Some(format!("'{}'", display(reference))),
+        ),
     }
 }
 
-fn origin_label(origin: &SourceOrigin, ambiguous: &HashSet<String>) -> String {
+fn origin_label(origin: &SourceOrigin, ambiguous: &HashSet<String>) -> SourceHeading {
     let mut label = unpositioned_label(origin);
-    if ambiguous.contains(&label) {
+    if ambiguous.contains(&label.plain()) {
         match origin {
             SourceOrigin::Current => {}
             SourceOrigin::Argument { index, .. } => {
-                label.push_str(&format!(" (argument {})", index + 1))
+                label.occurrence = Some(("argument", index + 1))
             }
             SourceOrigin::Existing { index, .. } => {
-                label.push_str(&format!(" (declaration {})", index + 1))
+                label.occurrence = Some(("declaration", index + 1))
             }
         }
     }
@@ -346,7 +349,9 @@ pub(super) fn adapt(
                 "Cannot resolve this local path on this host.".into()
             };
             let mut model = Diagnostic::new(summary);
-            model.details.push(format!("Reason: {}.", display(reason)));
+            model
+                .details
+                .field("Reason:", format!("{}.", display(reason)));
             model.correction = Some("Supply an explicit native path without translating the stored reference. Literal home and environment-variable syntax is not expanded.".into());
             model
         }
@@ -384,12 +389,12 @@ pub(super) fn adapt(
             let mut model =
                 Diagnostic::new(format!("Layer name '{}' is already in use.", display(name)));
             if single {
-                model.details.push(origin_label(origin, labels));
+                model.details.source(origin_label(origin, labels));
             }
-            model.details.push(format!(
-                "Conflicting source: {}",
-                origin_label(previous, labels)
-            ));
+            model.details.field(
+                "Conflicting source:",
+                origin_label(previous, labels).plain(),
+            );
             if same_existing_directory {
                 model
                     .details
@@ -397,23 +402,23 @@ pub(super) fn adapt(
             } else {
                 if let Some(path) = previous_directory {
                     let label = match previous {
-                        SourceOrigin::Current => "Current layer path",
-                        SourceOrigin::Existing { .. } => "Existing source path",
-                        SourceOrigin::Argument { .. } => "Earlier source path",
+                        SourceOrigin::Current => "Current layer path:",
+                        SourceOrigin::Existing { .. } => "Existing source path:",
+                        SourceOrigin::Argument { .. } => "Earlier source path:",
                     };
                     model
                         .details
-                        .push(format!("{label}: {}", display(path.display())));
+                        .field(label, display(path.display()).to_string());
                 }
                 if let Some(path) = directory {
                     let label = if matches!(origin, SourceOrigin::Existing { .. }) {
-                        "Declared source path"
+                        "Declared source path:"
                     } else {
-                        "Requested source path"
+                        "Requested source path:"
                     };
                     model
                         .details
-                        .push(format!("{label}: {}", display(path.display())));
+                        .field(label, display(path.display()).to_string());
                 }
             }
             model.details.push(
@@ -443,14 +448,14 @@ pub(super) fn adapt(
         }
     };
     if single && needs_origin_context(error, origin, failure) {
-        model.details.insert(0, origin_label(origin, labels));
+        model.details.prepend_source(origin_label(origin, labels));
     }
     model
 }
 
 fn io_diagnostic(action: &str, path: &str, source: &io::Error, layer_manifest: bool) -> Diagnostic {
     let mut model = Diagnostic::new(format!("Could not {} '{path}'.", display(action)));
-    model.details.push(format!("Cause: {}", display(source)));
+    model.details.field("Cause:", display(source).to_string());
     model.correction = Some(match source.kind() {
         io::ErrorKind::NotFound => "Check that the path and its parent directories exist, and correct the reference if it points to a missing location.",
         io::ErrorKind::PermissionDenied => "Check access permissions for the path and its parent directories before retrying.",
@@ -512,7 +517,9 @@ fn layer_manifest(
                 "Could not decode {format} layer manifest '{}'.",
                 selected_path(path, origin, failure)
             ));
-            model.details.push(format!("Details: {}", display(message)));
+            model
+                .details
+                .field("Details:", display(message).to_string());
             model.correction = Some(format!(
                 "Correct the {format} syntax in the selected layer manifest. Lower-priority files and parent layers are not fallbacks."
             ));
@@ -597,7 +604,7 @@ mod tests {
             basic: false,
         });
         assert_eq!(console::strip_ansi_codes(&styled), format!("✕ {plain}"));
-        assert!(styled.lines().skip(1).all(|line| !line.contains('\x1b')));
+        crate::diagnostic_body::assert_neutral_supporting(&styled);
         assert!(
             plain.chars().all(|ch| !ch.is_control() || ch == '\n'),
             "{plain:?}"
@@ -633,7 +640,7 @@ mod tests {
         let model = diagnostic(&errors, Path::new("/work/app"));
         assert_family(&model);
         assert_eq!(model.summary, "Dependency checks failed (2 errors).");
-        assert_eq!(model.groups[0].label, r"Source 'C:\layer'");
+        assert_eq!(model.groups[0].label.plain(), r"Source 'C:\layer'");
         assert_eq!(
             model.groups[0].summary,
             "Cannot resolve this local path on this host."
@@ -641,6 +648,7 @@ mod tests {
         assert!(
             model.groups[0]
                 .details
+                .plain_blocks()
                 .iter()
                 .any(|detail| detail.contains("not native here"))
         );
@@ -658,7 +666,7 @@ mod tests {
                 .unwrap()
                 .contains("not expanded")
         );
-        assert_eq!(model.groups[1].label, "Source '../missing'");
+        assert_eq!(model.groups[1].label.plain(), "Source '../missing'");
         assert_eq!(model.body().matches("No files were changed.").count(), 1);
     }
 
@@ -682,7 +690,7 @@ mod tests {
             model
                 .groups
                 .iter()
-                .map(|group| group.label.as_str())
+                .map(|group| group.label.plain())
                 .collect::<Vec<_>>(),
             [
                 "Current layer",
@@ -699,7 +707,7 @@ mod tests {
         });
         assert!(
             text.contains(
-                "\n  Source '../same' (argument 1)\n    No layer manifest found.\n    Tip:"
+                "\n  Source '../same' (argument 1)\n    No layer manifest found.\n\n    Tip:"
             ),
             "{text}"
         );
@@ -714,8 +722,11 @@ mod tests {
             (argument(9, "../same"), missing()),
         ]);
         let model = diagnostic(&errors, Path::new("/work/app"));
-        assert_eq!(model.groups[0].label, "Existing dependency '../same'");
-        assert_eq!(model.groups[1].label, "Source '../same'");
+        assert_eq!(
+            model.groups[0].label.plain(),
+            "Existing dependency '../same'"
+        );
+        assert_eq!(model.groups[1].label.plain(), "Source '../same'");
         assert_family(&model);
     }
 
@@ -754,8 +765,14 @@ mod tests {
             (argument(1, r"../raw\npath"), missing()),
         ]);
         let model = diagnostic(&errors, Path::new("/work/app"));
-        assert_eq!(model.groups[0].label, r"Source '../raw\npath' (argument 1)");
-        assert_eq!(model.groups[1].label, r"Source '../raw\npath' (argument 2)");
+        assert_eq!(
+            model.groups[0].label.plain(),
+            r"Source '../raw\npath' (argument 1)"
+        );
+        assert_eq!(
+            model.groups[1].label.plain(),
+            r"Source '../raw\npath' (argument 2)"
+        );
         assert_family(&model);
     }
 
@@ -1231,10 +1248,10 @@ mod tests {
             let model = diagnostic(&errors, Path::new("/work/app/nested"));
             assert_family(&model);
             assert_eq!(
-                model.groups[0].label,
+                model.groups[0].label.plain(),
                 format!("Existing dependency '{escaped}'")
             );
-            assert_eq!(model.groups[1].label, format!("Source '{escaped}'"));
+            assert_eq!(model.groups[1].label.plain(), format!("Source '{escaped}'"));
             assert_eq!(
                 model.groups[0].correction.as_deref(),
                 Some(DECLARED_REFERENCE_CORRECTION)
@@ -1325,7 +1342,16 @@ mod tests {
                 argument(0, "input"),
                 DependencyError::Schema(schema::Error::Content(Box::new(violation.clone()))),
             );
-            assert!(text.contains(&violation.to_string()));
+            assert!(text.contains(&format!(
+                "Field: {}\nConstraint: ({}): {}",
+                display(if violation.instance_path.is_empty() {
+                    "<root>"
+                } else {
+                    &violation.instance_path
+                }),
+                display(&violation.keyword),
+                display(&violation.message)
+            )));
             assert!(text.contains(&violation.schema_path));
             assert!(!text.contains("Use an explicit"));
         }
@@ -1363,7 +1389,12 @@ mod tests {
                     assert!(!text.contains(wrong), "{text}");
                 }
                 if let Some(detail) = &detail {
-                    assert!(text.contains(&detail.to_string()));
+                    assert!(text.contains(&format!(
+                        "Field: {}\nConstraint: ({}): {}",
+                        display(&detail.instance_path),
+                        display(&detail.keyword),
+                        display(&detail.message)
+                    )));
                     assert!(text.contains(&detail.schema_path));
                 }
             }
@@ -1387,7 +1418,11 @@ mod tests {
             }),
         );
         assert!(text.starts_with("Internal layer manifest schema error."));
-        assert!(text.contains(&detail.to_string()));
+        assert!(text.contains(&format!(
+            "Field: <root>\nConstraint: ({}): {}",
+            display(&detail.keyword),
+            display(&detail.message)
+        )));
         assert!(text.contains("Schema rule: '/$defs/reference/oneOf'"));
         assert!(text.contains("Report this internal error"));
         assert!(!text.contains("Use an explicit"));
@@ -1534,7 +1569,15 @@ mod tests {
                         let text = body(origin, DependencyError::LayerManifest(Arc::clone(&error)));
                         assert!(text.contains(&format!("'{}'", display(path.display()))));
                         if let Some(violation) = &author_violation {
-                            assert!(text.contains(&violation.to_string()), "{text}");
+                            assert!(
+                                text.contains(&format!(
+                                    "Field: {}\nConstraint: ({}): {}",
+                                    display(&violation.instance_path),
+                                    display(&violation.keyword),
+                                    display(&violation.message)
+                                )),
+                                "{text}"
+                            );
                             assert!(
                                 text.contains(&format!("Schema rule: '{}'", violation.schema_path)),
                                 "{text}"
@@ -1596,7 +1639,7 @@ mod tests {
                     );
                     assert!(text.contains(&format!(
                         "Conflicting source: {}",
-                        origin_label(&previous, &ambiguous_labels(&errors))
+                        origin_label(&previous, &ambiguous_labels(&errors)).plain()
                     )));
                     if let Some(path) = previous_directory {
                         assert!(text.contains(&format!("{previous_label}: {}", path.display())));
@@ -1849,7 +1892,19 @@ mod tests {
                 text.starts_with("Invalid layer manifest '/work/app/layer.yaml'."),
                 "{field} {value}: {text}"
             );
-            assert!(text.contains(&violation.to_string()), "{text}");
+            assert!(
+                text.contains(&format!(
+                    "Field: {}\nConstraint: ({}): {}",
+                    display(if violation.instance_path.is_empty() {
+                        "<root>"
+                    } else {
+                        &violation.instance_path
+                    }),
+                    display(&violation.keyword),
+                    display(&violation.message)
+                )),
+                "{text}"
+            );
             assert!(text.contains(&format!("Schema rule: '{}'", violation.schema_path)));
             assert!(!text.contains(DECLARED_REFERENCE_CORRECTION));
         }
@@ -1865,7 +1920,12 @@ mod tests {
         );
         assert!(text.starts_with("Internal layer manifest schema error."));
         assert!(text.contains("Layer manifest: '/work/app/layer.yaml'"));
-        assert!(text.contains(&known.to_string()));
+        assert!(text.contains(&format!(
+            "Field: {}\nConstraint: ({}): {}",
+            display(&known.instance_path),
+            display(&known.keyword),
+            display(&known.message)
+        )));
         assert!(text.contains("Schema rule: '/$defs/reference/oneOf'"));
         assert!(text.contains("schema setup detail"));
         assert!(text.contains("Report this internal error"));
@@ -2008,7 +2068,7 @@ mod tests {
             model
                 .groups
                 .iter()
-                .map(|group| group.label.as_str())
+                .map(|group| group.label.plain())
                 .collect::<Vec<_>>(),
             [
                 "Existing dependency '../dep/.'",

@@ -129,6 +129,17 @@ useful choice over existing approaches.
    the cause is unknown, and retain useful locations, independent failures, and
    an accurate account of any work already completed.
 
+   Check configuration for problems, but make blocking validation depend on the
+   requested operation. If an operation can be completed safely without the whole
+   layer manifest being valid, warn about the issues and proceed. If it depends on
+   validity that cannot be established, explain why and stop. Developers should
+   not have to repair unrelated configuration before performing a safe change,
+   especially one that helps repair the configuration itself. Proceeding must not
+   silently discard data, guess ambiguous relationships, or imply that the
+   remaining configuration is valid. Warnings should identify useful issue
+   locations and, once a dedicated checking command is available, direct developers
+   to it for a complete report.
+
    Introduce guided work with one concise sentence describing the operation,
    such as “Add layer-a to layer-b”, rather than a logo, product/version banner or
    generic instructions. Do not show branded openings for any command. Routine
@@ -775,6 +786,23 @@ the relationship visible without opening the shared directory. Re-adding the
 same directory through another path should retain the existing reference and
 answer association, not create a second set of choices. Manually changing the
 stored path requires moving its answer group deliberately.
+
+### Repairing configuration without unrelated blockers
+
+A developer runs `hydragen remove layer-a` from `layer-b`, which declares
+`../layer-a` but still has saved answers under the older `layer-a` key. The
+prototype rejects removal because that answer group does not match the new
+reference-based key, even though the developer is trying to end the relationship.
+An unexpected validation error makes a straightforward removal feel unrelated
+to the task and can force manual edits before the tool will help.
+
+Hydragen's intended policy is to warn and continue whenever the requested change
+can be established safely without complete validity, preserving unrelated values.
+Only issues that prevent safe interpretation or execution should block it. If
+answer ownership is ambiguous, Hydragen must explain that specific obstacle
+rather than guess which data to delete. This distinction should let developers
+repair configuration while still seeing outstanding problems; successful removal
+does not certify the rest of the layer manifest.
 
 ### Intentional local changes and partially shared files
 

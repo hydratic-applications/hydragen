@@ -317,7 +317,8 @@ impl Case {
                             "name: rules\nauthor: 42\n"
                         },
                         strings(&[
-                            "/author (type):",
+                            "Field: /author",
+                            "Constraint: (type):",
                             "not of types \"string\", \"object\"",
                             "Schema rule: '/$defs/author/type'",
                             "Tip: Use the value type required by the reported schema constraint.",
@@ -676,7 +677,7 @@ impl Case {
                 *exact = exact.replacen(
                     "\n\n  Tip:",
                     &format!(
-                        "\n\n  Paths are relative to '{}'.\n  Tip:",
+                        "\n\n  Paths are relative to '{}'.\n\n  Tip:",
                         case.app.canonicalize().unwrap().display()
                     ),
                     1,
@@ -760,10 +761,10 @@ impl Case {
             self.label
         );
         if same_identity {
-            let references = "Existing dependency '../rules/.'\n  Conflicting source: Existing dependency '../rules'";
+            let references = "Existing dependency '../rules/.'\n\n  Conflicting source: Existing dependency '../rules'";
             assert!(
                 text.contains(&format!(
-                    "\n  {references}\n  Both declarations refer to the same layer directory.\n"
+                    "\n  {references}\n\n  Both declarations refer to the same layer directory.\n"
                 )),
                 "{} must retain declaration roles, positions and order: {text}",
                 self.label

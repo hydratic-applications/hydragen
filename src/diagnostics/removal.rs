@@ -11,7 +11,7 @@ use hydragen::dependencies::{AddFailure, DependencyError, SourceOrigin};
 use hydragen::diagnostic_text::display;
 use hydragen::removal::{RemovalError, RemovalFailure, RemoveApplicationError, RemoveFailure};
 
-use crate::diagnostic_body::{Diagnostic, SourceGroup};
+use crate::diagnostic_body::{Diagnostic, Row, SourceGroup, SourceHeading};
 
 #[derive(Debug)]
 pub(crate) enum RemoveCommandError {
@@ -61,7 +61,7 @@ pub(super) fn diagnostic(error: &RemoveCommandError) -> Diagnostic {
             let mut seen = HashSet::new();
             let mut ambiguous = HashSet::new();
             for problem in &failure.errors {
-                let label = origin_label(&problem.origin);
+                let label = origin_label(&problem.origin).plain();
                 if !seen.insert(label.clone()) {
                     ambiguous.insert(label);
                 }
@@ -122,7 +122,7 @@ pub(super) fn diagnostic(error: &RemoveCommandError) -> Diagnostic {
             ));
             model
                 .details
-                .push(format!("Completion output failed: {}", display(source)));
+                .field("Completion output failed:", display(source).to_string());
             model.correction =
                 Some("Check the output destination before running the command again.".into());
             model.state = Some(format!(
@@ -134,26 +134,30 @@ pub(super) fn diagnostic(error: &RemoveCommandError) -> Diagnostic {
     }
 }
 
-fn origin_label(origin: &SourceOrigin) -> String {
+fn origin_label(origin: &SourceOrigin) -> SourceHeading {
     match origin {
-        SourceOrigin::Current => "Current layer".into(),
-        SourceOrigin::Existing { reference, .. } => {
-            format!("Existing dependency '{}'", display(reference))
+        SourceOrigin::Current => SourceHeading::new("Current layer", None),
+        SourceOrigin::Existing { reference, .. } => SourceHeading::new(
+            "Existing dependency",
+            Some(format!("'{}'", display(reference))),
+        ),
+        SourceOrigin::Argument { reference, .. } => {
+            SourceHeading::new("Layer", Some(format!("'{}'", display(reference))))
         }
-        SourceOrigin::Argument { reference, .. } => format!("Layer '{}'", display(reference)),
     }
 }
 
-fn positioned_label(origin: &SourceOrigin, ambiguous: &HashSet<String>) -> String {
-    let label = origin_label(origin);
-    if !ambiguous.contains(&label) {
+fn positioned_label(origin: &SourceOrigin, ambiguous: &HashSet<String>) -> SourceHeading {
+    let mut label = origin_label(origin);
+    if !ambiguous.contains(&label.plain()) {
         return label;
     }
-    match origin {
-        SourceOrigin::Current => label,
-        SourceOrigin::Existing { index, .. } => format!("{label} (declaration {})", index + 1),
-        SourceOrigin::Argument { index, .. } => format!("{label} (argument {})", index + 1),
-    }
+    label.occurrence = match origin {
+        SourceOrigin::Current => None,
+        SourceOrigin::Existing { index, .. } => Some(("declaration", index + 1)),
+        SourceOrigin::Argument { index, .. } => Some(("argument", index + 1)),
+    };
+    label
 }
 
 fn selection(problem: &RemovalFailure, context: &AddFailure, single: bool) -> Diagnostic {
@@ -194,17 +198,17 @@ fn selection(problem: &RemovalFailure, context: &AddFailure, single: bool) -> Di
             let mut model = Diagnostic::new(if single {
                 format!(
                     "{} matches multiple direct declarations.",
-                    origin_label(&problem.origin)
+                    origin_label(&problem.origin).plain()
                 )
             } else {
                 "The name matches multiple direct declarations.".into()
             });
             for entry in matches {
-                model.details.push(format!(
-                    "Matching declaration {}: '{}'.",
-                    entry.index + 1,
-                    display(&entry.reference)
-                ));
+                model.details.row(Row::Numbered {
+                    label: "Matching declaration",
+                    number: entry.index + 1,
+                    value: format!("'{}'.", display(&entry.reference)),
+                });
             }
             model.correction = Some(
                 "Select an exact stored dependency reference instead of this ambiguous name."
@@ -222,7 +226,7 @@ fn selection(problem: &RemovalFailure, context: &AddFailure, single: bool) -> Di
             );
             let mut model = Diagnostic::new("Cannot establish a direct dependency's identity.");
             if single {
-                model.details.push(origin_label(&problem.origin));
+                model.details.source(origin_label(&problem.origin));
             }
             model.details.push(cause.summary);
             model.details.extend(cause.details);
@@ -313,8 +317,8 @@ mod tests {
         ]);
         let model = diagnostic(&error);
         assert_eq!(model.groups.len(), 2);
-        assert_eq!(model.groups[0].label, "Layer 'absent'");
-        assert_eq!(model.groups[1].label, "Layer 'shared'");
+        assert_eq!(model.groups[0].label.plain(), "Layer 'absent'");
+        assert_eq!(model.groups[1].label.plain(), "Layer 'shared'");
         let message = model.body();
         assert!(message.contains("Matching declaration 1: './a'"));
         assert!(message.contains("Matching declaration 2: './b'"));
@@ -363,8 +367,14 @@ mod tests {
             },
         ]);
         let model = diagnostic(&error);
-        assert_eq!(model.groups[0].label, r"Layer 'raw\nvalue' (argument 1)");
-        assert_eq!(model.groups[1].label, r"Layer 'raw\nvalue' (argument 2)");
-        assert_eq!(model.groups[2].label, "Layer 'other'");
+        assert_eq!(
+            model.groups[0].label.plain(),
+            r"Layer 'raw\nvalue' (argument 1)"
+        );
+        assert_eq!(
+            model.groups[1].label.plain(),
+            r"Layer 'raw\nvalue' (argument 2)"
+        );
+        assert_eq!(model.groups[2].label.plain(), "Layer 'other'");
     }
 }

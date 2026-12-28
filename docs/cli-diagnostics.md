@@ -27,8 +27,10 @@ all-repeat results are informational; actual additions and formatting-only
 updates use success styling. A semantic repeat is not a no-op if canonical
 formatting changed the layer manifest. Successful removal uses success styling:
 every successful invocation removes at least one declared relationship and its
-associated answers, if any. Only the compact headline uses the status colour, including name emphasis;
-supporting groups keep their normal foreground and existing label/count emphasis.
+associated answers, if any. Only the compact headline uses the status colour,
+including single-result name emphasis. Compact result section labels (`Added`,
+`Already present`, `Removed` and recorded-answer headings) use help's neutral
+bold-cyan style, with their existing dim counts. Items remain normal foreground.
 
 Style does not change a message's established channel or an operation's status.
 No-op add still uses stdout and exits zero. Plain output keeps the wording and
@@ -59,6 +61,27 @@ same help palette and colour gates; plain output keeps the same text. Only the
 error headline is severity-red. Ordinary details,
 paths, values and recovery prose stay in the normal foreground.
 
+All application-authored diagnostic labels share this neutral palette, not just
+syntax labels: context fields, choices (`Possible values:`, `Commands:`), source
+roles and recovery (`Tip:`) use bold cyan, including their authored delimiter.
+Their values and ordinary prose remain normal foreground. A source heading styles
+only its authored role, such as `Source`; its quoted reference and occurrence
+number are normal. Numbered fields keep their number normal and style the authored
+delimiter after it separately. The `Removed` result's trailing colon likewise
+uses the label style after its dim count. Do not colour an entire interpolated heading.
+
+Related facts occupy adjacent rows in one block, such as `Field:` with
+`Constraint:`, or `Resource:` with `Limit:` and `Observed:`. Distinct context
+and recovery blocks have one empty line between them. The orphan-answer example
+uses separate `Answer group:` and `Available answer keys:` context blocks, retains
+the answer location and keys, and omits the generic key-migration tip. Other
+cause-specific tips remain useful and must not be suppressed wholesale.
+
+Supply roles and escaped values separately; never infer a label from a colon,
+English prefix or ANSI sequence in finished text. A path or external cause
+spelling `Tip:` is still data. Plain output preserves the same values, order and
+spacing without ANSI.
+
 Derive displayed syntax from native command metadata, separately from the plain
 canonical usage used to recognize command context. Never reconstruct syntax by
 interpreting finished English or arbitrary ANSI. Preserve safe unknown/opaque
@@ -73,9 +96,10 @@ failure does not need. Neutral one-shot messages may need only a headline:
 1. **Problem:** One sentence-case, punctuated `Error:` headline explaining what
    failed. A single failure leads directly with its concrete problem and affected
    source when useful, without a generic count or numbered wrapper.
-2. **Useful context and correction:** Argument details, cause, field/file location,
-   resolution base, choices or suggestion. Use consistent labels, including
-   `Possible values:` and `Tip:` for correction. Do not bracket choice lists.
+2. **Useful context, then correction:** Argument details, cause, field/file location,
+   resolution base, choices or suggestion. Keep related rows together and distinct
+   facts in separate blocks. Correction follows context in its own final `Tip:`
+   block for that problem. Do not bracket choice lists.
 3. **Ordered source groups, for multiple dependency failures:** Use the headline
    `Dependency checks failed (N errors).` and source-labelled groups in established
    failure order. Count failures, not new additions. Distinguish supplied sources,
@@ -89,7 +113,9 @@ failure does not need. Neutral one-shot messages may need only a headline:
 5. **Known operation state:** Report what was or was not written when relevant,
    once for the whole report. See [mutation and reporting state](#mutation-and-reporting-state).
 
-Indent supporting lines two spaces and source-group content two more. Use one
+Indent supporting lines two spaces and source-group content two more, including
+every multiline recovery or wrapped continuation. A group can contain several
+context/recovery blocks; a blank line does not end its ownership. Use one
 literally empty line between blocks, without spaces or tabs, and consecutive
 lines within them. Preserve indentation on nonempty lines; do not trim user data
 or normalise whitespace-only separators in test assertions. Keep labels
@@ -102,8 +128,8 @@ use command choices, not a full-help body.
 
 These excerpts show the approved body structure without embedding colour codes
 (ANSI sequences) or the invocation-opening gap. In eligible terminals, only the
-`✕ Error:` headline is red; trusted syntax uses the neutral help palette and
-ordinary supporting prose stays in the normal foreground. Colour-disabled
+`✕ Error:` headline is red; authored labels and trusted syntax use the neutral
+help palette, while ordinary supporting prose and values stay normal. Colour-disabled
 terminal output retains the opening gap but omits icons and ANSI. Captured output
 has no added opening gap. Wording, indentation and block order remain equivalent.
 
@@ -124,6 +150,7 @@ has no added opening gap. Wording, indentation and block order remain equivalent
 ✕ Error: Invalid value 'yam' for '--format <FORMAT>'.
 
   Possible values: yaml, yml, toml, json, jsonc
+
   Tip: Did you mean 'yaml'?
 
   Usage: hydragen init [OPTIONS]
@@ -298,6 +325,46 @@ layout instructions. Do not match English messages, regex-patch prose, introduce
 second parser or per-command body templates. Trusted examples are command content,
 not a reason for command-specific layout.
 
+### Construction and delivery conventions
+
+`Diagnostic.details` and each `SourceGroup.details` use `Supporting`: an ordered
+collection of blocks, each containing related `Row` values. Use the smallest
+construction that describes the facts:
+
+- `field("Field:", escaped_value)` adds a separate labelled context block;
+  `prepend_field` puts necessary outer context before an adapted child body.
+- `rows(vec![Row::field(...), Row::field(...)])` keeps related facts adjacent.
+  `row` adds one typed row. `Row::Numbered` takes a static label, typed number
+  and escaped value rather than a preformatted heading.
+- `source`/`prepend_source` take `SourceHeading`, separating the static role,
+  optional escaped identity and typed occurrence. `SourceHeading::plain()` is
+  appropriate for a plain summary/comparison or an ordinary field value such as
+  `Conflicting source:`; it is not a styled-delivery route.
+- `push`/`insert` add authored or escaped **prose blocks**, not preformatted
+  labels or manually inserted blank lines. `extend` transfers supporting blocks.
+- Set `correction` only when useful; the compositor supplies the final typed
+  `Tip:` block. Keep syntax/help and report state in their dedicated fields.
+
+These APIs enforce static authored labels, but escaping relies on a reviewed
+convention, not an escaped-string type. Raw arguments, paths, names, question IDs,
+keys, causes and suggestions must pass through `diagnostic_text::display` once
+before composition. Already-escaped adapters must not pass through it again:
+in particular `AnswerKey`'s `Display` already escapes its contents. Authored
+layout may contain intentional line breaks; external data may not introduce
+layout. Never escape the assembled body, trim accepted payloads, or interpret
+data as a role. Preserve ordinary Unicode and literal backslashes.
+
+Actual operational errors go through `diagnostics::render_error` to
+`Diagnostic::render`. Warnings retain the diagnostic through `report_warning`
+and `render_severity`. Do not call `.body()` and then apply headline styling:
+that flattens the roles before delivery. `.body()` and plain `Display` remain
+valid for plain audiences. Help and guided controls keep their native renderers.
+
+When adapting a child diagnostic, transfer only the supporting facts appropriate
+to the outer operation. Observation, removal and edit wrappers deliberately choose
+their own correction and state. Blindly copying a child's no-change footer into
+a warning after creation would make a false claim about completed work.
+
 Use verified command paths for parser usage and help: `hydragen --help`,
 `hydragen init --help`, `hydragen add --help`, or `hydragen remove --help`,
 including value failures where clap supplies no usage. Generate usage from trusted
@@ -337,6 +404,12 @@ fallbacks use shared composition, not framework debug field names as the interfa
   Keep trusted layout separate from data. Display must not normalise or sanitise
   accepted values, alter paths or storage, rerun validation, or change filesystem
   behaviour.
+- Native help, prompt labels, optional annotations, rejection/cancellation frames,
+  provenance summaries, dynamic question headers and progress retain their existing
+  layout and controls. This is a narrow boundary, not an exemption for a compact
+  diagnostic placed next to them. External parser/schema/I/O payloads and library
+  `Display` contents remain opaque: their surrounding authored labels may be styled,
+  but their internal text must not be parsed for roles.
 
 ## New-error checklist
 
@@ -353,10 +426,20 @@ When adding an error or known variant:
 - Identify known operation state; do not infer mutation from error wording. When
   reusing an adapter, do not assume the operation phase of its earlier callers.
 - Escape untrusted data at the display boundary, preserving accepted values.
+- Separate static authored roles from escaped values and typed counts. Decide
+  which rows belong together, put context before correction, and ensure grouped
+  continuation lines retain their source's indentation. Omitted facts leave no
+  empty label or spacer.
 - Use shared composition or the supported guided variant, with a safe unexpected
   fallback rather than a panic or silently missing detail.
+- Preserve semantic roles through actual error **and warning** delivery. Check
+  wrapper recovery/state independently of any adapted child.
 - Add a representative family fixture with behavioural assertions, then review
   its wording beside related errors. Shared layout cannot guarantee clear prose.
+- Update the [family matrix](cli-diagnostic-families.md) for a new family or
+  boundary. Extend the role-aware output assertions for new fields and prove the
+  production-boundary guard still catches ad hoc prose labels and flattening.
+  A native or opaque exception needs a narrow reason and adjacent-label coverage.
 
 ## Tests and experience review
 
@@ -381,7 +464,10 @@ Review uppercase-only and mixed-cause name failures beside other error families;
 include changed/unknown schema policy and internal setup failures so concise
 feedback does not become incomplete, stale or misleading.
 
-Compare styled/plain structure and meaning, with colour only on eligible headlines.
+Compare styled/plain structure and meaning. Check positive role placement:
+eligible severity belongs only on headlines, neutral bold cyan on authored
+labels, normal foreground on values/prose, and dim counts on result sections.
+Do not replace old supporting-ANSI bans with a blanket permission for ANSI.
 Check CI, every redirected-stream combination, dumb terminals, explicit colour
 disables against force, and `--non-interactive`. Hostile values and suggestions
 must remain inert; ordinary Unicode, backslashes and accepted values must survive.
@@ -399,3 +485,11 @@ Assess beauty, enjoyment, functionality, and ease of use explicitly: the hierarc
 should be calm and readable, choices and recovery actionable, and one-shot output
 free of unnecessary ceremony. Passing snapshots alone do not establish a coherent
 experience.
+
+The maintained [family matrix](cli-diagnostic-families.md) maps the production
+audit to fixtures and intentional native/opaque boundaries.
+`tests/diagnostic_presentation_guard.rs` is a bounded structural backstop for
+prose-label sinks and named production delivery boundaries, with synthetic
+bypasses that must fail. It is not a Rust compiler or proof that arbitrary new
+output paths are safe; family review and actual delivery tests remain required.
+No implementation, guard or fixture reads planning artifacts as test assets.
