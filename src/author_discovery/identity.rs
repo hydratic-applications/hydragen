@@ -789,6 +789,15 @@ pub(super) mod tests {
         command
     }
 
+    fn git_config_path(path: &Path) -> String {
+        // Git configuration uses quoted slash-separated paths, not native
+        // Windows backslashes (which Git interprets as escape sequences).
+        let text = path.to_str().unwrap();
+        text.strip_prefix(r"\\?\")
+            .unwrap_or(text)
+            .replace('\\', "/")
+    }
+
     #[test]
     fn real_git_honours_scopes_includes_conditions_worktrees_and_command_values() {
         let root = tempfile::tempdir().unwrap();
@@ -808,7 +817,7 @@ pub(super) mod tests {
             "[author]\n name = Conditional\n email = conditional@example.invalid\n",
         )
         .unwrap();
-        fs::write(&global, format!("[user]\n name = Global old\n name = Global new\n email = ambiguous@example.invalid\n[include]\n path = {}\n[includeIf \"gitdir:{}\"]\n path = {}\n[includeIf \"gitdir:/never/hydragen/\"]\n path = /nonexistent/inactive\n", include.display(), repo.join(".git").display(), conditional.display())).unwrap();
+        fs::write(&global, format!("[user]\n name = Global old\n name = Global new\n email = ambiguous@example.invalid\n[include]\n path = {}\n[includeIf {}]\n path = {}\n[includeIf \"gitdir:/never/hydragen/\"]\n path = /nonexistent/inactive\n", serde_json::to_string(&git_config_path(&include)).unwrap(), serde_json::to_string(&format!("gitdir:{}", git_config_path(&repo.join(".git")))).unwrap(), serde_json::to_string(&git_config_path(&conditional)).unwrap())).unwrap();
         let mut command = isolated_git(&repo, root.path(), &global);
         command.args(["init", "--quiet"]);
         git_fixture_output(command);
@@ -883,7 +892,7 @@ pub(super) mod tests {
         let root = tempfile::tempdir().unwrap();
         let global = root.path().join("global");
         let included = root.path().join("included");
-        fs::write(&global, format!("[user]\n name = Split user\n[author]\n email = parent-author@example.invalid\n[include]\n path = {}\n", included.display())).unwrap();
+        fs::write(&global, format!("[user]\n name = Split user\n[author]\n email = parent-author@example.invalid\n[include]\n path = {}\n", serde_json::to_string(&git_config_path(&included)).unwrap())).unwrap();
         fs::write(
             &included,
             "[user]\n email = included-user@example.invalid\n[author]\n name = Split author\n",

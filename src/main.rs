@@ -961,7 +961,7 @@ mod tests {
                 } else {
                     assert_eq!(*state, diagnostics::AddCompletionState::Updated);
                     assert!(message.contains("was already updated"));
-                    assert!(message.contains(&path.display().to_string()));
+                    assert!(message.contains(&path.canonicalize().unwrap().display().to_string()));
                     assert!(!message.contains("No files were changed"));
                     let loaded = hydragen::discover(&app).unwrap().load().unwrap();
                     assert_eq!(loaded.document["dependencies"][0], "../rules");

@@ -29,6 +29,34 @@ and Rust 1.89, and Windows-GNU all-targets checks on both compilers. The
 Windows-only test still requires hosted execution; no local native Windows pass
 is claimed. Existing deterministic cleanup-failure tests remain in place.
 
+### Second native run
+
+At `9aff0b4`, the two library failures above passed. The
+[next Windows job](https://github.com/hydratic-applications/hydragen/actions/runs/52207701982/job/161443957258)
+then reached the binary tests: 281 passed and 12 failed. Both Linux compiler
+jobs passed. The Windows minimum-compiler steps were not reached.
+
+The follow-up corrects native-path expectations in diagnostic tests: Windows
+drive-rooted paths are used where absolute paths are required; appended filenames
+use the native separator; actual selected paths account for Windows canonical
+prefixes; and basename checks respect backslashes as Windows separators.
+Git configuration fixtures now quote paths and use Git's forward-slash syntax
+instead of inserting unescaped native Windows backslashes.
+
+Two process tests observed job-runner completion before a retained descendant
+process handle signalled. The revised fixture independently queries native job
+accounting **immediately** at runner completion and requires zero active
+processes, then requires the root and descendant handles to signal within the
+same existing completion budget. This deliberately replaces the former immediate
+handle-signal assertion with two distinct checks; it must not excuse an active
+job, wait for one to become empty, skip a descendant, or extend production
+deadlines. A Windows API feature is enabled solely for that test query.
+No production runner or cleanup code changes in this follow-up.
+
+Local formatting, library and binary unit suites passed on both compilers
+(111 library tests and 369 binary tests each, plus the existing child-only
+ignore). Windows-GNU all-targets checks also passed on both compilers.
+
 ## Pre-publication PR closeout status — 2026-12-28
 
 The implementation scope was frozen for handoff at this point. The dated sections

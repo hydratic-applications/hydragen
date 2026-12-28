@@ -945,7 +945,8 @@ mod tests {
             let model = diagnostic(&io);
             assert_family(&model);
             let text = model.body();
-            assert!(text.contains(&display(RAW).to_string()));
+            let component = Path::new(RAW).file_name().unwrap();
+            assert!(text.contains(&display(component.to_string_lossy()).to_string()));
             assert!(text.contains(detail), "{text}");
             assert!(!text.contains("/private/parent"));
             assert!(text.contains("Supply --name explicitly"));

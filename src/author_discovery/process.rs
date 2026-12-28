@@ -232,10 +232,14 @@ fn run_owned(
 mod windows_tests {
     use super::*;
     use std::io::Write;
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
     use std::path::Path;
     use std::sync::{Mutex, mpsc};
     use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::JobObjects::{
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JobObjectBasicAccountingInformation,
+        QueryInformationJobObject,
+    };
     use windows_sys::Win32::System::Threading::{
         OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
     };
@@ -485,15 +489,40 @@ mod windows_tests {
         }
 
         fn finish(&self) -> Result<Vec<u8>, Failure> {
+            let until = Instant::now() + COMPLETION;
             let result = self
                 .result
                 .recv_timeout(COMPLETION)
                 .expect("runner did not finish within the post-readiness budget");
-            // Assert immediately, without a grace-period wait that could hide
-            // an early return based only on root status or pipe EOF.
-            assert!(self.root.as_ref().unwrap().exited(), "root is still alive");
-            if let Some(leaf) = &self.leaf {
-                assert!(leaf.exited(), "descendant is still alive");
+            // Independently check the native job immediately: neither root
+            // status nor pipe EOF can stand in for job-wide acknowledgement.
+            let job = self.job.lock().unwrap();
+            let job = job.as_ref().unwrap();
+            let mut accounting = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+            // SAFETY: the retained job handle and correctly sized output buffer
+            // remain valid throughout this synchronous, read-only query.
+            let queried = unsafe {
+                QueryInformationJobObject(
+                    job.as_handle().as_raw_handle(),
+                    JobObjectBasicAccountingInformation,
+                    (&mut accounting as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+                    std::mem::size_of_val(&accounting) as u32,
+                    std::ptr::null_mut(),
+                )
+            };
+            assert_ne!(queried, 0, "job query: {}", io::Error::last_os_error());
+            assert_eq!(
+                accounting.ActiveProcesses, 0,
+                "runner returned with an active job"
+            );
+            // The process-handle signal is a separate observation from job
+            // accounting. Require it too, within the same completion budget;
+            // never use this wait to excuse an active job at runner return.
+            for process in self.root.iter().chain(self.leaf.iter()) {
+                while !process.exited() {
+                    assert!(Instant::now() < until, "process handle did not signal");
+                    thread::sleep(Duration::from_millis(1));
+                }
             }
             result
         }
