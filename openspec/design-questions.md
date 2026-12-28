@@ -88,8 +88,10 @@ design everything upfront.
       configuration-value checks and no writes on failed or lossy preparation.
     - **Implemented direct-removal decision:** Add a prompt-free
       `hydragen remove` batch command selecting declared names or exact stored
-      references. Remove declarations and their complete declaration-derived
-      answer groups together. Exact-reference selection needs no source access;
+       references. The initial rule removed complete declaration-derived answer
+       groups together; the bounded prerequisite refinement below replaces that
+       unconditional cleanup/full-validity rule. Exact-reference selection needs
+       no source access;
       name lookup requires all direct local identities, including for
       published-name requests, and rejects unavailable or ambiguous identities
       with exact-reference recovery. The answer-key prerequisite and removal are
@@ -100,22 +102,30 @@ design everything upfront.
       and [verification evidence and limits](changes/remove-layer-dependencies/verification.md).
     - **Proposed guided-removal follow-up:** An eligible argument-free
       `hydragen remove` would offer a native multi-select of direct stored
-      references, with nothing preselected, no source reads, and whole-group
-      answer cleanup. Explicit arguments remain prompt-free; bare automation
+       references, with nothing preselected, no source reads, and the same proven
+       whole-member cleanup or uncertain-data retention as explicit removal.
+       Explicit arguments remain prompt-free; bare automation
       retains its pre-project-access usage failure. This deliberately changes the
       initial always-prompt-free rule and is not implemented. See the
       [route decision](changes/guide-dependency-removal/design.md#select-the-route-before-project-access)
       and [selection design](changes/guide-dependency-removal/design.md#make-selection-deliberate-and-native).
-    - **Agreed operation-specific validation policy (not implemented):** Check
+     - **Agreed operation-specific validation policy:** Check
       configuration, but warn and continue when the requested operation can be
       completed safely without full validity; error and stop when its required
       facts cannot be established. Do not silently discard data or guess ambiguous
       answer ownership. Once a checking command exists, warnings should direct
       developers to it; its name and interface remain undecided. This supersedes
       blanket full-validity gating as a product rule, not the schema's definition
-      of valid content. Exact removal prerequisites, legacy answer cleanup,
-      preservation of invalid unrelated values and final-candidate checks need a
-      focused implementation design. See the
+       of valid content. The bounded remove contract uses all-occurrence exact
+       selection, conservative retention of legacy/shared/opaque/uncertain answers,
+       a complete name universe for name lookup, exact decoded preservation proof
+       and explicit post-success warnings. Generic strict loading, validation,
+       encoding, add and init remain unchanged; this is not implementation across
+       all operations. The implementation and CLI integration passed full stable
+       and Rust 1.89.0 suites; see the
+       [verification evidence and limits](changes/validate-removal-prerequisites/verification.md)
+       and the
+       [removal prerequisite decision](changes/validate-removal-prerequisites/design.md),
       [product scenario](../FOUNDATIONS.md#repairing-configuration-without-unrelated-blockers)
       and [guided-removal design boundary](changes/guide-dependency-removal/design.md#respect-the-operation-specific-validation-policy).
 3. **Files and tool dependency.** Are shared files committed into a consumer's
@@ -431,7 +441,7 @@ design everything upfront.
       unchanged. Application-owned parser summaries now use command rather than
       subcommand, without rewriting opaque fallback details. See the
       [help presentation design](changes/improve-help-presentation/design.md#use-a-restrained-hierarchy-drawn-from-the-existing-prompt-style)
-      and [diagnostic isolation](changes/improve-help-presentation/design.md#keep-claps-command-definition-authoritative-and-diagnostics-plain).
+       and [diagnostic isolation](changes/improve-help-presentation/design.md#keep-claps-command-definition-authoritative-and-diagnostic-evidence-plain).
       The selected content refinement keeps a broader development-system
       description at the start of root help and adds a repository documentation
       footer to root/init/add help, without moving essential guidance online. See

@@ -26,8 +26,9 @@ command-local colours or symbols. For add, unchanged canonical single/grouped
 all-repeat results are informational; actual additions and formatting-only
 updates use success styling. A semantic repeat is not a no-op if canonical
 formatting changed the layer manifest. Successful removal uses success styling:
-every successful invocation removes at least one declared relationship and its
-associated answers, if any. Only the compact headline uses the status colour,
+every successful invocation removes at least one selected declaration group.
+Answer members are deleted only with proven all-selected ownership; uncertain
+data remains with explicit warnings after replacement. Only the compact headline uses the status colour,
 including single-result name emphasis. Compact result section labels (`Added`,
 `Already present`, `Removed` and recorded-answer headings) use help's neutral
 bold-cyan style, with their existing dim counts. Items remain normal foreground.
@@ -221,8 +222,18 @@ must be established; an unreadable identity leaves uncertainty even when a
 published declaration has the requested name. Retain the actual source failure
 and reference, then recommend retrying with exact stored references from the
 current layer manifest. Do not claim that an unavailable source cannot match.
-Multiple matching names need attributed references and exact-reference recovery,
-not an arbitrary winner or path-alias expansion.
+Identical raw references form one effective group and exact matching selects all
+their occurrences, including invalid strings. Different references with the same
+name need attributed matches and exact-reference recovery, not an arbitrary
+winner or path-alias expansion. Unclassified entries also prevent proving name
+uniqueness; do not silently omit them. A valid source name remains usable despite
+unrelated metadata or question findings; do not demand full source repair.
+
+Removal failures lead with the requested removal and concrete obstacle rather
+than treating every schema finding as a refusal. Keep actual file/field locations,
+safe interpretation and preservation causes, and useful recovery. Completion uses
+the destination's schema-valid name or actual selected layer manifest path, never
+an invented or invalid name.
 
 ## Recovery and interaction variants
 
@@ -245,8 +256,11 @@ version is not the stored declaration. Do not recommend add's path resolution,
 a registry lookup, force removal or a tolerant unknown-selection mode. If a name
 lookup is blocked by an unavailable local identity, offer the exact-reference
 route rather than requiring source repair or initialisation just to remove it.
-Current layer manifest content and association errors still need correction:
-remove is not a repair command or orphan-answer sweep.
+Only content issues that prevent safe interpretation, selection, preservation or
+execution block remove. Unrelated metadata/questions and invalid answer
+associations can remain with warnings. Do not recommend automatic migration or
+orphan sweeping: legacy, opaque, shared and uncertain answer data are retained
+unless whole-member deletion is proven safe.
 
 Unknown/ambiguous selections fail the whole batch without changes, including
 requests that matched exactly. Distinguish requests from existing declarations
@@ -274,8 +288,23 @@ instructions for skipping optional fields. Keep retry and no-early-write rules.
 Deliberate cancellation produces one red cancellation report, a nonzero exit and
 accurate no-change information; unexpected interrupted I/O remains an error.
 Review adjacent warnings for consistent terms, labels and safe display. Retain
-stderr and deduplication, and warn before dependent failures; do not add parser
-help, branding or a new success style.
+stderr and deduplication for discovery warnings before dependent failures; do not
+add parser help, branding or a new success style.
+
+Removal's retained-data, remaining-configuration and inspection-limit warnings
+are different: deliver them only after actual replacement, before normal
+completion. Each independently states that removal completed, identifies the
+layer manifest and useful member/container location, and explains what remains or
+was not fully checked. Retention reasons remain relevant even if removal resolved
+a shared-key collision. Use safe typed reasons, never saved answer payloads,
+nested payload-bearing validator messages or schema/enum fragments. Bounded or
+incomplete inspection must be explicit and must not limit necessary safety checks.
+Intentional name-only source scope is not curtailed intended inspection: not
+compiling dynamic source questions alone must not trigger a warning or imply a
+known defect. An otherwise valid named source with questions gets normal
+completion without a scope-only warning, but no full-source certification.
+Do not suggest an unimplemented checking command or certify remaining validity.
+Failed preparation or replacement must not emit queued completed-retention warnings.
 
 ## Mutation and reporting state
 
@@ -298,10 +327,12 @@ Use typed facts and control flow, never English message matching, to distinguish
   cancellation or apply a universal no-files-changed footer.
 
 This includes remove's stdout completion: a returned write/flush error after
-atomic replacement means the layer manifest was already updated and the
-selected declarations and their associated answer groups have already been removed.
-Report the failure without
-rollback, retry-as-though-unchanged advice or claiming that saved answers remain.
+atomic replacement means the layer manifest was already updated: selected
+declaration occurrences and proven answer-member deletions were installed, while
+planned retained answers remain. Report actual cleanup/retention facts without
+rollback, retry-as-though-unchanged advice or a blanket claim that all answers were
+removed. Warning rendering/delivery must retain this typed already-updated state
+instead of falling back to a preparation error or no-change footer.
 
 Warning/error diagnostic delivery on stderr remains best effort: failure to
 deliver a warning does not change completed-write status, and failure to deliver

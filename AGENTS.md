@@ -180,10 +180,12 @@ dedicated checking command exists, point to its implemented command path for a
 complete report; until then, do not advertise a nonexistent command or settle its
 name here. Keep schema machinery/setup failures distinct from content findings.
 
-This is an agreed product direction, not yet implemented in the current full-load
-and final-candidate gates below. A focused OpenSpec refinement must reconcile the
-operation's prerequisites, preservation proof and warning/error behavior before
-changing those gates; do not turn this rule into an unchecked validation bypass.
+Remove has a bounded operation-specific contract described below and in the
+[removal prerequisite design](openspec/changes/validate-removal-prerequisites/design.md).
+It is not a general tolerant-loading mode. Generic strict loading, identity,
+validation and encoding, plus add and init, retain their existing full-validity
+gates. Further operations need their own reviewed prerequisites, preservation
+proof and warning/error policy; do not use this direction as an unchecked bypass.
 
 ### Maintained schema and assets
 
@@ -194,7 +196,9 @@ to OpenSpec specifications and planning decisions.
 
 Use `schemas/layer-manifest.schema.json` to determine layer manifest content validity
 for every parsed format (YAML/YML, TOML, JSON, and JSONC), flags, guided answers,
-directory-name defaults, and complete candidates before writing. Field validation
+directory-name defaults, and complete candidates before writing. For remove,
+schema findings inform the bounded prerequisite/proof policy below rather than
+requiring whole-document validity; all other strict contracts remain. Field validation
 must use definitions from that same schema, not duplicate constraints in ad hoc
 predicates or separate field schemas. This includes layer names, dependency
 references, and strict exact SemVer versions: do not add a second acceptance
@@ -229,13 +233,17 @@ optional questions.
 Derive answer keys through the shared schema-backed reference API: exact stored
 paths for local dependencies, classified versionless names including scopes for
 published dependencies. Keep keys separate from declared display names and
-resolved directory identity. Complete-document loading/validation and final
+resolved directory identity. Strict complete-document loading/validation and final
 candidates must run shared offline association checks, separate from structural
 schema and source-question validation: reject duplicate declaration-derived keys
 even without answers, and require every saved group, including empty groups, to
 match one direct declaration. Do not read sources to establish this association.
-No saved orphan prerecording is allowed; associated extra saved question IDs
-remain preserved unless their entire dependency is explicitly removed. Standalone
+Remove uses the same association facts with multiplicity retained to prove cleanup
+or preserve uncertain data; it does not require every association to be valid.
+Strict add and complete validation forbid saved orphan prerecording; remove's
+preserved legacy data and intentional retention do not make those values valid.
+Associated extra saved question IDs remain preserved unless their whole group is
+proven safe to delete during removal. Standalone
 answer maps use the same structural definitions without claiming declaration context.
 
 Use the same effective keys for saved, inline, file, prompted, and final-plan
@@ -254,8 +262,10 @@ requires moving the group. Versionless published keys do not promise answer
 compatibility, published add/upgrade support, or rendering. See the
 [answer-key reference and migration guidance](docs/layer-questions.md#answer-keys-and-declaration-association).
 
-Apply the shared lowercase name policy to every loader, init flag, guided answer,
-and completed directory-derived candidate. Never trim, lowercase, or sanitise
+Apply the shared lowercase name policy to every strict loader, init flag, guided
+answer, completed directory-derived candidate and removal name projection.
+An invalid destination name is a removal finding, not a selection prerequisite.
+Never trim, lowercase, or sanitise
 explicit names or names loaded from layer manifests. Directory names and path
 text are not layer names. Only omitted init names use the conservative suggestion
 transformation below; a supplied `--name` bypasses it and is validated unchanged.
@@ -910,39 +920,69 @@ no confirmation, guided frame, introduction or spinner. Accept global
 Do not add `--all`, `--force`, answer-retention flags or an `rm` alias.
 
 Reuse add's enclosing-layer discovery and current-file safety policy, not its
-blanket direct-source verification. Load the current layer manifest with the
-shared schema and offline answer-association checks. Compare each unchanged
-argument with exact stored references first. Do not trim, lowercase, expand
-home/environment syntax, normalise paths or match filesystem aliases. All-exact
-batches must read no dependency directories or source layer manifests, including
-unselected sources; unavailable sources or colliding declared names cannot block
-this route when current content and associations are valid.
+blanket direct-source verification or strict full-load gate. Obtain a guarded
+decoded observation of the actual selected layer manifest. Require an object
+root and, when present, an array of dependencies. Parse, duplicate-key, scalar,
+UTF-8, decode/edit-resource, schema machinery and filesystem failures remain
+blocking. Missing/empty dependencies make explicit requests unknown. Preserve
+unrelated invalid metadata, questions and answer shapes with attributed findings,
+not fabricated valid metadata or a blanket refusal.
+
+Compare each unchanged argument with exact stored string entries first. Select
+all occurrences of an identical raw string, including an invalid reference
+string, as one effective group. Do not trim, lowercase, expand home/environment
+syntax, normalise paths or match filesystem aliases. Mixed-array survivors remain
+unchanged, not filtered out of later proofs. All-exact batches must read no
+dependency directories or source layer manifests, including unselected sources;
+unavailable sources or colliding declared names cannot block this route.
 
 Only arguments without exact matches need declared-name lookup. Classify
 published names offline, and establish every direct local identity through shared
-read-only schema-backed metadata loading, resolving stored paths from the selected
-layer manifest's directory. Even a published-name request is uncertain while any
-local identity is unknown. Fail on an unavailable identity or ambiguous name with
+guarded read-only decoding and a schema-valid name projection from an object root,
+resolving stored paths from the selected layer manifest's directory. Unrelated
+source structural/association findings do not invalidate that identity; attribute
+findings on already-read sources without extra warning-only reads. Even a
+published-name request is uncertain while any declaration is unclassified or
+local identity is unknown. Identical references form one group; distinct
+references with the same name remain ambiguous, even for one resolved directory.
+Fail on an unavailable identity or ambiguous name with
 actual source context and exact-stored-reference recovery. Do not infer local
 names from basenames or answer keys, traverse chains, or compile source question
 schemas for identity lookup or deleted-answer validation.
+Not inspecting dynamic source questions is intentional name-only scope, not a
+known issue or curtailed intended check. Do not warn solely for that scope marker
+or use a broad report-completeness flag as the warning predicate. A valid named
+source with questions needs no scope-only warning; still do not certify it fully.
 
 Freeze a typed plan before preparing bytes. Reject the whole batch for any
 unknown/ambiguous request or other prerequisite failure, with independent failures
-in request order. Deduplicate selections by declaration identity in first-request
-order. Remove each selected declaration and its complete shared `AnswerKey` group,
-including empty groups and obsolete question IDs. Absence of a selected group is
-harmless. Preserve survivor order and all unrelated decoded values. Omit
-`dependencies` when the last declaration is removed; omit `answers` if deleting
-selected groups makes it empty, but preserve a pre-existing empty object when no
-group was removed. Reject orphan associations rather than sweeping them away.
+in request order. Retain original occurrence indices, reference groups and
+declaration-to-key multiplicity, not a last-wins map. Deduplicate groups in
+first-request order. Delete a complete answers-object member only when at least
+one proven owner is selected, all known owners are selected and no unresolved
+surviving declaration could own it. This includes malformed/empty member values
+and obsolete question IDs; absence needs no cleanup. Never derive an answer key
+from an invalid string by text equality.
+
+Retain shared members with surviving owners. Unclassified survivors require
+preserving all answers; non-object answers remain opaque. Preserve unmatched/
+legacy members without migration, merging, guessed ownership or orphan sweeping.
+Unknown selected entries do not block independently proven cleanup. Preserve
+survivor order and every unrelated decoded value. Omit `dependencies` only when
+deletion empties its array; omit `answers` only when whole-member deletions empty
+its object. Preserve a pre-existing empty object if no member was deleted.
 Re-add cannot restore deleted answers; no backup fields or reset workflow are added.
 
-Reuse the shared canonical encoder, decoder, schema/association validation and
-add/remove replacement lifecycle above. Prove exact equality to the intended
-document, allowing only planned deletions and specified empty-container cleanup;
-refuse lossy candidates before staging. A failed request, including a later
-already-removed request, must not format or write the destination. Removal changes
+Reuse shared native canonical serialization, guarded decoding and the add/remove
+replacement lifecycle above. Construct the complete expected value from the
+immutable original and frozen deletion/retention plan. Recheck operation
+prerequisites and authoritative findings, then prove exact decoded equality to
+that expected value, allowing only planned deletions and specified empty-container
+cleanup. Whole validity, finding counts or shifted location strings are not a
+preservation proof. Refuse lossy/unrepresentable candidates before staging.
+Keep strict generic loading/encoding and add/init gates unchanged. A failed
+request, including a later already-removed request, must not format or write the
+destination. Removal changes
 only the exact selected layer manifest path, not source/content/project/workspace/
 contribution files. No fetch, registry, rendering, contribution capture, transitive
 pruning, Git mutation or lockfile. Do not certify remaining source relationships
@@ -952,6 +992,22 @@ Report one effective selection as `Removed <dependency> from <destination>.`.
 For several, use `Removed layers from <destination>.` and one `Removed (N):`
 list in first-request order. Use names established during required name lookup,
 otherwise unchanged stored references; never read sources just for display.
+Use the destination's schema-valid name or the actual selected layer manifest
+path when no valid name exists. After successful replacement only, attempt
+best-effort stderr warnings for retained members/containers and their reasons,
+remaining findings and incomplete inspection before normal completion. Each
+warning must independently state completed removal and what remains or was not
+checked, without saved answer payloads or a nonexistent checking command.
+Keep retention reasons independent of final findings, including resolved collisions.
+Genuine budget limits or curtailed intended question inspection need explicit
+warnings; intentional source-question scope exclusions alone do not.
+Bound advisory findings/inspection to 32 invocation-wide across destination and
+already-read sources, with an explicit incomplete marker; necessary safety checks
+must still finish or block. Deduplicate self-source observations against the
+updated destination rather than reporting a stale unchanged source snapshot.
+Do not emit queued completed-retention warnings on failed preparation/replacement.
+Failures lead with requested removal and the concrete obstacle, preserving
+no-change versus staging-leftover versus already-updated state and useful recovery.
 Complete once on stdout with shared green-success styling when eligible; warnings
 and errors use stderr. Extend trusted root/init/add/remove parser context and help
 targets through the diagnostic reference, not English error parsing. Returned

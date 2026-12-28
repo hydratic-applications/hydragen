@@ -130,7 +130,7 @@ retained reference supplies its key.
 
 ### Offline association checks
 
-Loading or validating a complete layer manifest checks all its declarations and
+Strict loading or validation of a complete layer manifest checks its declarations and
 saved groups without reading dependency sources or using the network:
 
 - Every saved group, even an empty one, must match exactly one declaration-derived
@@ -152,7 +152,7 @@ requires supplied groups to match its explicitly requested effective keys.
 
 **This is a breaking prototype format change.** Earlier local groups used the
 source's declared name. Convert the outer keys in both saved layer manifests and
-supplied answer files or inline maps before using the new binary:
+supplied answer files or inline maps before using add or strict validation:
 
 1. Inspect each declaration and confirm which source owns each old group. For a
    local source declaring `design-system` at stored path `../shared-ui`, change
@@ -173,10 +173,11 @@ dependency. Inspect these cases manually; successful association cannot establis
 what an older binary or author intended.
 
 Hydragen does not automatically migrate, rename, merge, discard, or fall back to
-local name-keyed groups. A failed saved association stops add or remove before
-writes (and add before prompts), including when both a valid path group and an
-orphan old name group exist. Supplied maps must use the new effective keys too;
-no legacy fallback is available there.
+local name-keyed groups. A failed saved association stops add before prompts or
+writes, including when both a valid path group and an orphan old name group exist.
+Remove instead preserves unmatched groups and warns after a safe removal; it does
+not interpret them as answers for the selected local source. Supplied maps must
+use the new effective keys too; no legacy fallback is available there.
 
 Manually changing a local reference from `../ui` to `../layers/ui` also requires
 moving its answer group to that exact new key, even if both paths reach the same
@@ -187,53 +188,108 @@ or rendering answers are not implemented by this key format.
 
 ## Removing a dependency and its answers
 
-`hydragen remove <layer> [<layer> ...]` deletes selected direct declarations and
-their complete associated answer groups together. For the example above,
-`hydragen remove ../shared-ui` deletes the `../shared-ui` declaration and
-`answers["../shared-ui"]`; removing the exact `design-system@1.2.0` declaration
-deletes `answers.design-system`. The entire selected group is deleted, whether
-empty or containing answers for current or obsolete question IDs. Source question
-schemas are not compiled and deleted values are not checked against them. A
-selected dependency without an answer group is still removable.
+`hydragen remove <layer> [<layer> ...]` deletes selected direct declarations.
+It deletes an entire answers-object member only when at least one proven owner
+is selected, all known owners are selected, and no unresolved surviving declaration
+could own it. For an exclusively owned `../shared-ui` group,
+`hydragen remove ../shared-ui` deletes both the declaration and
+`answers["../shared-ui"]`. This whole-member deletion includes empty or malformed
+values and obsolete question IDs. Source question schemas are not compiled and
+deleted values are not checked against them. A dependency with no answer group
+is still removable.
 
 Selection first compares each argument with the exact stored references. It
 does not trim, change case, expand home/environment syntax, normalise paths or
 resolve aliases for matching. An all-exact-reference batch reads no dependency
 directories or source layer manifests, selected or unselected. Missing or invalid
-sources therefore do not prevent this route, provided the current layer manifest
-and its offline answer associations are valid.
+sources therefore do not prevent this route. Exact selection removes **all**
+occurrences of an identical stored string as one effective selection, including
+strings that are not valid references. Other strings and non-string entries in a
+mixed dependency array remain unchanged.
 
 An argument without an exact match instead selects by declared name. Published
 names come from their stored declarations; local names come from the direct
 sources' layer manifests, with stored paths resolved from the consumer's layer
-manifest directory. Every direct local identity must be established to rule out
-ambiguity, even for a published-name request. An unavailable local identity or
-multiple matches fails name selection; retry with exact stored references rather
+manifest directory. A source must decode safely to an object with a valid name;
+unrelated metadata or question defects do not invalidate that identity, and its
+questions are not compiled for lookup. Every direct identity must be established
+to rule out ambiguity, even for a published-name request. Non-string or
+unclassifiable declarations also leave that universe unknown. Identical references
+form one group, but distinct references with the same name remain ambiguous,
+even if they reach the same directory. Unknown identities or ambiguous names fail
+name selection; retry with exact stored references rather
 than assuming an unreadable source cannot match. Directory basenames and answer
 keys are not substitutes for declared local names. No dependency chain is traversed.
+Skipping source-question compilation is the deliberate scope of name lookup,
+not a defect or inspection refusal: an otherwise valid named source with questions
+does not produce a scope-only warning. Name lookup does not certify the full source.
 
 Remove never prompts. Every selection must succeed before any update; an unknown
 or ambiguous selection rejects the whole batch, including requests that matched
-exactly. Repeated selections are deduplicated in first-request order. A later
-request for an already-removed dependency fails as unknown without formatting.
+exactly. Repeated selections are deduplicated by stored-reference group in
+first-request order. A later request for an already-removed dependency fails as
+unknown without formatting.
 
-Remaining dependencies keep their order, and unrelated answer groups, the
-consumer's own questions, author representation and extra values are preserved.
-Removing the final dependency omits `dependencies`; deleting the final saved group
-omits `answers`. A pre-existing empty `answers` object remains if no selected group
-was removed. Invalid orphan groups are rejected before removal, not swept away.
-There is no answer-retention option, backup group or general answer-reset operation.
-Re-adding a removed dependency does not restore its answers and can ask questions
-again.
+### When answers are retained
 
-The complete selected layer manifest is canonically formatted, reparsed and
-validated against the intended decoded values before staging. Unrepresentable or
-lossy output is refused without writing. One atomic replacement installs both
-declaration and answer deletions, using the existing
+Removal never guesses ownership or sweeps orphan answers:
+
+- Unmatched groups, including older local name keys, remain unchanged. For
+  `dependencies: ["../layer-a"]` with `answers.layer-a`, removing `../layer-a`
+  retains that group and warns explicitly. Name selection has the same cleanup
+  rule once its separate identity checks pass.
+- If one owner of a shared key survives, the shared member remains. For example,
+  removing only `rules@1.0.0` from declarations of both `rules@1.0.0` and
+  `rules@2.0.0` retains `answers.rules`. Selecting every owner permits deletion
+  only if no unresolved survivor could own it.
+- Any unclassified surviving declaration prevents answer-ownership proof, so all
+  answers are preserved. An invalid selected string does not acquire an answer
+  key merely because an answer member has the same text.
+- A non-object `answers` value is preserved as opaque data; the warning states
+  that answer cleanup was not performed.
+
+A legacy-looking key matching a surviving published declaration keeps that
+association; removal cannot infer its earlier intent. Retention warnings identify
+the member or container and reason without printing saved answer payloads.
+
+Remaining dependencies keep their order. Unrelated decoded values, including
+invalid metadata, the consumer's own questions, author representation and extra
+fields, are preserved. Removing the final array entry omits `dependencies`;
+deleting members that empty the answers object omits `answers`. A pre-existing
+empty `answers` object remains when no member was deleted. There is no retention
+flag, automatic migration, backup group or general answer-reset operation.
+Re-adding cannot restore deleted answers; retained invalid associations can still
+block add's strict checks.
+
+### Safety and outcome
+
+Remove checks validity but requires only the facts needed for safe selection,
+cleanup and preservation. Unrelated content findings do not require full repair
+first. Guarded decoding, an object root, an interpretable dependency array, schema
+machinery readiness and file safety remain prerequisites. A malformed dependency
+container cannot be treated as an empty list.
+
+The complete selected layer manifest is canonically formatted and guarded-reparsed.
+Before staging, removal proves exact equality to the expected decoded document,
+allowing only selected declaration occurrences, proven whole-member deletions and
+the empty-container cleanup above. It does not require the final document to be
+wholly valid. Unrepresentable or lossy output is refused without writing. One
+atomic replacement installs the planned changes, using the existing
 [file-safety and concurrency limits](../README.md#existing-files-and-failures).
 This changes neither source content nor project, workspace or contribution files;
 it does not render, capture contributions, use a registry or change Git, and does
 not establish that remaining contributions will work without the removed layer.
+
+After replacement, stderr warnings explicitly state that removal completed and
+identify retained data, remaining findings or incomplete inspection.
+Warnings about incomplete inspection concern genuinely curtailed intended checks,
+not the deliberate exclusion of source-question compilation. Findings are
+bounded; a truncated or not-fully-checked report is not a validity certificate.
+Completion uses the destination's valid name, otherwise the actual selected layer
+manifest path. Failed preparation reports the requested removal and concrete
+obstacle without claiming completed retention. Replacement failures identify
+staging leftovers where applicable; completion-delivery failures after replacement
+say the layer manifest was already updated.
 
 ## Two readable aliases
 

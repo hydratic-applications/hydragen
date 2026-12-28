@@ -171,7 +171,12 @@ impl Presentation {
             .iter()
             .map(|entry| display(entry.name.as_deref().unwrap_or(&entry.reference)).to_string())
             .collect();
-        let destination = display(&plan.current().metadata.name).to_string();
+        let destination = match plan.destination() {
+            hydragen::removal::RemovalDestination::Name(name) => display(name).to_string(),
+            hydragen::removal::RemovalDestination::LayerManifest(path) => {
+                format!("layer manifest '{}'", display(path.display()))
+            }
+        };
         let green = self.style().green();
         let prefix = if self.decorated {
             "✓ Removed "

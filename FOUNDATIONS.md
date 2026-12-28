@@ -317,8 +317,10 @@ This makes ownership understandable from the consumer's layer manifest alone,
 even when the source is unavailable. A stable published key does not guarantee
 that answers remain compatible when the selected version changes.
 
-Stopping a declared direct relationship also removes its saved answers: those
-choices belong to that relationship, not to an independent store for later reuse.
+Stopping a declared direct relationship also removes saved answers proven to
+belong only to the relationships being stopped: those choices are not an
+independent store for later reuse. Shared or uncertain ownership requires
+preserving the values and explaining what remains, not guessing what to delete.
 This is distinct from deleting source content or reconciling the consumer's
 contributions and workspace; changing the declaration alone does neither.
 
@@ -791,17 +793,19 @@ stored path requires moving its answer group deliberately.
 
 A developer runs `hydragen remove layer-a` from `layer-b`, which declares
 `../layer-a` but still has saved answers under the older `layer-a` key. The
-prototype rejects removal because that answer group does not match the new
-reference-based key, even though the developer is trying to end the relationship.
-An unexpected validation error makes a straightforward removal feel unrelated
-to the task and can force manual edits before the tool will help.
+prototype previously rejected removal because that answer group did not match
+the new reference-based key, even though the developer was trying to end the relationship.
+That unexpected validation error made a straightforward removal feel unrelated
+to the task and could force manual edits before the tool would help.
 
-Hydragen's intended policy is to warn and continue whenever the requested change
+Hydragen's agreed policy is to warn and continue whenever the requested change
 can be established safely without complete validity, preserving unrelated values.
 Only issues that prevent safe interpretation or execution should block it. If
-answer ownership is ambiguous, Hydragen must explain that specific obstacle
-rather than guess which data to delete. This distinction should let developers
-repair configuration while still seeing outstanding problems; successful removal
+answer ownership is uncertain, retain those values and explain why cleanup was
+withheld rather than block an otherwise safe declaration removal. In this example,
+removing `../layer-a` should leave the older `layer-a` answer group unchanged with
+an explicit warning, not silently migrate or discard it. This distinction lets
+developers repair configuration while still seeing outstanding problems; successful removal
 does not certify the rest of the layer manifest.
 
 ### Intentional local changes and partially shared files

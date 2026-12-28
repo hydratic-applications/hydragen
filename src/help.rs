@@ -136,7 +136,7 @@ const ADD: &[Block] = &[
 
 const REMOVE: &[Block] = &[
     Prose(
-        "Removes selected dependencies from the current layer's layer manifest, along with their saved answers. The current layer is identified by the nearest layer manifest in this directory or its parents. It does not delete the layers' content.",
+        "Removes selected dependencies from the current layer's layer manifest and saved answers proven to belong only to them. The current layer is identified by the nearest layer manifest in this directory or its parents. It does not delete the layers' content.",
     ),
     Heading("Examples:"),
     Example("hydragen remove shared-rules"),
@@ -158,7 +158,10 @@ const REMOVE: &[Block] = &[
     ),
     Heading("Behaviour:"),
     Prose(
-        "Removes declarations and their complete saved answer groups together, then formats the destination layer manifest.",
+        "Removes declarations and whole saved answer groups proven to belong only to the selected dependencies, then formats the destination layer manifest. Answers shared with surviving dependencies, unmatched groups and uncertain data remain unchanged with a warning.",
+    ),
+    Prose(
+        "Unrelated configuration issues do not block a safe removal. Warnings describe remaining issues after completion; success does not certify the remaining configuration.",
     ),
     Prose(
         "Does not delete content, source directories, contributions or project files, fetch layers, render files or change Git.",
@@ -792,10 +795,7 @@ mod tests {
         for (name, summary) in [
             ("init", "Set up the current directory as a layer"),
             ("add", "Add one or more layers to the current layer"),
-            (
-                "remove",
-                "Remove dependencies and their saved answers from the current layer",
-            ),
+            ("remove", "Remove dependencies from the current layer"),
         ] {
             assert_eq!(
                 root.find_subcommand(name)

@@ -123,7 +123,15 @@ fn prose_bypasses(source: &str) -> Vec<String> {
             .rev()
             .find(|pair| pair[1].text == "(")
             .is_some_and(|pair| pair[0].text == "display");
-        if prose_sink && !escaped_payload {
+        // A Row::field label remains typed even when the completed row is
+        // appended to a temporary vector. Exempt only that constructor argument,
+        // not adjacent strings in the same statement or a surrounding push.
+        let typed_field_label = context.len() >= 5
+            && context[context.len() - 5..]
+                .iter()
+                .map(|t| t.text.as_str())
+                .eq(["Row", ":", ":", "field", "("]);
+        if prose_sink && !escaped_payload && !typed_field_label {
             failures.push(token.text.clone());
         }
     }
@@ -223,6 +231,14 @@ fn new_prose_labels_and_plain_body_delivery_cannot_bypass_shared_composition() {
         );
     }
     let main = fs::read_to_string(root.join("src/main.rs")).unwrap();
+    let removal = fs::read_to_string(root.join("src/diagnostics/removal.rs")).unwrap();
+    boundary(&removal, "report_completed", "super::report_warning_to(");
+    boundary(&removal, "diagnostic", "task_first(");
+    boundary(
+        &main,
+        "run_remove_with",
+        "diagnostics::removal::report_completed(",
+    );
     boundary(&main, "main", "diagnostics::render_error(");
     assert!(
         prose_bypasses(&function(&main, "main")).is_empty(),
@@ -253,6 +269,7 @@ fn synthetic_new_labels_fail_but_narrow_opaque_and_native_boundaries_do_not_mask
         r#"native_prompt("Name:");"#,
         r#"model.details.push("Paths are relative to '/work'.".into());"#,
         r#"model.details.field("Conflicting source:", heading.plain());"#,
+        r#"rows.push(Row::field("New context:", display(value)));"#,
     ] {
         assert!(
             prose_bypasses(source).is_empty(),

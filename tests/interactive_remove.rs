@@ -116,12 +116,15 @@ fn prompt_free_plain_and_styled_remove_results_errors_and_help_at_review_widths(
 }
 
 #[test]
-fn invalid_answer_association_uses_spaced_neutral_labels_without_a_tip() {
+fn retained_legacy_answers_warn_after_removal_with_neutral_labels_and_no_tip() {
     let root = tempfile::tempdir().unwrap();
-    let path = root.path().join("layer.yaml");
+    let app = root.path().join("layer-b");
+    fs::create_dir(&app).unwrap();
+    fs::create_dir(root.path().join("layer-a")).unwrap();
+    fs::write(root.path().join("layer-a/layer.yaml"), "name: layer-a\n").unwrap();
+    let path = app.join("layer.yaml");
     let original =
         "name: layer-b\ndependencies: [../layer-a]\nanswers:\n  layer-a:\n    variant: primary\n";
-    fs::write(&path, original).unwrap();
     for width in [40, 80] {
         for (environment, decorated) in [
             (vec![], true),
@@ -130,8 +133,9 @@ fn invalid_answer_association_uses_spaced_neutral_labels_without_a_tip() {
             (vec![("TERM", "dumb"), ("FORCE_COLOR", "1")], false),
             (vec![("CI", "true"), ("FORCE_COLOR", "1")], false),
         ] {
+            fs::write(&path, original).unwrap();
             let output = run(
-                root.path(),
+                &app,
                 &["remove", "layer-a"],
                 Settings {
                     width,
@@ -140,17 +144,21 @@ fn invalid_answer_association_uses_spaced_neutral_labels_without_a_tip() {
                 },
             );
             output.evidence(&format!("remove-orphan-{width}-{environment:?}"));
-            assert_eq!(output.status.exit_code(), 1);
+            assert_eq!(output.status.exit_code(), 0);
             let plain = output.plain();
             assert!(
-                plain.contains(
-                    "\n\n  Answer group: 'layer-a' at /answers/layer-a\n\n  Available answer keys: '../layer-a'\n\n  No files were changed.\n"
-                ),
+                plain.contains("saved answers were left unchanged"),
                 "{plain:?}"
             );
+            assert!(plain.contains("/answers/layer-a"));
+            assert!(plain.contains("Removal completed"));
+            assert!(plain.contains("Removed layer-a from layer-b."));
+            assert!(!plain.contains("No files were changed."));
+            assert!(plain.find("Warning:").unwrap() < plain.find("Removed layer-a").unwrap());
+            assert!(!plain.contains("\n\n✓ Removed"));
             assert!(!plain.contains("Tip:"));
             if decorated {
-                for label in ["Answer group:", "Available answer keys:"] {
+                for label in ["Layer manifest:", "Retained:", "Remaining issue:"] {
                     assert!(
                         output
                             .raw
@@ -163,7 +171,10 @@ fn invalid_answer_association_uses_spaced_neutral_labels_without_a_tip() {
                 assert!(!output.raw.contains('\x1b'), "{:?}", output.raw);
             }
             no_session(&plain);
-            assert_eq!(fs::read_to_string(&path).unwrap(), original);
+            let value: serde_json::Value =
+                serde_saphyr::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            assert!(value.get("dependencies").is_none());
+            assert_eq!(value["answers"]["layer-a"]["variant"], "primary");
         }
     }
 }
@@ -293,5 +304,34 @@ fn all_redirected_stream_masks_keep_remove_plain_and_completion_only_on_stdout()
         } else {
             assert!(file.is_empty(), "{file:?}");
         }
+    }
+}
+
+#[test]
+fn task_first_unclassified_name_failure_keeps_neutral_location_and_single_opening() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("layer.json"),
+        r#"{"name":"app","dependencies":[false,"pub@1.0.0"]}"#,
+    )
+    .unwrap();
+    for (environment, decorated) in [(vec![], true), (vec![("NO_COLOR", "1")], false)] {
+        let output = run(
+            root.path(),
+            &["remove", "pub"],
+            Settings {
+                width: 40,
+                environment: &environment,
+                ..Settings::default()
+            },
+        );
+        assert_eq!(output.status.exit_code(), 1);
+        let plain = output.plain();
+        assert!(plain.contains("Could not remove 'pub'."));
+        assert!(plain.contains("Location: /dependencies/0"));
+        assert!(plain.starts_with('\n'));
+        assert!(!plain.starts_with("\n\n"));
+        diagnostic_style_support::assert_compact_roles(&output.raw, decorated);
+        no_session(&plain);
     }
 }

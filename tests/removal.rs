@@ -122,7 +122,10 @@ fn name_and_reference_repeats_freeze_first_request_and_all_established_names() {
     .unwrap();
     assert_eq!(plan.selected().len(), 2);
     assert_eq!(plan.selected()[0].name.as_deref(), Some("@team/rules"));
-    assert_eq!(plan.selected()[0].answer_key.as_str(), "./source");
+    assert_eq!(
+        plan.selected()[0].answer_key.as_ref().unwrap().as_str(),
+        "./source"
+    );
     assert_eq!(
         plan.selected()[0].request,
         SourceOrigin::Argument {
@@ -232,7 +235,7 @@ fn current_name_is_not_reserved_and_source_questions_are_not_compiled_or_travers
 }
 
 #[test]
-fn identity_loader_still_enforces_structural_association_and_guarded_decode_rules() {
+fn strict_identity_loader_stays_strict_but_removal_requires_only_safe_name_projection() {
     let root = tempfile::tempdir().unwrap();
     write_json(
         root.path(),
@@ -248,15 +251,27 @@ fn identity_loader_still_enforces_structural_association_and_guarded_decode_rule
         r#"{"name":"INVALID"}"#,
     ] {
         fs::write(source.join("layer.json"), text).unwrap();
-        let failure = prepare_remove(root.path(), &requests(&["valid"])).unwrap_err();
         assert!(
-            matches!(
-                failure.errors[0].error,
-                RemovalError::UnavailableIdentity { .. }
-            ),
-            "{text}"
+            layer_manifest::load_identity(&layer_manifest::discover(&source).unwrap()).is_err()
         );
-        assert_eq!(failure.discoveries.len(), 2);
+        match prepare_remove(root.path(), &requests(&["valid"])) {
+            Ok(plan) => {
+                assert!(!text.contains(r#""name":"INVALID""#));
+                assert!(!text.contains(r#""name":"valid","name""#));
+                assert_eq!(plan.discoveries().len(), 2);
+            }
+            Err(failure) => {
+                assert!(
+                    text.contains(r#""name":"INVALID""#)
+                        || text.contains(r#""name":"valid","name""#)
+                );
+                assert!(matches!(
+                    failure.errors[0].error,
+                    RemovalError::UnavailableIdentity { .. }
+                ));
+                assert_eq!(failure.discoveries.len(), 2);
+            }
+        }
         prepare_remove(root.path(), &requests(&["./source"])).unwrap();
     }
 }
@@ -360,19 +375,20 @@ fn replacement_failure_keeps_plan_observations_and_reports_pre_update_state() {
 }
 
 #[test]
-fn malformed_current_associations_fail_even_for_exact_requests_and_repeated_removal_is_unknown() {
+fn unrelated_orphan_answers_are_preserved_and_repeated_removal_is_unknown() {
     let root = tempfile::tempdir().unwrap();
     write_json(
         root.path(),
         json!({"name":"app","dependencies":["./missing"],"answers":{"./orphan":{}}}),
     );
-    let original = fs::read(root.path().join("layer.json")).unwrap();
-    let failure = prepare_remove(root.path(), &requests(&["./missing"])).unwrap_err();
-    assert!(matches!(
-        failure.errors[0].error,
-        RemovalError::Prerequisite(_)
-    ));
-    assert_eq!(fs::read(root.path().join("layer.json")).unwrap(), original);
+    let plan = prepare_remove(root.path(), &requests(&["./missing"])).unwrap();
+    assert_eq!(plan.retentions().len(), 1);
+    apply_remove(&plan).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(root.path().join("layer.json")).unwrap())
+            .unwrap(),
+        json!({"name":"app","answers":{"./orphan":{}}})
+    );
     write_json(
         root.path(),
         json!({"name":"app","dependencies":["pub@1.0.0"],"answers":{"pub":{"old":false}}}),
@@ -426,7 +442,7 @@ fn canonical_removal_has_independent_native_output_expectations() {
 }
 
 #[test]
-fn own_invalid_question_definitions_still_block_exact_removal() {
+fn own_invalid_question_definitions_are_preserved_with_typed_inspection_findings() {
     let root = tempfile::tempdir().unwrap();
     write_json(
         root.path(),
@@ -435,11 +451,16 @@ fn own_invalid_question_definitions_still_block_exact_removal() {
             "questions":{"invalid":{"type":"not-a-type"}}
         }),
     );
-    let original = fs::read(root.path().join("layer.json")).unwrap();
-    let failure = prepare_remove(root.path(), &requests(&["./missing"])).unwrap_err();
-    assert!(matches!(
-        failure.errors[0].error,
-        RemovalError::Prerequisite(_)
-    ));
-    assert_eq!(fs::read(root.path().join("layer.json")).unwrap(), original);
+    let plan = prepare_remove(root.path(), &requests(&["./missing"])).unwrap();
+    assert!(!plan.inspection().is_complete());
+    assert!(plan.inspection().findings.iter().any(|finding| matches!(
+        finding.reason,
+        layer_manifest::schema::FindingReason::QuestionDefinition
+    )));
+    apply_remove(&plan).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(root.path().join("layer.json")).unwrap())
+            .unwrap(),
+        json!({"name":"app","questions":{"invalid":{"type":"not-a-type"}}})
+    );
 }

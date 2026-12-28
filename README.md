@@ -23,8 +23,9 @@ content connected to its sources while making project-specific changes clear.
 **This is an initial prototype.** Use `hydragen init` to create a layer manifest
 identifying a layer, and `hydragen add` to record verified local-path dependencies
 and answers to their questions. `hydragen remove` stops selected direct
-relationships and deletes their saved answers. These dependency commands change
-only the current layer manifest: they do not fetch, copy or delete content, render
+relationships and deletes saved answers only when ownership is proven. These
+dependency commands change only the current layer manifest: they do not fetch,
+copy or delete content, render
 a workspace, capture contributions, or change Git. Publishing and registry access
 are not implemented.
 
@@ -353,27 +354,38 @@ hydragen remove shared-agent-rules
 hydragen remove ../shared-config @team/rules@1.2.0
 ```
 
-Remove never prompts or asks for confirmation. It deletes each selected declaration
-and its entire saved answer group. Re-adding does not restore those answers.
+Remove never prompts or asks for confirmation. It deletes selected declarations.
+Whole saved answer groups are deleted only when all their possible owners are
+proven selected.
+Legacy or uncertain answers stay unchanged, with an explicit warning after success.
+For example, removing `../layer-a` retains an unmatched old `answers.layer-a`
+group rather than guessing that it belongs to that path. Re-adding does not
+restore deleted answers.
 Source directories, project and workspace files, and contributions are untouched;
 removal does not check whether contributions still work without the dependency.
 
 An exact stored reference takes priority over name lookup. Copy the reference
 unchanged from `dependencies`: alternative path spellings and symlink aliases do
-not match. A batch using only exact
-references needs no dependency-source access, even if selected or unselected
+not match. All occurrences of an identical stored string are selected together
+and reported once, even if that string is an invalid reference. A batch using
+only exact references needs no dependency-source access, even if selected or unselected
 sources are missing or invalid. Published declarations can be removed offline.
 
 Otherwise, selection uses declared names, not directory basenames. Name lookup
 needs every direct local source's identity to rule out conflicting names—even
 when the requested name is published. If any identity is unavailable or the name
-is ambiguous, use exact stored references instead. Any selection or validation
-failure rejects the whole batch without changing declarations, answers or formatting.
+is ambiguous, use exact stored references instead. Identical references form one
+selection; different references sharing a name remain ambiguous. Any unsafe or
+unknown selection rejects the whole batch without changing declarations, answers
+or formatting. Unrelated metadata or question problems do not block a safely
+proven removal; success warns about remaining issues rather than certifying validity.
 Repeated selections within one invocation are removed once.
 
-Like add, remove finds the nearest enclosing layer manifest, with no fallback
-from an invalid selection. See the [answer cleanup reference](docs/layer-questions.md#removing-a-dependency-and-its-answers)
-for details.
+Like add, remove uses the nearest enclosing layer manifest. If that file cannot
+be safely read or interpreted, it does not try another filename or an ancestor
+layer. See the [answer cleanup reference](docs/layer-questions.md#removing-a-dependency-and-its-answers)
+for detailed cleanup and retention rules. Results use the destination's valid
+name, or its actual selected layer manifest path when no valid name is available.
 
 ## Output and automation
 
@@ -418,8 +430,9 @@ and `-`, optionally as `@scope/name`, with at most 214 characters in the complet
 name. Unscoped names and scopes cannot start with `.` or `_`; the name after a
 scope can. Whitespace, uppercase, and other characters are rejected, never silently
 rewritten. These rules apply to init name flags, guided Name input, completed
-directory-derived suggestions, and every layer manifest loader; existing layer
-manifests with invalid names need deliberate correction. A layer's declared name
+directory-derived suggestions, and strict layer manifest loading. Remove can
+preserve an invalid destination name with a warning; it does not make that name
+valid. Existing invalid names need deliberate correction. A layer's declared name
 is separate from its directory name and the fixed layer manifest filename.
 
 Author accepts an object with a required non-blank `name` and optional `email` and
@@ -487,7 +500,9 @@ the file.
 
 Add and remove update only the selected current layer manifest, which must be a
 regular file, not a symlink. Dependency and answer-input files are read only.
-Failed validation, cancellation, help and version leave files untouched.
+Failed prerequisites or preservation checks, cancellation, help and version leave
+files untouched. Add still requires full validity; remove can preserve unrelated
+invalid values while warning about them.
 Updates use a hidden staging file beside the layer manifest and atomic replacement,
 preserving file permissions. Handled failures before replacement leave the original
 intact; cleanup failures identify any staging file left behind. Replacement changes
@@ -509,7 +524,7 @@ There is no lock or concurrent-edit check: simultaneous writers can overwrite
 each other's updates. Avoid editing the layer manifest concurrently with add or remove.
 See the [canonical formatting design](openspec/changes/pretty-layer-manifest-updates/design.md)
 and the [addition](openspec/specs/layer-dependency-addition/spec.md) and
-[removal specifications](openspec/changes/remove-layer-dependencies/specs/layer-dependency-removal/spec.md)
+[removal specifications](openspec/changes/validate-removal-prerequisites/specs/layer-dependency-removal/spec.md)
 for the detailed contract; the formatting design supersedes the older source-layout
 preservation rules.
 

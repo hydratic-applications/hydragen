@@ -127,6 +127,42 @@ pub struct LoadedLayerManifest {
     pub questions: crate::questions::schema::CompiledQuestions,
 }
 
+/// Guarded syntax observation, without a claim that metadata or content is valid.
+/// Only operation-specific code may decide which content facts it requires.
+#[derive(Clone, Debug)]
+pub struct DecodedLayerManifest {
+    pub path: PathBuf,
+    pub format: LayerManifestFormat,
+    pub document: Value,
+    pub source: String,
+}
+
+pub(crate) fn observe(
+    discovery: &LayerManifestDiscovery,
+) -> Result<DecodedLayerManifest, LayerManifestError> {
+    let (candidate, source) = read_selected(discovery)?;
+    observe_source(&candidate.path, candidate.format, source)
+}
+
+pub(crate) fn observe_source(
+    path: &Path,
+    format: LayerManifestFormat,
+    source: String,
+) -> Result<DecodedLayerManifest, LayerManifestError> {
+    let document =
+        decode::document(&source, format).map_err(|message| LayerManifestError::Decode {
+            path: path.to_owned(),
+            format,
+            message,
+        })?;
+    Ok(DecodedLayerManifest {
+        path: path.to_owned(),
+        format,
+        document,
+        source,
+    })
+}
+
 /// Read only the candidate selected by the original observation. Never retry a lower priority.
 pub fn load(discovery: &LayerManifestDiscovery) -> Result<LoadedLayerManifest, LayerManifestError> {
     let (candidate, text) = read_selected(discovery)?;
@@ -172,13 +208,7 @@ pub fn load_identity(
     discovery: &LayerManifestDiscovery,
 ) -> Result<LayerIdentity, LayerManifestError> {
     let (candidate, source) = read_selected(discovery)?;
-    let document = decode::document(&source, candidate.format).map_err(|message| {
-        LayerManifestError::Decode {
-            path: candidate.path.clone(),
-            format: candidate.format,
-            message,
-        }
-    })?;
+    let document = observe_source(&candidate.path, candidate.format, source)?.document;
     schema::validate_identity_content(&document).map_err(|source| {
         LayerManifestError::Metadata {
             path: candidate.path.clone(),
@@ -203,12 +233,8 @@ pub fn parse_source(
     format: LayerManifestFormat,
     source: String,
 ) -> Result<LoadedLayerManifest, LayerManifestError> {
-    let document =
-        decode::document(&source, format).map_err(|message| LayerManifestError::Decode {
-            path: path.to_owned(),
-            format,
-            message,
-        })?;
+    let observed = observe_source(path, format, source)?;
+    let document = observed.document;
     let questions =
         schema::validate_and_compile(&document).map_err(|source| LayerManifestError::Metadata {
             path: path.to_owned(),
@@ -223,7 +249,7 @@ pub fn parse_source(
         format,
         metadata,
         document,
-        source,
+        source: observed.source,
         questions,
     })
 }

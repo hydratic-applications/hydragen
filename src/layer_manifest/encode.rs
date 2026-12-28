@@ -26,12 +26,36 @@ pub fn encode_document(
 ) -> Result<Vec<u8>, EncodeError> {
     schema::validate(document)
         .map_err(|error| EncodeError::Metadata(MetadataError::from(error)))?;
+    let (bytes, decoded) = canonical_roundtrip(document, format)?;
+    // Strict callers still certify content on both sides of serialization.
+    schema::validate(&decoded)
+        .map_err(|source| EncodeError::Metadata(MetadataError::from(source)))?;
+    Ok(bytes)
+}
+
+/// Private syntax primitive, not a public unchecked encoder. Callers must prove
+/// operation prerequisites and the complete intended mutation independently.
+pub(super) fn canonical_roundtrip(
+    document: &Value,
+    format: LayerManifestFormat,
+) -> Result<(Vec<u8>, Value), EncodeError> {
+    canonical_roundtrip_with(document, format, std::convert::identity)
+}
+
+// Local serializer-fault seam: production passes identity. The native serializer,
+// guarded decoder and complete equality check always run; this cannot supply a
+// decoded value or bypass the parser's acceptance rules.
+pub(super) fn canonical_roundtrip_with(
+    document: &Value,
+    format: LayerManifestFormat,
+    serialized: impl FnOnce(String) -> String,
+) -> Result<(Vec<u8>, Value), EncodeError> {
     let error = |message| EncodeError::Serialization { format, message };
     let ordered = OrderedValue {
         value: document,
         context: Context::Root,
     };
-    let mut text = match format {
+    let text = match format {
         LayerManifestFormat::Yaml | LayerManifestFormat::Yml => {
             let mut options = serde_saphyr::SerializerOptions::default();
             options.indent_step = 2;
@@ -46,6 +70,7 @@ pub fn encode_document(
             serde_json::to_string_pretty(&ordered).map_err(|source| error(source.to_string()))?
         }
     };
+    let mut text = serialized(text);
     // Native serializers use LF and escape carriage returns inside values. Never
     // normalize the serialized text: that could change a multiline string payload.
     if !text.ends_with('\n') {
@@ -57,9 +82,7 @@ pub fn encode_document(
             "The complete document cannot roundtrip with its exact JSON types and data.".into(),
         ));
     }
-    schema::validate(&decoded)
-        .map_err(|source| EncodeError::Metadata(MetadataError::from(source)))?;
-    Ok(text.into_bytes())
+    Ok((text.into_bytes(), decoded))
 }
 
 #[derive(Clone, Copy)]

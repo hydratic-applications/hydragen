@@ -142,7 +142,7 @@ fn mixed_unknown_batch_and_repeated_later_removal_leave_original_bytes_unformatt
     assert!(output.stdout.is_empty());
     let error = text(&output.stderr);
     assert!(
-        error.contains("Dependency checks failed (2 errors)"),
+        error.contains("Removal could not complete (2 errors)"),
         "{error}"
     );
     assert!(error.find("'unknown'").unwrap() < error.find("'other@3.0.0'").unwrap());

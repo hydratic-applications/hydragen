@@ -195,8 +195,11 @@ For example, `../shared-ui` uses `../shared-ui`, while `@team/ui@1.2.0` uses
 `@team/ui`. Saved groups must match a declaration in the consuming
 [layer's](#layer) [layer manifest](#layer-manifest), and declarations must derive
 unique keys. The same keys identify saved and supplied [answers](#layer-answer).
-Removing a direct [dependency](#dependency) declaration removes its complete saved
-[answer](#layer-answer) group, not the source [layer](#layer) or its content.
+Removing direct [dependency](#dependency) declarations deletes a complete saved
+[answer](#layer-answer) group only when every possible owner is proven selected.
+Unmatched groups or data whose ownership is uncertain are retained, not assigned
+to a [dependency](#dependency) by name similarity. Removal does not delete the
+source [layer](#layer) or its content.
 
 ## Contribution
 

@@ -73,9 +73,7 @@ pub fn assert_help(text: &str, target: &str, width: u16) {
             assert_eq!(names, ["init", "add", "remove"], "{commands}");
             assert!(words(commands).contains("init Set up the current directory as a layer"));
             assert!(words(commands).contains("add Add one or more layers to the current layer"));
-            assert!(words(commands).contains(
-                "remove Remove dependencies and their saved answers from the current layer"
-            ));
+            assert!(words(commands).contains("remove Remove dependencies from the current layer"));
             assert!(prose.contains("Show general help"));
             assert!(prose.contains("Show version"));
             assert!(text.contains("-V, --version"));
@@ -169,19 +167,28 @@ pub fn assert_help(text: &str, target: &str, width: u16) {
         "remove" => {
             assert_eq!(
                 words(before_usage),
-                "Remove dependencies and their saved answers from the current layer"
+                "Remove dependencies from the current layer"
             );
             assert_eq!(words(synopsis), "hydragen remove [OPTIONS] <LAYER>...");
             for fact in [
-                "Removes selected dependencies from the current layer's layer manifest, along with their saved answers.",
+                "Removes selected dependencies from the current layer's layer manifest and saved answers proven to belong only to them.",
                 "The current layer is identified by the nearest layer manifest in this directory or its parents.",
-                "Stored paths must match exactly;",
+                "It does not delete the layers' content.",
+                "Select a declared layer name or an exact stored dependency reference, including a published name@version.",
+                "Stored paths must match exactly; equivalent path spellings are not matched or resolved.",
                 "A batch of exact references needs no source access.",
                 "Name lookup reads every direct local source identity, even for a published-name request,",
+                "and fails if any identity is unavailable or the name is ambiguous; use exact stored references in that case.",
+                "Searches this directory and its parents for the nearest layer manifest.",
                 "Unknown selections fail the whole batch without changes.",
-                "complete saved answer groups together",
-                "Does not delete content, source directories, contributions or project files,",
+                "Repeated selections are removed once, in first-request order.",
+                "Removes declarations and whole saved answer groups proven to belong only to the selected dependencies, then formats the destination layer manifest.",
+                "Answers shared with surviving dependencies, unmatched groups and uncertain data remain unchanged with a warning.",
+                "Unrelated configuration issues do not block a safe removal.",
+                "Warnings describe remaining issues after completion; success does not certify the remaining configuration.",
+                "Does not delete content, source directories, contributions or project files, fetch layers, render files or change Git.",
                 "Always prompt-free, including in a terminal.",
+                "--non-interactive may appear before or after remove.",
                 "Show help for hydragen remove",
             ] {
                 assert!(prose.contains(fact), "missing {fact:?}: {text}");

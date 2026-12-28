@@ -93,35 +93,57 @@ pub fn append_dependencies(
     canonical_candidate(layer, &expected_document(layer, references)?)
 }
 
-/// Remove only frozen declaration indices and their declaration-derived complete
-/// answer groups. All unrelated decoded values remain in the expected document.
+/// Prove and encode the frozen removal mutation, including only answer members
+/// whose ownership was proved. Uncertain and unrelated values remain unchanged.
 pub fn remove_dependencies(plan: &crate::removal::RemovePlan) -> Result<String, EditError> {
+    remove_dependencies_with(plan, std::convert::identity)
+}
+
+fn remove_dependencies_with(
+    plan: &crate::removal::RemovePlan,
+    serialized: impl FnOnce(String) -> String,
+) -> Result<String, EditError> {
     let layer = plan.current();
-    let mut expected = layer.document.clone();
-    let object = expected.as_object_mut().expect("validated current object");
-    let dependencies = object
-        .get_mut("dependencies")
-        .and_then(Value::as_array_mut)
-        .expect("nonempty removal plan");
-    let mut index = 0;
-    dependencies.retain(|_| {
-        let keep = !plan.selected().iter().any(|entry| entry.index == index);
-        index += 1;
-        keep
-    });
-    if dependencies.is_empty() {
-        object.remove("dependencies");
+    let expected = crate::removal::expected_document(plan)?;
+    let changed = || EditError::UnintendedChange {
+        path: layer.path.clone(),
+        format: layer.format,
+        reason: "Prepared content differs from the frozen removal mutation.".into(),
+    };
+    if expected != *plan.expected_document() {
+        return Err(changed());
     }
-    if let Some(groups) = object.get_mut("answers").and_then(Value::as_object_mut) {
-        let mut deleted = false;
-        for entry in plan.selected() {
-            deleted |= groups.remove(entry.answer_key.as_str()).is_some();
+    let (bytes, decoded) = super::encode::canonical_roundtrip_with(&expected, layer.format, serialized).map_err(|_| {
+        // Serialization messages can contain saved answer values. This
+        // operation-specific boundary exposes only safe, typed attribution.
+        EditError::UnsupportedEdit {
+            path: layer.path.clone(), format: layer.format,
+            reason: "The complete intended configuration cannot be represented and guarded-roundtripped exactly in this format.".into(),
         }
-        if deleted && groups.is_empty() {
-            object.remove("answers");
-        }
+    })?;
+    if decoded != expected {
+        return Err(changed());
     }
-    canonical_candidate(layer, &expected)
+    // Equality proves all survivor data and permitted cleanup, including mixed
+    // arrays and intentionally unmatched retained answers. Full validity does not.
+    if !decoded.is_object()
+        || decoded
+            .get("dependencies")
+            .is_some_and(|value| !value.is_array())
+    {
+        return Err(changed());
+    }
+    String::from_utf8(bytes).map_err(|_| changed())
+}
+
+/// Tests may corrupt only native serialized text, never the frozen plan, expected
+/// data, parser or decoded result. All ordinary removal preparation checks run.
+#[cfg(test)]
+pub(crate) fn remove_with_corrupted_serialization(
+    plan: &crate::removal::RemovePlan,
+    serialized: impl FnOnce(String) -> String,
+) -> Result<String, EditError> {
+    remove_dependencies_with(plan, serialized)
 }
 
 /// Prepare one combined canonical candidate. No file access or staging.

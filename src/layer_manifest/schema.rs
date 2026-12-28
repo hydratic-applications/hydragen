@@ -14,8 +14,15 @@ use sha2::{Digest, Sha256};
 use crate::diagnostic_text::display;
 
 mod associations;
+mod inspection;
 mod name_diagnostics;
-pub use associations::{AnswerKey, AssociationError, Declaration};
+pub use associations::{
+    AnswerKey, AssociationError, AssociationObservation, AssociationOccurrence, Declaration,
+};
+pub use inspection::{
+    Finding, FindingReason, InspectionBudget, InspectionLimit, InspectionLimitation,
+    InspectionPhase, InspectionReport, SchemaRule,
+};
 
 const SCHEMA: &str = include_str!("../../schemas/layer-manifest.schema.json");
 // An in-memory resource identifier, not a published URL or a layer manifest property.
@@ -508,6 +515,12 @@ pub enum Reference<'a> {
 /// Classify a portable reference offline, preserving its complete accepted spelling.
 pub fn classify_reference(value: &str) -> Result<Reference<'_>, Error> {
     cached(&VALIDATORS, SCHEMA)?.classify_reference(value)
+}
+
+/// Partial offline ownership for operation-specific proofs. Structural validity
+/// is not implied; unknown occurrences remain part of the relation.
+pub fn observe_associations(document: &Value) -> Result<AssociationObservation, Error> {
+    cached(&VALIDATORS, SCHEMA)?.observe_associations(document)
 }
 
 #[cfg(test)]

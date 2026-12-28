@@ -9,17 +9,20 @@ exact names or paths, while preserving predictable automation.
 
 - In an eligible interactive terminal, offer a cliclack multi-select when
   `hydragen remove` receives no selections.
-- List direct dependencies in declaration order by their exact stored references.
+- List identical raw-string reference groups once in first-occurrence declaration
+  order, retaining all occurrence identities, including invalid strings.
   Do not read source layers just to populate or label choices.
 - Start with nothing selected; require at least one selection, explain that
-  removal deletes associated saved answers but not source or project files, and
-  support cancellation without writes.
+  removal deletes only provably owned answer members, retains uncertain data with
+  warnings and does not delete source or project files. Support cancellation
+  without writes.
 - Keep explicit arguments prompt-free. Keep argument-free automation a usage
   failure before project access, including CI, redirected streams, and
   `--non-interactive`.
 - Report an empty dependency list as a successful informational no-op, without a
   picker, formatting, or writes.
-- Reuse existing selection, answer cleanup, canonical encoding, atomic replacement,
+- Reuse operation-aware selection, proven answer cleanup/conservative retention,
+  canonical preservation proof, atomic replacement,
   styling and truthful write-state reporting.
 - Supersede only the initial removal change's always-prompt-free/no-arguments
   policy and its corresponding help/completion rules. No new flags or confirmation
@@ -37,12 +40,14 @@ exact names or paths, while preserving predictable automation.
 - `layer-dependency-removal`: Allow a guided no-argument route while retaining
   prompt-free explicit batches, automation boundaries, and removal safety.
   This capability is introduced by the prerequisite
-  `remove-layer-dependencies`, which is implemented but not yet archived.
+  `remove-layer-dependencies`, then refined by `validate-removal-prerequisites`;
+  reconcile those prerequisites before applying this unimplemented follow-up.
 
 ## Impact
 
-- Depends on the implemented `remove-layer-dependencies` and its answer-key
-  prerequisite; it must not be applied independently of that baseline.
+- Depends on `remove-layer-dependencies`, its answer-key prerequisite and
+  `validate-removal-prerequisites`; it must not be applied independently of that
+  integrated, verified baseline.
 - Changes CLI parsing/dispatch in `src/main.rs`, shared interaction in
   `src/interaction.rs`, removal preparation in `src/removal.rs`, and help/parser
   metadata and diagnostics.

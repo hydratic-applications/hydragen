@@ -62,7 +62,7 @@ enum Command {
     Init(InitArgs),
     /// Add one or more layers to the current layer
     Add(AddArgs),
-    /// Remove dependencies and their saved answers from the current layer
+    /// Remove dependencies from the current layer
     Remove(RemoveArgs),
 }
 
@@ -243,9 +243,12 @@ fn run(
         Command::Add(_) => {
             std::env::current_dir().map_err(diagnostics::AddCommandError::CurrentDirectory)?
         }
-        Command::Remove(_) => {
-            std::env::current_dir().map_err(diagnostics::RemoveCommandError::CurrentDirectory)?
-        }
+        Command::Remove(arguments) => std::env::current_dir().map_err(|source| {
+            diagnostics::RemoveCommandError::CurrentDirectory {
+                source,
+                requests: arguments.layers.clone(),
+            }
+        })?,
         Command::Init(_) => std::env::current_dir()
             .map_err(|source| diagnostics::CliIoError::CurrentDirectory { source }.into_io())?,
     };
@@ -408,12 +411,23 @@ fn run_remove_with(
         RemoveCommandError::Verification {
             failure,
             invocation: directory.to_owned(),
+            requests: requests.to_vec(),
         }
     })?;
     for discovery in plan.discoveries() {
         diagnostics::warn_duplicates(discovery, presentation, invocation);
     }
-    hydragen::removal::apply_remove(&plan).map_err(RemoveCommandError::Apply)?;
+    let outcome =
+        hydragen::removal::apply_remove(&plan).map_err(|source| RemoveCommandError::Apply {
+            source,
+            requests: requests.to_vec(),
+        })?;
+    diagnostics::removal::report_completed(
+        &outcome,
+        presentation,
+        invocation,
+        &mut io::stderr().lock(),
+    );
     // A successful apply has committed replacement. Both write and flush failures
     // must retain that state rather than claim that removal changed nothing.
     invocation
@@ -421,7 +435,12 @@ fn run_remove_with(
         .and_then(|()| output.write_all(presentation.remove_completion(&plan).as_bytes()))
         .and_then(|()| output.flush())
         .map_err(|source| RemoveCommandError::Completion {
-            layer: plan.current().metadata.name.clone(),
+            layer: match plan.destination() {
+                hydragen::removal::RemovalDestination::Name(name) => name.clone(),
+                hydragen::removal::RemovalDestination::LayerManifest(path) => {
+                    path.display().to_string()
+                }
+            },
             path: plan.current().path.clone(),
             source,
         })
@@ -1798,7 +1817,7 @@ mod tests {
                 "even for a published-name request",
                 "every direct local source identity",
                 "whole batch without changes",
-                "complete saved answer groups",
+                "whole saved answer groups proven to belong only to the selected dependencies",
                 "Does not delete content",
                 "Always prompt-free",
             ] {

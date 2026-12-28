@@ -12,7 +12,7 @@ mod content;
 mod io_context;
 mod operations;
 mod questions;
-mod removal;
+pub(crate) mod removal;
 
 pub(crate) use removal::RemoveCommandError;
 
