@@ -503,9 +503,10 @@ impl Case {
                 case.arguments[1] = "../other".into();
                 case.layer("other", "other");
                 case.facts.extend(strings(&[
-                    "Existing dependency 'rules@2.0.0'",
-                    "Conflicting source: Existing dependency 'rules@1.2.3'",
-                    "existing declarations are not replaced",
+                    "Duplicate answer key: 'rules'",
+                    "Declaration: /dependencies/0 ('rules@1.2.3')",
+                    "Declaration: /dependencies/1 ('rules@2.0.0')",
+                    "different published versions of the same name share one key",
                 ]));
                 case.absent.push("Source '../other'".into());
             }
@@ -520,20 +521,22 @@ impl Case {
                 ));
                 case.layer("other", "other");
                 case.arguments[1] = "../other".into();
-                case.facts.extend(strings(&["Layer name 'rules' is already in use.", "Remove the redundant existing dependency declaration from the current layer manifest"]));
                 let identity = fs::canonicalize(case.root.path().join("rules")).unwrap();
-                case.facts
-                    .push("Both declarations refer to the same layer directory.".into());
                 case.absent.push(identity.display().to_string());
                 case.absent
                     .extend(strings(&["Existing source path:", "Declared source path:"]));
                 if label == "existing-identical-duplicates" {
                     case.facts.extend(strings(&[
-                        "Existing dependency '../rules' (declaration 2)",
-                        "Conflicting source: Existing dependency '../rules' (declaration 1)",
+                        "Duplicate answer key: '../rules'",
+                        "Declaration: /dependencies/0 ('../rules')",
+                        "Declaration: /dependencies/1 ('../rules')",
+                        "Keep only one dependency declaration for each answer key",
                     ]));
                 } else {
                     case.facts.extend(strings(&[
+                        "Layer name 'rules' is already in use.",
+                        "Remove the redundant existing dependency declaration from the current layer manifest",
+                        "Both declarations refer to the same layer directory.",
                         "Existing dependency '../rules/.'",
                         "Conflicting source: Existing dependency '../rules'",
                     ]));
@@ -625,11 +628,12 @@ impl Case {
                 ]));
             }
             "repeated-ambiguous" => {
-                case.current("name: app\ndependencies: [../missing, ../missing]\n");
+                // Repeated arguments still need occurrence labels. Identical
+                // stored declarations now fail earlier, in offline association.
+                case.current("name: app\ndependencies: [../missing]\n");
                 case.arguments = strings(&["add", "../missing", "bare-name", "../missing"]);
                 case.labels = strings(&[
-                    "Existing dependency '../missing' (declaration 1)",
-                    "Existing dependency '../missing' (declaration 2)",
+                    "Existing dependency '../missing'",
                     "Source '../missing' (argument 1)",
                     "Source 'bare-name'",
                     "Source '../missing' (argument 3)",
@@ -745,10 +749,9 @@ impl Case {
         let failures = self.labels.len().max(1);
         let labels = self.labels.iter().map(String::as_str).collect::<Vec<_>>();
         super::diagnostic_body_support::assert_verification(text, failures, &labels);
-        let same_identity = matches!(
-            self.label,
-            "existing-identical-duplicates" | "existing-alias-duplicates"
-        );
+        // Exact duplicate text is rejected offline before directory identities
+        // are observed. Only the distinct-alias case reaches source verification.
+        let same_identity = self.label == "existing-alias-duplicates";
         assert_eq!(
             text.matches("Both declarations refer to the same layer directory.")
                 .count(),
@@ -757,11 +760,7 @@ impl Case {
             self.label
         );
         if same_identity {
-            let references = if self.label == "existing-identical-duplicates" {
-                "Existing dependency '../rules' (declaration 2)\n  Conflicting source: Existing dependency '../rules' (declaration 1)"
-            } else {
-                "Existing dependency '../rules/.'\n  Conflicting source: Existing dependency '../rules'"
-            };
+            let references = "Existing dependency '../rules/.'\n  Conflicting source: Existing dependency '../rules'";
             assert!(
                 text.contains(&format!(
                     "\n  {references}\n  Both declarations refer to the same layer directory.\n"

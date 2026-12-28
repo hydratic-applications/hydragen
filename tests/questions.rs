@@ -71,9 +71,13 @@ fn frozen_sources_keep_request_and_lexical_question_order_and_ignore_unrequested
 #[test]
 fn saved_falsy_values_are_present_and_extras_and_predeclared_groups_are_preserved() {
     let root = tempfile::tempdir().unwrap();
-    let stored = json!({"s":{"false":false,"zero":0,"empty":"","null":null,"stale":{"x":1}},
+    let stored = json!({"../s":{"false":false,"zero":0,"empty":"","null":null,"stale":{"x":1}},
         "unrequested":{"anything":42}});
-    let app = write(root.path(), "app", json!({"name":"app","answers":stored}));
+    let app = write(
+        root.path(),
+        "app",
+        json!({"name":"app","dependencies":["../s","unrequested@1.0.0"],"answers":stored}),
+    );
     write(
         root.path(),
         "s",
@@ -87,7 +91,7 @@ fn saved_falsy_values_are_present_and_extras_and_predeclared_groups_are_preserve
     let additions = questions.complete(&SuppliedAnswers::empty()).unwrap();
     assert!(additions.is_empty());
     assert_eq!(add.current().document["answers"], stored);
-    assert!(!additions.is_noop(&add)); // The dependency reference is still new.
+    assert!(additions.is_noop(&add));
 }
 
 #[test]
@@ -96,7 +100,7 @@ fn invalid_saved_values_fail_before_file_can_replace_and_conflicts_keep_both_loc
     let app = write(
         root.path(),
         "app",
-        json!({"name":"app","answers":{"s":{"q":1}}}),
+        json!({"name":"app","dependencies":["../s"],"answers":{"../s":{"q":1}}}),
     );
     write(
         root.path(),
@@ -114,16 +118,17 @@ fn invalid_saved_values_fail_before_file_can_replace_and_conflicts_keep_both_loc
     ));
     fs::write(
         app.join("layer.json"),
-        json!({"name":"app","answers":{"s":{"q":"old"}}}).to_string(),
+        json!({"name":"app","dependencies":["../s"],"answers":{"../s":{"q":"old"}}}).to_string(),
     )
     .unwrap();
     let add = prepare_add(&app, &["../s".into()]).unwrap();
     let questions = prepare_questions(&add).unwrap();
-    let equal =
-        SuppliedAnswers::from_value(json!({"s":{"q":"old"}}), Some("input.json".into())).unwrap();
+    let equal = SuppliedAnswers::from_value(json!({"../s":{"q":"old"}}), Some("input.json".into()))
+        .unwrap();
     assert!(questions.complete(&equal).unwrap().is_empty());
     let changed =
-        SuppliedAnswers::from_value(json!({"s":{"q":"new"}}), Some("input.json".into())).unwrap();
+        SuppliedAnswers::from_value(json!({"../s":{"q":"new"}}), Some("input.json".into()))
+            .unwrap();
     let failure = questions.complete(&changed).unwrap_err();
     assert!(matches!(
         failure.issues[0].error,
@@ -160,15 +165,15 @@ fn completeness_ignores_annotations_and_supplied_membership_is_strict() {
         QuestionError::Missing
     ));
     for value in [
-        json!({"other":{}}),
-        json!({"s":{"stale":1}}),
+        json!({"../other":{}}),
+        json!({"../s":{"stale":1}}),
         json!({"answers":{}}),
     ] {
         let supplied = SuppliedAnswers::from_value(value, None).unwrap();
         let failure = questions.complete(&supplied).unwrap_err();
         assert!(failure.issues.iter().any(|i| matches!(
             i.error,
-            QuestionError::UnknownLayer { .. } | QuestionError::UnknownQuestion { .. }
+            QuestionError::UnknownAnswerKey { .. } | QuestionError::UnknownQuestion { .. }
         )));
     }
 }
@@ -224,7 +229,7 @@ fn file_path_uses_invocation_directory_and_combines_with_saved_without_writing()
     let app = write(
         root.path(),
         "app",
-        json!({"name":"app","answers":{"s":{"saved":false}}}),
+        json!({"name":"app","dependencies":["../s"],"answers":{"../s":{"saved":false}}}),
     );
     let nested = app.join("src");
     fs::create_dir(&nested).unwrap();
@@ -235,7 +240,7 @@ fn file_path_uses_invocation_directory_and_combines_with_saved_without_writing()
     );
     fs::write(
         nested.join("answers.json"),
-        r#"{"s":{"new":[null,{},false,0,""]}}"#,
+        r#"{"../s":{"new":[null,{},false,0,""]}}"#,
     )
     .unwrap();
     fs::write(app.join("answers.json"), "malformed parent input").unwrap();
@@ -359,7 +364,7 @@ fn inline_validation_reuses_saved_values_and_keeps_inline_pointers_for_relations
         root.path(),
         "app",
         json!({"name":"app","dependencies":["../s"],
-        "answers":{"s":{"q/~":false,"stale":7}}}),
+        "answers":{"../s":{"q/~":false,"stale":7}}}),
     );
     write(
         root.path(),
@@ -368,18 +373,18 @@ fn inline_validation_reuses_saved_values_and_keeps_inline_pointers_for_relations
     );
     let plan = prepare_add(&app, &["../s".into()]).unwrap();
     let questions = prepare_questions(&plan).unwrap();
-    let supplied = decode_inline_answers(r#"{"s":{"q/~":false}}"#).unwrap();
+    let supplied = decode_inline_answers(r#"{"../s":{"q/~":false}}"#).unwrap();
     assert_eq!(supplied.origin(), &SuppliedAnswerOrigin::Inline);
     assert!(questions.complete(&supplied).unwrap().is_noop(&plan));
-    let supplied = decode_inline_answers(r#"{"s":{"q/~":true}}"#).unwrap();
+    let supplied = decode_inline_answers(r#"{"../s":{"q/~":true}}"#).unwrap();
     let failure = questions.complete(&supplied).unwrap_err();
     assert!(matches!(&failure.issues[0].error,QuestionError::Conflict {
         saved:AnswerLocation::Saved {pointer,..},
         supplied:AnswerLocation::Inline {pointer: inline},
-    } if pointer=="/answers/s/q~1~0" && inline=="/s/q~1~0"));
+    } if pointer=="/answers/..~1s/q~1~0" && inline=="/..~1s/q~1~0"));
     for (text, pointer) in [
-        (r#"{"s":{"q/~":0}}"#, "/s/q~1~0"),
-        (r#"{"s":{"unknown":null}}"#, "/s/unknown"),
+        (r#"{"../s":{"q/~":0}}"#, "/..~1s/q~1~0"),
+        (r#"{"../s":{"unknown":null}}"#, "/..~1s/unknown"),
         (r#"{"other":{}}"#, "/other"),
     ] {
         let supplied = decode_inline_answers(text).unwrap();
@@ -393,7 +398,7 @@ fn inline_validation_reuses_saved_values_and_keeps_inline_pointers_for_relations
                 | QuestionError::UnknownQuestion {
                     location: AnswerLocation::Inline { pointer: p },
                 }
-                | QuestionError::UnknownLayer {
+                | QuestionError::UnknownAnswerKey {
                     location: AnswerLocation::Inline { pointer: p },
                 } => p == pointer,
                 _ => false,
@@ -404,12 +409,12 @@ fn inline_validation_reuses_saved_values_and_keeps_inline_pointers_for_relations
 }
 
 #[test]
-fn conflicts_use_declared_scoped_names_and_escaped_exact_ids_not_directory_names() {
+fn conflicts_keep_declared_scoped_names_separate_from_path_keys_and_escape_exact_ids() {
     let root = tempfile::tempdir().unwrap();
     let app = write(
         root.path(),
         "app",
-        json!({"name":"app","answers":{"@team/buttons":{"q/~":0}}}),
+        json!({"name":"app","dependencies":["../unrelated-directory"],"answers":{"../unrelated-directory":{"q/~":0}}}),
     );
     write(
         root.path(),
@@ -419,7 +424,7 @@ fn conflicts_use_declared_scoped_names_and_escaped_exact_ids_not_directory_names
     let add = prepare_add(&app, &["../unrelated-directory".into()]).unwrap();
     let plan = prepare_questions(&add).unwrap();
     let values = SuppliedAnswers::from_value(
-        json!({"@team/buttons":{"q/~":false}}),
+        json!({"../unrelated-directory":{"q/~":false}}),
         Some("file.json".into()),
     )
     .unwrap();
@@ -433,6 +438,8 @@ fn conflicts_use_declared_scoped_names_and_escaped_exact_ids_not_directory_names
     else {
         panic!("conflict");
     };
-    assert_eq!(saved, "/answers/@team~1buttons/q~1~0");
-    assert_eq!(supplied, "/@team~1buttons/q~1~0");
+    assert_eq!(failure.issues[0].layer_name, "@team/buttons");
+    assert_eq!(failure.issues[0].answer_key, "../unrelated-directory");
+    assert_eq!(saved, "/answers/..~1unrelated-directory/q~1~0");
+    assert_eq!(supplied, "/..~1unrelated-directory/q~1~0");
 }

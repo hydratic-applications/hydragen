@@ -25,18 +25,7 @@ pub(super) fn diagnostic(failure: &AddFailure, invocation: &Path) -> Diagnostic 
             error: DependencyError::MissingCurrent { .. },
         }]
     ) {
-        return Diagnostic {
-            summary: "No layer manifest found in this directory or its parents.".into(),
-            correction: Some(
-                concat!(
-                    "Run this command from an existing layer directory, or run\n",
-                    "'hydragen init' in the directory you want to use as a layer."
-                )
-                .into(),
-            ),
-            state: Some("No files were changed.".into()),
-            ..Diagnostic::default()
-        };
+        return missing_current();
     }
 
     let labels = ambiguous_labels(failure);
@@ -71,6 +60,21 @@ pub(super) fn diagnostic(failure: &AddFailure, invocation: &Path) -> Diagnostic 
     }
     model.state = Some("No files were changed.".into());
     model
+}
+
+pub(super) fn missing_current() -> Diagnostic {
+    Diagnostic {
+        summary: "No layer manifest found in this directory or its parents.".into(),
+        correction: Some(
+            concat!(
+                "Run this command from an existing layer directory, or run\n",
+                "'hydragen init' in the directory you want to use as a layer."
+            )
+            .into(),
+        ),
+        state: Some("No files were changed.".into()),
+        ..Diagnostic::default()
+    }
 }
 
 fn reference(origin: &SourceOrigin) -> Option<&str> {
@@ -232,7 +236,7 @@ fn directory_text(path: &Path, origin: &SourceOrigin) -> String {
     )
 }
 
-fn adapt(
+pub(super) fn adapt(
     error: &DependencyError,
     origin: &SourceOrigin,
     failure: &AddFailure,
@@ -1909,7 +1913,7 @@ mod tests {
     #[test]
     fn duplicate_existing_declarations_recommend_removing_the_redundant_declaration() {
         use std::fs;
-        for second in ["../dep", "../dep/."] {
+        for second in ["../dep/./", "../dep/."] {
             let root = tempfile::tempdir().unwrap();
             let app = root.path().join("app");
             let dep = root.path().join("dep");
@@ -1946,17 +1950,8 @@ mod tests {
             assert!(!text.contains("Existing source path:"));
             assert!(!text.contains("Declared source path:"));
             assert!(!text.contains(&display(identity.display()).to_string()));
-            if second == "../dep" {
-                assert!(text.contains("Existing dependency '../dep' (declaration 2)"));
-                assert!(
-                    text.contains(
-                        "Conflicting source: Existing dependency '../dep' (declaration 1)"
-                    )
-                );
-            } else {
-                assert!(text.contains("Existing dependency '../dep/.'"));
-                assert!(!text.contains("(declaration"));
-            }
+            assert!(text.contains(&format!("Existing dependency '{second}'")));
+            assert!(!text.contains("(declaration"));
             assert_eq!(
                 fs::read_to_string(app.join("layer.yaml")).unwrap(),
                 original
@@ -1976,7 +1971,7 @@ mod tests {
             fs::create_dir(&directory).unwrap();
             fs::write(directory.join("layer.yaml"), "name: shared\n").unwrap();
         }
-        let original = "name: app\ndependencies: [../dep, ../dep, ../other]\n";
+        let original = "name: app\ndependencies: [../dep, ../dep/., ../other]\n";
         fs::write(app.join("layer.yaml"), original).unwrap();
         let errors =
             hydragen::dependencies::prepare_add(&app, &["../third".into(), "../missing".into()])
@@ -2016,7 +2011,7 @@ mod tests {
                 .map(|group| group.label.as_str())
                 .collect::<Vec<_>>(),
             [
-                "Existing dependency '../dep' (declaration 2)",
+                "Existing dependency '../dep/.'",
                 "Existing dependency '../other'",
                 "Source '../third'",
                 "Source '../missing'",

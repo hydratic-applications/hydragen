@@ -39,9 +39,15 @@
       "propertyNames": { "$ref": "#/$defs/questionId" },
       "additionalProperties": true
     },
+    "answerKey": {
+      "oneOf": [
+        { "$ref": "#/$defs/localReference" },
+        { "$ref": "#/$defs/layerName" }
+      ]
+    },
     "answers": {
       "type": "object",
-      "propertyNames": { "$ref": "#/$defs/layerName" },
+      "propertyNames": { "$ref": "#/$defs/answerKey" },
       "additionalProperties": { "$ref": "#/$defs/answerGroup" }
     },
     "layerNameSyntax": {

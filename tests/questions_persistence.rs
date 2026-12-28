@@ -155,8 +155,8 @@ fn complete_file_combined_answer_only_and_noop_persistence_preserve_metadata_in_
         }
         let original = json!({
             "name":"app","author":"Fixture team","description":"Preserve metadata",
-            "dependencies":["../old"],
-            "answers":{"@team/zulu":{"saved":{"enabled":true},"stale":"keep"}},
+            "dependencies":["../old","../z"],
+            "answers":{"../z":{"saved":{"enabled":true},"stale":"keep"}},
             "custom":{"keep":[true,"literal"]}
         });
         let path = app.join(format.filename());
@@ -167,13 +167,13 @@ fn complete_file_combined_answer_only_and_noop_persistence_preserve_metadata_in_
             fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
         }
         let supplied = json!({
-            "@team/zulu":{
+            "../z":{
                 "saved":{"enabled":true},
                 "config":{"label":"raw text","enabled":false},
                 "zero":0,"flag":false,"empty":"",
                 "mixed":[true,1,"x",{"nested":[false]}]
             },
-            "@team/alpha":{"settings":{"enabled":false,"ratio":1.25}}
+            "../a":{"settings":{"enabled":false,"ratio":1.25}}
         });
         let input = root.path().join("answers.json");
         let input_bytes = supplied.to_string().into_bytes();
@@ -182,18 +182,18 @@ fn complete_file_combined_answer_only_and_noop_persistence_preserve_metadata_in_
             "name":"app","author":"Fixture team","description":"Preserve metadata",
             "dependencies":["../old","../z","../a"],
             "answers":{
-                "@team/zulu":{
+                "../z":{
                     "saved":{"enabled":true},"stale":"keep",
                     "config":{"label":"raw text","enabled":false},
                     "zero":0,"flag":false,"empty":"",
                     "mixed":[true,1,"x",{"nested":[false]}]
                 },
-                "@team/alpha":{"settings":{"enabled":false,"ratio":1.25}}
+                "../a":{"settings":{"enabled":false,"ratio":1.25}}
             },
             "custom":{"keep":[true,"literal"]}
         });
 
-        // Both new references and all missing answers must be in the committed
+        // The new reference and all missing answers must be in the committed
         // result, with the established permission-preserving replacement path.
         let before = fs::metadata(&path).unwrap();
         let output = run_file_add(&app, &input);
@@ -202,7 +202,7 @@ fn complete_file_combined_answer_only_and_noop_persistence_preserve_metadata_in_
         // A fixture-owned edit removes one answer while retaining every
         // reference. The next invocation must commit an answer-only update.
         let mut missing_one = expected.clone();
-        missing_one["answers"]["@team/zulu"]
+        missing_one["answers"]["../z"]
             .as_object_mut()
             .unwrap()
             .remove("empty");

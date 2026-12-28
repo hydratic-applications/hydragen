@@ -45,6 +45,13 @@ pub(super) struct Recovery {
 // Optional recovery content, never separate command-specific body templates.
 const RECOVERIES: &[Recovery] = &[
     Recovery {
+        path: "hydragen remove",
+        argument: "layers",
+        kind: ErrorKind::MissingRequiredArgument,
+        summary: Some("Remove requires at least one layer."),
+        example: "hydragen remove ../shared-config",
+    },
+    Recovery {
         path: "hydragen add",
         argument: "sources",
         kind: ErrorKind::MissingRequiredArgument,
@@ -319,11 +326,23 @@ mod tests {
             .iter()
             .map(|entry| entry.path.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(paths, ["hydragen", "hydragen init", "hydragen add"]);
+        assert_eq!(
+            paths,
+            [
+                "hydragen",
+                "hydragen init",
+                "hydragen add",
+                "hydragen remove",
+            ]
+        );
         for (path, synopsis) in [
             ("hydragen", "Usage: hydragen [OPTIONS] <COMMAND>"),
             ("hydragen init", "Usage: hydragen init [OPTIONS]"),
             ("hydragen add", "Usage: hydragen add [OPTIONS] <SOURCE>..."),
+            (
+                "hydragen remove",
+                "Usage: hydragen remove [OPTIONS] <LAYER>...",
+            ),
         ] {
             let entry = catalog
                 .entries

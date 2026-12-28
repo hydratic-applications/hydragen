@@ -27,7 +27,7 @@ pub enum EditError {
         format: LayerManifestFormat,
         source: LayerManifestError,
     },
-    /// The candidate decoded successfully, but changed more than the requested append.
+    /// The candidate decoded successfully, but differs from the intended edit.
     UnintendedChange {
         path: PathBuf,
         format: LayerManifestFormat,
@@ -93,6 +93,37 @@ pub fn append_dependencies(
     canonical_candidate(layer, &expected_document(layer, references)?)
 }
 
+/// Remove only frozen declaration indices and their declaration-derived complete
+/// answer groups. All unrelated decoded values remain in the expected document.
+pub fn remove_dependencies(plan: &crate::removal::RemovePlan) -> Result<String, EditError> {
+    let layer = plan.current();
+    let mut expected = layer.document.clone();
+    let object = expected.as_object_mut().expect("validated current object");
+    let dependencies = object
+        .get_mut("dependencies")
+        .and_then(Value::as_array_mut)
+        .expect("nonempty removal plan");
+    let mut index = 0;
+    dependencies.retain(|_| {
+        let keep = !plan.selected().iter().any(|entry| entry.index == index);
+        index += 1;
+        keep
+    });
+    if dependencies.is_empty() {
+        object.remove("dependencies");
+    }
+    if let Some(groups) = object.get_mut("answers").and_then(Value::as_object_mut) {
+        let mut deleted = false;
+        for entry in plan.selected() {
+            deleted |= groups.remove(entry.answer_key.as_str()).is_some();
+        }
+        if deleted && groups.is_empty() {
+            object.remove("answers");
+        }
+    }
+    canonical_candidate(layer, &expected)
+}
+
 /// Prepare one combined canonical candidate. No file access or staging.
 /// Answers can only come from complete, frozen-validator-backed planning.
 pub fn append_dependencies_and_answers(
@@ -111,7 +142,8 @@ pub fn append_dependencies_and_answers(
                 layer,
                 format!(
                     "Answer {}/{} failed frozen validation: {e}",
-                    entry.layer_name, entry.question_id
+                    entry.answer_key.as_str(),
+                    entry.question_id
                 ),
             )
         })?;
@@ -124,7 +156,7 @@ pub fn append_dependencies_and_answers(
             .as_object_mut()
             .ok_or_else(|| unsupported(layer, "Answers must be an object.".into()))?;
         let group = groups
-            .entry(&entry.layer_name)
+            .entry(entry.answer_key.as_str())
             .or_insert_with(|| serde_json::json!({}))
             .as_object_mut()
             .ok_or_else(|| unsupported(layer, "Answer group must be an object.".into()))?;
@@ -133,7 +165,8 @@ pub fn append_dependencies_and_answers(
                 layer,
                 format!(
                     "Refusing to replace existing answer {}/{}.",
-                    entry.layer_name, entry.question_id
+                    entry.answer_key.as_str(),
+                    entry.question_id
                 ),
             ));
         }
@@ -157,7 +190,9 @@ pub fn append_dependencies_and_answers(
                     layer,
                     format!(
                         "Cannot represent answer {}/{} in {}: {reason}",
-                        entry.layer_name, entry.question_id, layer.format
+                        entry.answer_key.as_str(),
+                        entry.question_id,
+                        layer.format
                     ),
                 )
             })?;
@@ -235,7 +270,7 @@ fn verify_candidate(
         return Err(EditError::UnintendedChange {
             path: layer.path.clone(),
             format: layer.format,
-            reason: "Prepared content changes data beyond the requested dependency append and missing-answer insertions; no update was prepared."
+            reason: "Prepared content differs from the intended configuration changes; no update was prepared."
                 .into(),
         });
     }
@@ -277,7 +312,7 @@ mod tests {
         .unwrap();
         let plan = crate::dependencies::prepare_add(&app, &["../source".into()]).unwrap();
         let questions = crate::questions::prepare_questions(&plan).unwrap();
-        let supplied = crate::questions::decode_inline_answers(r#"{"source":{"q":0}}"#).unwrap();
+        let supplied = crate::questions::decode_inline_answers(r#"{"../source":{"q":0}}"#).unwrap();
         let answers = questions.complete(&supplied).unwrap();
         (root, answers)
     }
@@ -288,14 +323,15 @@ mod tests {
 
         let (_root, answers) = planned_answers();
         let mut layer = original();
-        layer.document["answers"] = serde_json::json!({"source": {"q": 0}});
+        layer.document["dependencies"] = serde_json::json!(["../old", "../source"]);
+        layer.document["answers"] = serde_json::json!({"../source": {"q": 0}});
         let before = layer.document.clone();
         let error = append_dependencies_and_answers(&layer, &[], &answers).unwrap_err();
         assert!(matches!(&error, EditError::UnsupportedEdit { .. }));
         assert!(
             error
                 .to_string()
-                .contains("Refusing to replace existing answer source/q.")
+                .contains("Refusing to replace existing answer ../source/q.")
         );
         assert!(error.source().is_none());
         assert_eq!(layer.document, before);
@@ -400,7 +436,7 @@ mod tests {
         let original = parse_source(
             Path::new("/diagnostic-only/layer.json"),
             LayerManifestFormat::Json,
-            r#"{"name":"app","dependencies":["../old"],"answers":{"@team/zulu":{"saved":false}},"custom":{"keep":true}}"#.into(),
+            r#"{"name":"app","dependencies":["../old","@team/zulu@1.0.0"],"answers":{"@team/zulu":{"saved":false}},"custom":{"keep":true}}"#.into(),
         ).unwrap();
         let mut expected = expected_document(&original, &["../new"]).unwrap();
         expected["answers"]["@team/zulu"]["new"] =

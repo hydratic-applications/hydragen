@@ -25,7 +25,9 @@ files. Reuse shared info styling for future neutral outcomes rather than inventi
 command-local colours or symbols. For add, unchanged canonical single/grouped
 all-repeat results are informational; actual additions and formatting-only
 updates use success styling. A semantic repeat is not a no-op if canonical
-formatting changed the layer manifest. Only the compact headline uses the status colour, including name emphasis;
+formatting changed the layer manifest. Successful removal uses success styling:
+every successful invocation removes at least one declared relationship and its
+associated answers, if any. Only the compact headline uses the status colour, including name emphasis;
 supporting groups keep their normal foreground and existing label/count emphasis.
 
 Style does not change a message's established channel or an operation's status.
@@ -51,8 +53,10 @@ message delivery fails; a failed first attempt must not trigger another prefix.
 
 Use the same trusted syntax presentation as help. Root-level parser errors show
 `Usage: hydragen [OPTIONS] <COMMAND> [ARGS]`; command-specific errors retain their
-precise inputs. In styled output, Usage labels are bold cyan, commands bold and
-placeholders dim. Only the error headline is severity-red. Ordinary details,
+precise inputs. In styled output, Usage and Example labels are bold cyan, commands
+and authored example commands bold, and usage placeholders dim. Examples use the
+same help palette and colour gates; plain output keeps the same text. Only the
+error headline is severity-red. Ordinary details,
 paths, values and recovery prose stay in the normal foreground.
 
 Derive displayed syntax from native command metadata, separately from the plain
@@ -128,6 +132,17 @@ has no added opening gap. Wording, indentation and block order remain equivalent
   For more information, try 'hydragen init --help'.
 ```
 
+### Missing remove selection
+
+```text
+✕ Error: Remove requires at least one layer.
+
+  Usage: hydragen remove [OPTIONS] <LAYER>...
+  Example: hydragen remove shared-config
+
+  For more information, try 'hydragen remove --help'.
+```
+
 ### Missing dependency layer manifest
 
 Here `../layer-b` is an existing directory with no supported layer manifest:
@@ -143,7 +158,7 @@ Here `../layer-b` is an existing directory with no supported layer manifest:
 
 ## Operational prerequisites and paths
 
-For add's missing current layer, use `No layer manifest found in this directory
+For add/remove's missing current layer, use `No layer manifest found in this directory
 or its parents.`, then the tip `Run this command from an existing layer directory,
 or run 'hydragen init' in the directory you want to use as a layer.` and the
 no-files-changed result in separate blocks. Split the tip before `'hydragen init'`
@@ -171,6 +186,17 @@ For a name or directory-suggestion failure, identify the actual rejected name or
 final directory component, not the absolute path as though it were the name.
 This distinction does not remove useful paths from genuine filesystem failures.
 
+For remove, distinguish exact stored-reference selection from name lookup.
+Exact references take priority and an all-exact batch must not inspect any
+dependency source, even to improve a result label. Do not diagnose unavailable
+unselected sources for this route. For name lookup, every direct local identity
+must be established; an unreadable identity leaves uncertainty even when a
+published declaration has the requested name. Retain the actual source failure
+and reference, then recommend retrying with exact stored references from the
+current layer manifest. Do not claim that an unavailable source cannot match.
+Multiple matching names need attributed references and exact-reference recovery,
+not an arbitrary winner or path-alias expansion.
+
 ## Recovery and interaction variants
 
 Recovery must address the known cause. A missing layer manifest in an existing
@@ -184,6 +210,21 @@ locations and schema-derived constraints. For known invalid stored dependency
 references, explain the stored choices, including exact-version published
 declarations. Do not confuse that with add's separate refusal to add published
 dependencies.
+
+For an unknown remove selection, identify the unchanged argument and explain that
+selection accepts a declared name or exact stored reference. A different spelling
+that reaches the same directory is not an exact match; a different published
+version is not the stored declaration. Do not recommend add's path resolution,
+a registry lookup, force removal or a tolerant unknown-selection mode. If a name
+lookup is blocked by an unavailable local identity, offer the exact-reference
+route rather than requiring source repair or initialisation just to remove it.
+Current layer manifest content and association errors still need correction:
+remove is not a repair command or orphan-answer sweep.
+
+Unknown/ambiguous selections fail the whole batch without changes, including
+requests that matched exactly. Distinguish requests from existing declarations
+when reporting multiple failures, preserving request order. A later invocation
+for an already-removed dependency is unknown, not a successful no-op.
 
 After schema rejection, explain only established applicable causes. For example,
 an uppercase-only Name failure needs `Name contains uppercase letters. Use lowercase
@@ -229,6 +270,12 @@ Use typed facts and control flow, never English message matching, to distinguish
   If the operation was a no-op, say it remained unchanged instead. Do not claim
   cancellation or apply a universal no-files-changed footer.
 
+This includes remove's stdout completion: a returned write/flush error after
+atomic replacement means the layer manifest was already updated and the
+selected declarations and their associated answer groups have already been removed.
+Report the failure without
+rollback, retry-as-though-unchanged advice or claiming that saved answers remain.
+
 Warning/error diagnostic delivery on stderr remains best effort: failure to
 deliver a warning does not change completed-write status, and failure to deliver
 an error does not replace the underlying failure status. Do not introduce new
@@ -252,11 +299,15 @@ second parser or per-command body templates. Trusted examples are command conten
 not a reason for command-specific layout.
 
 Use verified command paths for parser usage and help: `hydragen --help`,
-`hydragen init --help`, or `hydragen add --help`, including value failures where
-clap supplies no usage. Generate usage from trusted command definitions, not
-guessed argument text. A narrow mapping of clap's fixed generated `Usage: `
+`hydragen init --help`, `hydragen add --help`, or `hydragen remove --help`,
+including value failures where clap supplies no usage. Generate usage from trusted
+command definitions, not guessed argument text. A narrow mapping of clap's fixed generated `Usage: `
 envelope to complete known command paths is allowed, not interpreting error prose
 or replaying argument parsing.
+Root command choices include init, add and remove. Preserve trusted remove
+ownership for missing selections and unknown options, including when
+`--non-interactive` precedes the subcommand. A user-supplied token that looks like
+a command name must not select a different command's usage or help.
 
 If a parser failure's command is unknown, preserve that uncertainty: retain safe useful
 details and general `hydragen --help` without claiming root ownership. Omit
@@ -278,7 +329,9 @@ fallbacks use shared composition, not framework debug field names as the interfa
 - Handle rejected invocations, help, and version before operational dispatch,
   current-directory resolution, layer manifest discovery or loading, schema
   preparation, prompts, or writes. Do not inspect project state to decide which
-  syntax error to report. Add remains argument-only in every environment.
+  syntax error to report. Add requires source arguments in every environment;
+  its missing-answer prompts remain governed by interaction policy. Remove
+  requires selection arguments and never prompts.
 - Escape untrusted arguments, paths, values, causes and suggestions before layout.
   Controls become visible text, not terminal actions or invented diagnostic lines.
   Keep trusted layout separate from data. Display must not normalise or sanitise
@@ -307,10 +360,11 @@ When adding an error or known variant:
 
 ## Tests and experience review
 
-Review root/init/add families: parser arguments, values, options, commands,
+Review root/init/add/remove families: parser arguments, values, options, commands,
 conflicts and fallbacks; init inputs, defaults and prerequisites; loading, schema
-and encoding; add verification; editing, creation, replacement and cleanup; guided
-input and cancellation; and completion reporting. Keep universal style, security
+and encoding; add verification and remove selection/answer cleanup; editing,
+creation, replacement and cleanup; guided input and cancellation; and completion
+reporting. Keep universal style, security
 and state assertions separate from parser-only usage/example/help checks. Assert
 shared order, punctuated sentence case, indentation, single block gaps, labels and
 useful omissions; retain parser usage/example adjacency and help target. Do not
@@ -320,6 +374,9 @@ Cover single/multiple failures, existing versus supplied sources, ambiguous
 occurrences, nested invocation bases, same-identity aliases, genuine conflicts and
 current versus dependency symlinks. Exercise rare state, I/O, reporting and cleanup
 failures through deterministic test seams, not unreliable real-disk failures.
+For remove, include unknown mixed batches, ambiguous names, unavailable local
+identities (including published-name uncertainty), all-exact batches with no
+source access, and already-updated completion-reporting failures.
 Review uppercase-only and mixed-cause name failures beside other error families;
 include changed/unknown schema policy and internal setup failures so concise
 feedback does not become incomplete, stale or misleading.

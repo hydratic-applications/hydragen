@@ -174,6 +174,7 @@ fn missing_root_command_is_an_error_not_successful_explicit_help() {
         assert!(stderr.contains("Usage: hydragen"), "{stderr}");
         assert!(stderr.contains("init"));
         assert!(stderr.contains("add"));
+        assert!(stderr.contains("remove"));
         assert!(stderr.contains("Commands:"), "{stderr}");
         assert!(
             !stderr.contains("Options:"),
@@ -344,22 +345,25 @@ fn command_words_and_option_separators_still_reach_unchanged_operational_values(
         serde_json::from_slice(&fs::read(app.join("layer.json")).unwrap()).unwrap();
     assert_eq!(initial["author"], serde_json::json!({"name": "init"}));
     assert_eq!(initial["description"], "add");
-    for command_word in ["init", "add", "help"] {
+    for command_word in ["init", "add", "remove", "help"] {
         let target = app.join(command_word);
         fs::create_dir(&target).unwrap();
         fs::write(target.join("layer.yaml"), format!("name: {command_word}\n")).unwrap();
     }
-    let output = run(&app, &["add", "--", "./init", "./add", "./help"]);
+    let output = run(
+        &app,
+        &["add", "--", "./init", "./add", "./remove", "./help"],
+    );
     assert!(output.status.success(), "{output:?}");
     assert!(output.stderr.is_empty());
     let updated: serde_json::Value =
         serde_json::from_slice(&fs::read(app.join("layer.json")).unwrap()).unwrap();
     assert_eq!(
         updated["dependencies"],
-        serde_json::json!(["./init", "./add", "./help"])
+        serde_json::json!(["./init", "./add", "./remove", "./help"])
     );
     let before = snapshot(&app);
-    for word in ["init", "add", "help", "--format"] {
+    for word in ["init", "add", "remove", "help", "--format"] {
         let output = run(&app, &["add", "--", word]);
         assert_eq!(output.status.code(), Some(1), "{word}: {output:?}");
         let text = safe_text(&output.stderr);
@@ -372,6 +376,12 @@ fn command_words_and_option_separators_still_reach_unchanged_operational_values(
         assert!(output.stdout.is_empty());
         assert_eq!(snapshot(&app), before);
     }
+    let output = run(&app, &["remove", "--", "init", "add", "remove", "help"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty());
+    let final_document: serde_json::Value =
+        serde_json::from_slice(&fs::read(app.join("layer.json")).unwrap()).unwrap();
+    assert!(final_document.get("dependencies").is_none());
 }
 
 fn exercise_bypass(directory: &Path) {
@@ -384,12 +394,15 @@ fn exercise_bypass(directory: &Path) {
         vec!["help"],
         vec!["help", "init"],
         vec!["help", "add"],
+        vec!["help", "remove"],
         vec!["help", "help", "add"],
         vec!["init", "unexpected"],
         vec!["init", "--name"],
         vec!["init", "--format", "yam"],
         vec!["init", "--name", "one", "--name", "two"],
         vec!["add"],
+        vec!["remove"],
+        vec!["remove", "--force", "../rules"],
         vec!["--non-interactive", "add"],
         vec!["add", "--non-interactive"],
         vec!["add", "--path", "../rules"],
@@ -417,9 +430,12 @@ fn explicit_help_and_version() -> Vec<Vec<&'static str>> {
         vec!["init", "--help"],
         vec!["add", "-h"],
         vec!["add", "--help"],
+        vec!["remove", "-h"],
+        vec!["remove", "--help"],
         vec!["--non-interactive", "--help"],
         vec!["init", "--non-interactive", "--help"],
         vec!["add", "--non-interactive", "--help"],
+        vec!["remove", "--non-interactive", "--help"],
         vec!["-V"],
         vec!["--version"],
         vec!["--non-interactive", "--version"],
@@ -569,6 +585,8 @@ fn spoofed_argv_zero_never_supplies_help_or_usage_binary_name() {
         vec!["--help"],
         vec!["init", "--help"],
         vec!["add", "--help"],
+        vec!["remove"],
+        vec!["remove", "--help"],
     ] {
         let mut command = command(directory.path());
         command.arg0(spoofed).args(&arguments);

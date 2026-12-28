@@ -380,7 +380,7 @@ fn nested_referenced_backtracking_errors_remain_fatal_and_located_at_the_answer(
 
 #[test]
 fn known_map_shapes_and_schema_definitions_are_checked_by_every_loader() {
-    let document = json!({"name":"source","questions":{
+    let document = json!({"name":"source","dependencies":["@scope/a@1.0.0"],"questions":{
         "object":{"type":"object","properties":{"choices":{"choices":[1]}}},
         "flag":true
     }, "answers":{"@scope/a":{"q/~":[false,0,""]}}});

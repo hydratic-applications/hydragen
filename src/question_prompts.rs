@@ -38,6 +38,7 @@ fn attributed(question: &PendingQuestion, source: AnswerValidationError) -> io::
     io::Error::other(AddCommandError::Questions(QuestionFailure {
         issues: vec![QuestionIssue {
             layer_name: question.layer_name.clone(),
+            answer_key: question.answer_key.as_str().to_owned(),
             question_id: Some(question.id.clone()),
             source_path: Some(question.source_path.clone()),
             origin: Some(question.origin.clone()),
@@ -45,7 +46,11 @@ fn attributed(question: &PendingQuestion, source: AnswerValidationError) -> io::
                 location: AnswerLocation::Collected {
                     pointer: format!(
                         "/{}/{}",
-                        question.layer_name.replace('~', "~0").replace('/', "~1"),
+                        question
+                            .answer_key
+                            .as_str()
+                            .replace('~', "~0")
+                            .replace('/', "~1"),
                         question.id.replace('~', "~0").replace('/', "~1")
                     ),
                 },
@@ -679,6 +684,7 @@ mod tests {
         assert_eq!(failure.issues.len(), 1);
         let issue = &failure.issues[0];
         assert_eq!(issue.layer_name, q.layer_name);
+        assert_eq!(issue.answer_key, q.answer_key.as_str());
         assert_eq!(issue.question_id.as_deref(), Some(q.id.as_str()));
         assert_eq!(issue.source_path.as_ref(), Some(&q.source_path));
         let QuestionError::InvalidAnswer { location, source } = &issue.error else {
@@ -686,7 +692,7 @@ mod tests {
         };
         assert!(matches!(
             location,
-            AnswerLocation::Collected { pointer } if pointer == "/rules/q"
+            AnswerLocation::Collected { pointer } if pointer == "/..~1rules/q"
         ));
         let AnswerValidationError::Resource {
             path,

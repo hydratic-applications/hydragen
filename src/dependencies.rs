@@ -82,7 +82,10 @@ pub struct AddPlan {
 /// Frozen, deduplicated explicit requests, independently of completion groups.
 #[derive(Debug)]
 pub struct RequestedSource {
+    /// The declaration retained after successful conflict and alias checks.
     pub dependency: DeclaredDependency,
+    /// Storage identity derived from that retained declaration, not the argument.
+    pub answer_key: schema::AnswerKey,
     pub argument_origin: SourceOrigin,
     pub layer: Arc<LoadedLayerManifest>,
 }
@@ -268,7 +271,7 @@ impl std::error::Error for DependencyError {
     }
 }
 
-fn directory_identity(path: &Path) -> Result<PathBuf, DependencyError> {
+pub(crate) fn directory_identity(path: &Path) -> Result<PathBuf, DependencyError> {
     directory_identity_inspecting(path, |directory| fs::metadata(directory))
 }
 
@@ -322,7 +325,7 @@ fn search_ancestors(
 /// Interpret only schema-classified local text for this host. The checks below
 /// recognise OS path conventions; they do not define name, version, or portable
 /// reference validity. In particular, no filesystem-dependent published fallback exists.
-fn local_path(base: &Path, reference: &str) -> Result<PathBuf, DependencyError> {
+pub(crate) fn local_path(base: &Path, reference: &str) -> Result<PathBuf, DependencyError> {
     let drive =
         reference.as_bytes().get(1) == Some(&b':') && reference.as_bytes()[0].is_ascii_alphabetic();
     let drive_absolute = drive && matches!(reference.as_bytes().get(2), Some(b'/' | b'\\'));
@@ -578,22 +581,7 @@ fn prepare_add_inspecting_current(
                 continue;
             }
         };
-        if requested_names.insert(entry.name.clone()) {
-            let DependencySource::Local { directory: target } = &entry.source else {
-                unreachable!("published additions are refused above");
-            };
-            // `local` loaded this identity successfully. Reuse its exact Arc,
-            // not a second filesystem read after verification.
-            let loaded = cache
-                .load(target)
-                .expect("successful local request is cached");
-            requested_sources.push(RequestedSource {
-                dependency: entry.clone(),
-                argument_origin: origin.clone(),
-                layer: loaded,
-            });
-        }
-        if let Some(previous) = claims.get(&entry.name) {
+        let effective = if let Some(previous) = claims.get(&entry.name) {
             let incoming = NameClaim::dependency(&entry);
             if previous.origin != SourceOrigin::Current && previous.directory == incoming.directory
             {
@@ -604,22 +592,56 @@ fn prepare_add_inspecting_current(
                         unreachable!("existing claim checked above");
                     };
                     already_present.push(DeclaredDependency {
-                        name: entry.name,
+                        name: entry.name.clone(),
                         reference: reference.clone(),
-                        source: entry.source,
+                        source: entry.source.clone(),
                         origin: previous.origin.clone(),
                     });
                 }
                 // A repeat of a new entry stays exclusively in Added.
+                existing
+                    .iter()
+                    .chain(&added)
+                    .find(|retained| retained.name == entry.name)
+                    .expect("successful claim has a retained declaration")
+                    .clone()
             } else {
                 errors.push(DependencyFailure {
-                    origin,
+                    origin: origin.clone(),
                     error: previous.conflict(&entry),
                 });
+                continue;
             }
         } else {
             claims.insert(entry.name.clone(), NameClaim::dependency(&entry));
-            added.push(entry);
+            added.push(entry.clone());
+            entry
+        };
+        // Freeze storage identity only after successful conflict/dedup decisions.
+        // Keep the incoming argument separately for source-question attribution.
+        if requested_names.insert(effective.name.clone()) {
+            let answer_key = match schema::AnswerKey::from_reference(&effective.reference) {
+                Ok(key) => key,
+                Err(error) => {
+                    errors.push(DependencyFailure {
+                        origin,
+                        error: DependencyError::Schema(error),
+                    });
+                    continue;
+                }
+            };
+            let DependencySource::Local { directory: target } = &effective.source else {
+                unreachable!("published additions are refused above");
+            };
+            let loaded = cache
+                .load(target)
+                .expect("successful local request is cached");
+            requested_sources.push(RequestedSource {
+                dependency: effective,
+                answer_key,
+                argument_origin: origin,
+                layer: loaded,
+            });
         }
     }
     if !errors.is_empty() {

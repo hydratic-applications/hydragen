@@ -12,6 +12,9 @@ mod content;
 mod io_context;
 mod operations;
 mod questions;
+mod removal;
+
+pub(crate) use removal::RemoveCommandError;
 
 pub(crate) use io_context::{CliIoError, CompletionChannel};
 
@@ -252,6 +255,7 @@ mod tests {
         let missing = || QuestionFailure {
             issues: vec![hydragen::questions::QuestionIssue {
                 layer_name: "rules".into(),
+                answer_key: "../rules".into(),
                 question_id: Some("q".into()),
                 source_path: Some("/rules/layer.yaml".into()),
                 origin: None,

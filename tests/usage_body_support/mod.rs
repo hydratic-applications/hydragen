@@ -8,6 +8,7 @@ pub enum Scope {
     Root,
     Init,
     Add,
+    Remove,
 }
 
 impl Scope {
@@ -16,6 +17,7 @@ impl Scope {
             Self::Root => "hydragen",
             Self::Init => "hydragen init",
             Self::Add => "hydragen add",
+            Self::Remove => "hydragen remove",
         }
     }
 
@@ -24,6 +26,7 @@ impl Scope {
             Self::Root => "Usage: hydragen [OPTIONS] <COMMAND> [ARGS]",
             Self::Init => "Usage: hydragen init [OPTIONS]",
             Self::Add => "Usage: hydragen add [OPTIONS] <SOURCE>...",
+            Self::Remove => "Usage: hydragen remove [OPTIONS] <LAYER>...",
         }
     }
 }
@@ -38,17 +41,31 @@ pub struct Case {
 
 pub const CASES: &[Case] = &[
     Case {
+        label: "remove-missing-layer",
+        arguments: &["remove"],
+        scope: Scope::Remove,
+        facts: &["Remove requires at least one layer."],
+        example: Some("hydragen remove ../shared-config"),
+    },
+    Case {
+        label: "remove-unknown-flag",
+        arguments: &["remove", "--force", "../rules"],
+        scope: Scope::Remove,
+        facts: &["--force"],
+        example: None,
+    },
+    Case {
         label: "root-missing-command",
         arguments: &[],
         scope: Scope::Root,
-        facts: &["command", "Commands:", "init", "add"],
+        facts: &["command", "Commands:", "init", "add", "remove"],
         example: None,
     },
     Case {
         label: "root-global-only",
         arguments: &["--non-interactive"],
         scope: Scope::Root,
-        facts: &["command", "Commands:", "init", "add"],
+        facts: &["command", "Commands:", "init", "add", "remove"],
         example: None,
     },
     Case {
@@ -89,6 +106,13 @@ pub const CASES: &[Case] = &[
     Case {
         label: "removed-help-add",
         arguments: &["help", "add"],
+        scope: Scope::Root,
+        facts: &["Unrecognized command 'help'."],
+        example: None,
+    },
+    Case {
+        label: "removed-help-remove",
+        arguments: &["help", "remove"],
         scope: Scope::Root,
         facts: &["Unrecognized command 'help'."],
         example: None,
@@ -260,7 +284,7 @@ pub fn assert_body(text: &str, expected_scope: Option<Scope>) {
         1,
         "footer must be its own final block: {text:?}"
     );
-    let scope = [Scope::Root, Scope::Init, Scope::Add]
+    let scope = [Scope::Root, Scope::Init, Scope::Add, Scope::Remove]
         .into_iter()
         .find(|scope| {
             footer[0] == format!("  For more information, try '{} --help'.", scope.command())
@@ -357,7 +381,7 @@ pub fn assert_case(text: &str, case: &Case) {
             .find_map(|line| line.strip_prefix("  Commands: "))
             .expect("missing command choices");
         assert_eq!(
-            choices, "init, add",
+            choices, "init, add, remove",
             "removed help command advertised: {text}"
         );
         assert_eq!(

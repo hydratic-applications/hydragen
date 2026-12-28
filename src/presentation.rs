@@ -164,6 +164,46 @@ impl Presentation {
         output
     }
 
+    pub fn remove_completion(self, plan: &hydragen::removal::RemovePlan) -> String {
+        use hydragen::diagnostic_text::display;
+        let labels: Vec<String> = plan
+            .selected()
+            .iter()
+            .map(|entry| display(entry.name.as_deref().unwrap_or(&entry.reference)).to_string())
+            .collect();
+        let destination = display(&plan.current().metadata.name).to_string();
+        let green = self.style().green();
+        let prefix = if self.decorated {
+            "✓ Removed "
+        } else {
+            "Removed "
+        };
+        if let [label] = labels.as_slice() {
+            return format!(
+                "{}{}{}{}{}\n",
+                green.apply_to(prefix),
+                green.clone().bold().apply_to(label),
+                green.apply_to(" from "),
+                green.clone().bold().apply_to(destination),
+                green.apply_to(".")
+            );
+        }
+        let mut output = format!(
+            "{}{}{}\n\n{} {}:",
+            green.apply_to(format!("{prefix}layers from ")),
+            green.clone().bold().apply_to(destination),
+            green.apply_to("."),
+            self.style().bold().apply_to("Removed"),
+            self.style().dim().apply_to(format!("({})", labels.len()))
+        );
+        for label in labels {
+            output.push_str("\n  ");
+            output.push_str(&label);
+        }
+        output.push('\n');
+        output
+    }
+
     /// Completion reflects committed bytes separately from semantic additions.
     pub fn add_completion(
         self,
@@ -678,7 +718,7 @@ mod tests {
             let plan = hydragen::dependencies::prepare_add(&app, &["../rules".into()]).unwrap();
             let questions = hydragen::questions::prepare_questions(&plan).unwrap();
             let supplied = hydragen::questions::SuppliedAnswers::from_value(
-                serde_json::json!({"rules":{"q":"payload-not-in-completion"}}),
+                serde_json::json!({"../rules":{"q":"payload-not-in-completion"}}),
                 None,
             )
             .unwrap();
@@ -754,8 +794,8 @@ mod tests {
         let questions = hydragen::questions::prepare_questions(&plan).unwrap();
         let supplied = hydragen::questions::SuppliedAnswers::from_value(
             serde_json::json!({
-                "rules": {"q": "private-rules-answer"},
-                "tooling": {"q": "private-tooling-answer"}
+                "../rules": {"q": "private-rules-answer"},
+                "../tooling": {"q": "private-tooling-answer"}
             }),
             None,
         )

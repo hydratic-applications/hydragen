@@ -67,7 +67,7 @@ pub(super) fn file(error: &AnswerFileError) -> Diagnostic {
                 source,
                 hydragen::layer_manifest::schema::Error::Setup { .. }
             ) {
-                model.correction = Some("Use a JSON object mapping requested layer names to question/value objects, without an 'answers' wrapper; correct the reported field.".into());
+                model.correction = Some("Use a JSON object mapping effective requested answer keys to question/value objects, without an 'answers' wrapper. Local keys use the exact retained dependency path; correct the reported field.".into());
             } else {
                 model.summary = "Internal layer manifest schema error.".into();
                 model
@@ -101,7 +101,7 @@ pub(super) fn inline(error: &InlineAnswerError) -> Diagnostic {
                     .details
                     .insert(0, "Input: inline '--answers' object.".into());
             } else {
-                model.correction = Some("Use an object mapping requested layer names to question/value objects, without an 'answers' wrapper; correct the reported field in --answers VALUE.".into());
+                model.correction = Some("Use an object mapping effective requested answer keys to question/value objects, without an 'answers' wrapper. Local keys use the exact retained dependency path; correct the reported field in --answers VALUE.".into());
             }
             model
         }
@@ -133,6 +133,9 @@ fn location(location: &AnswerLocation) -> String {
 }
 
 fn identity(issue: &QuestionIssue) -> String {
+    if matches!(issue.error, QuestionError::UnknownAnswerKey { .. }) {
+        return format!("answer key '{}'", display(&issue.answer_key));
+    }
     match &issue.question_id {
         Some(id) => format!(
             "layer '{}', question '{}'",
@@ -168,7 +171,7 @@ fn issue(issue: &QuestionIssue, origin: &SuppliedAnswerOrigin) -> Diagnostic {
             ..
         } => format!("Could not evaluate the answer for {identity}."),
         QuestionError::Conflict { .. } => format!("Conflicting answers for {identity}."),
-        QuestionError::UnknownLayer { .. } => {
+        QuestionError::UnknownAnswerKey { .. } => {
             format!("{supplied} names an unrequested {identity}.")
         }
         QuestionError::UnknownQuestion { .. } => {
@@ -177,6 +180,11 @@ fn issue(issue: &QuestionIssue, origin: &SuppliedAnswerOrigin) -> Diagnostic {
         QuestionError::Missing => format!("Missing answer for {identity}."),
         QuestionError::Unanswerable { .. } => format!("No admissible answer for {identity}."),
     });
+    if !matches!(issue.error, QuestionError::UnknownAnswerKey { .. }) {
+        model
+            .details
+            .push(format!("Answer key: '{}'", display(&issue.answer_key)));
+    }
     if let Some(path) = &issue.source_path {
         model.details.push(format!(
             "Source layer manifest: '{}'",
@@ -239,9 +247,9 @@ fn issue(issue: &QuestionIssue, origin: &SuppliedAnswerOrigin) -> Diagnostic {
             model.details.push(location(supplied));
             model.correction = Some("Supply the recorded value or omit that supplied entry; add does not replace saved answers.".into());
         }
-        QuestionError::UnknownLayer { location: at } => {
+        QuestionError::UnknownAnswerKey { location: at } => {
             model.details.push(location(at));
-            model.correction = Some("Remove this supplied group or explicitly request its local source; only requested layers accept supplied answers.".into());
+            model.correction = Some("Use the exact retained dependency path for a requested local source, or remove this supplied group. Only effective explicitly requested answer keys accept supplied answers; alias arguments do not change a saved key.".into());
         }
         QuestionError::UnknownQuestion { location: at } => {
             model.details.push(location(at));
@@ -251,8 +259,8 @@ fn issue(issue: &QuestionIssue, origin: &SuppliedAnswerOrigin) -> Diagnostic {
             if let SuppliedAnswerOrigin::Inline = origin {
                 let escape = |text: &str| text.replace('~', "~0").replace('/', "~1");
                 let pointer = match &issue.question_id {
-                    Some(id) => format!("/{}/{}", escape(&issue.layer_name), escape(id)),
-                    None => format!("/{}", escape(&issue.layer_name)),
+                    Some(id) => format!("/{}/{}", escape(&issue.answer_key), escape(id)),
+                    None => format!("/{}", escape(&issue.answer_key)),
                 };
                 model
                     .details
@@ -317,6 +325,7 @@ mod tests {
         let model = failure(&QuestionFailure {
             issues: vec![QuestionIssue {
                 layer_name: "rules".into(),
+                answer_key: "../rules".into(),
                 question_id: Some("q".into()),
                 source_path: None,
                 origin: None,
@@ -342,6 +351,7 @@ mod tests {
             &QuestionFailure {
                 issues: vec![QuestionIssue {
                     layer_name: "@scope/rules~test".into(),
+                    answer_key: "@scope/rules~test".into(),
                     question_id: None,
                     source_path: None,
                     origin: None,
@@ -392,16 +402,17 @@ mod tests {
         for at in [
             AnswerLocation::Saved {
                 path: "layer.json".into(),
-                pointer: "/answers/rules/q".into(),
+                pointer: "/answers/..~1rules/q".into(),
             },
             AnswerLocation::Inline {
-                pointer: "/rules/q".into(),
+                pointer: "/..~1rules/q".into(),
             },
         ] {
             let saved = matches!(at, AnswerLocation::Saved { .. });
             let model = failure(&QuestionFailure {
                 issues: vec![QuestionIssue {
                     layer_name: "rules".into(),
+                    answer_key: "../rules".into(),
                     question_id: Some("q".into()),
                     source_path: Some("source/layer.json".into()),
                     origin: None,
@@ -425,7 +436,12 @@ mod tests {
                     .any(|d| d.contains("Source schema rule:"))
             );
             if saved {
-                assert!(model.details.iter().any(|d| d.contains("/answers/rules/q")));
+                assert!(
+                    model
+                        .details
+                        .iter()
+                        .any(|d| d.contains("/answers/..~1rules/q"))
+                );
                 assert!(
                     model
                         .correction
@@ -447,6 +463,7 @@ mod tests {
         let model = failure(&QuestionFailure {
             issues: vec![QuestionIssue {
                 layer_name: "rules".into(),
+                answer_key: "../rules".into(),
                 question_id: Some(raw.into()),
                 source_path: Some(raw.into()),
                 origin: None,
@@ -495,6 +512,7 @@ mod tests {
             &QuestionFailure {
                 issues: vec![QuestionIssue {
                     layer_name: "rules".into(),
+                    answer_key: "../rules".into(),
                     question_id: Some(raw.into()),
                     source_path: None,
                     origin: None,

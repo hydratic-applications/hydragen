@@ -10,6 +10,9 @@ pub(super) const DECLARED_REFERENCE_CORRECTION: &str = "Use an explicit local pa
 /// `path` is already escaped presentation text, supplied by the path-aware adapter.
 pub(super) fn metadata_diagnostic(source: &MetadataError, path: &str) -> Diagnostic {
     let mut model = Diagnostic::new(format!("Invalid layer manifest '{path}'."));
+    if let MetadataError::Schema(schema::Error::Association(_)) = source {
+        model.summary = format!("Invalid answer association in layer manifest '{path}'.");
+    }
     if let MetadataError::Schema(schema::Error::Content(violation)) = source
         && declared_reference_location(violation)
     {
@@ -92,6 +95,9 @@ pub(super) fn metadata_details(source: &MetadataError, model: &mut Diagnostic) {
 
 pub(super) fn schema_details(source: &schema::Error, model: &mut Diagnostic) {
     match source {
+        schema::Error::Association(error) => {
+            association_details(error, model);
+        }
         schema::Error::Setup { message, detail } => {
             model.details.push(format!("Details: {}", display(message)));
             if let Some(detail) = detail {
@@ -142,6 +148,51 @@ pub(super) fn schema_details(source: &schema::Error, model: &mut Diagnostic) {
     }
 }
 
+fn association_details(error: &schema::AssociationError, model: &mut Diagnostic) {
+    use schema::AssociationError;
+    match error {
+        AssociationError::Collision { key, first, second } => {
+            model.details.push(format!("Duplicate answer key: '{key}'"));
+            for declaration in [first, second] {
+                model.details.push(format!(
+                    "Declaration: /dependencies/{} ('{}')",
+                    declaration.index,
+                    display(&declaration.reference)
+                ));
+            }
+            model.correction = Some(
+                "Keep only one dependency declaration for each answer key; different published versions of the same name share one key.".into()
+            );
+        }
+        AssociationError::Orphan {
+            instance_path,
+            key,
+            available_keys,
+        } => {
+            model.details.push(format!(
+                "Answer group: '{}' at {}",
+                display(key),
+                display(instance_path)
+            ));
+            model.details.push(format!(
+                "Available answer keys: {}",
+                if available_keys.is_empty() {
+                    "(none)".into()
+                } else {
+                    available_keys
+                        .iter()
+                        .map(|key| format!("'{key}'"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                }
+            ));
+            model.correction = Some(
+                "Match the outer answer-group key to its dependency's exact stored local path or versionless published name. Confirm the intended declaration before moving a legacy local-name group; preserve its question IDs and values.".into()
+            );
+        }
+    }
+}
+
 fn violation_details(violation: &schema::Violation, model: &mut Diagnostic) {
     // Violation's Display escapes its instance path, keyword and opaque message.
     // Retain the schema location too; never dump a Debug representation of fields.
@@ -150,4 +201,68 @@ fn violation_details(violation: &schema::Violation, model: &mut Diagnostic) {
         "Schema rule: '{}'",
         display(&violation.schema_path)
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn association_model(document: serde_json::Value) -> Diagnostic {
+        let error = schema::validate(&document).unwrap_err();
+        assert!(matches!(error, schema::Error::Association(_)));
+        metadata_diagnostic(&MetadataError::Schema(error), "layer.yaml")
+    }
+
+    #[test]
+    fn association_diagnostics_attribute_collision_without_invented_schema_rules() {
+        let model = association_model(json!({
+            "name":"app", "dependencies":["@team/ui@1.0.0", "@team/ui@2.0.0"]
+        }));
+        assert_eq!(
+            model.summary,
+            "Invalid answer association in layer manifest 'layer.yaml'."
+        );
+        assert_eq!(
+            model.details,
+            [
+                "Duplicate answer key: '@team/ui'",
+                "Declaration: /dependencies/0 ('@team/ui@1.0.0')",
+                "Declaration: /dependencies/1 ('@team/ui@2.0.0')",
+            ]
+        );
+        assert!(
+            model
+                .correction
+                .unwrap()
+                .contains("different published versions")
+        );
+        assert!(model.state.is_none());
+    }
+
+    #[test]
+    fn association_diagnostics_escape_orphans_and_explain_manual_outer_key_correction() {
+        let model = association_model(json!({
+            "name":"app", "dependencies":["../ui\n~old", "z@1.0.0"],
+            "answers":{"../orphan\n~group":{}}
+        }));
+        assert_eq!(
+            model.details,
+            [
+                r"Answer group: '../orphan\n~group' at /answers/..~1orphan\n~0group",
+                r"Available answer keys: '../ui\n~old', 'z'",
+            ]
+        );
+        let body = model.body();
+        assert!(!body.contains("Schema rule"));
+        assert!(!body.contains("question schema"));
+        assert!(body.contains("preserve its question IDs and values"));
+        let model = association_model(json!({"name":"app", "answers":{"legacy":{}}}));
+        assert!(
+            model
+                .details
+                .iter()
+                .any(|line| line == "Available answer keys: (none)")
+        );
+    }
 }

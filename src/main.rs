@@ -62,6 +62,21 @@ enum Command {
     Init(InitArgs),
     /// Add one or more layers to the current layer
     Add(AddArgs),
+    /// Remove dependencies and their saved answers from the current layer
+    Remove(RemoveArgs),
+}
+
+#[derive(Args)]
+#[command(
+    next_line_help = true,
+    help_template = help::usage_template(),
+    before_help = "",
+    after_help = help::remove()
+)]
+struct RemoveArgs {
+    /// Select declared layer names or exact stored dependency references
+    #[arg(value_name = "LAYER", required = true, num_args = 1..)]
+    layers: Vec<String>,
 }
 
 #[derive(Args)]
@@ -231,6 +246,9 @@ fn run(
         Command::Add(_) => {
             std::env::current_dir().map_err(diagnostics::AddCommandError::CurrentDirectory)?
         }
+        Command::Remove(_) => {
+            std::env::current_dir().map_err(diagnostics::RemoveCommandError::CurrentDirectory)?
+        }
         Command::Init(_) => std::env::current_dir()
             .map_err(|source| diagnostics::CliIoError::CurrentDirectory { source }.into_io())?,
     };
@@ -285,6 +303,16 @@ fn run_in_with(
     ) -> io::Result<interaction::InitInput>,
 ) -> Result<(), Box<dyn Error>> {
     match cli.command {
+        Command::Remove(arguments) => {
+            return run_remove_with(
+                directory,
+                &arguments.layers,
+                presentation,
+                invocation,
+                &mut io::stdout().lock(),
+            )
+            .map_err(Into::into);
+        }
         Command::Init(arguments) => {
             let input_flags = arguments.name.is_some()
                 || arguments.author.is_some()
@@ -350,6 +378,56 @@ fn run_in_with(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+fn run_remove(
+    directory: &std::path::Path,
+    requests: &[String],
+    presentation: presentation::Presentation,
+    output: &mut impl Write,
+) -> Result<(), diagnostics::RemoveCommandError> {
+    run_remove_with(
+        directory,
+        requests,
+        presentation,
+        &presentation::InvocationOutput::new(false),
+        output,
+    )
+}
+
+fn run_remove_with(
+    directory: &std::path::Path,
+    requests: &[String],
+    presentation: presentation::Presentation,
+    invocation: &presentation::InvocationOutput,
+    output: &mut impl Write,
+) -> Result<(), diagnostics::RemoveCommandError> {
+    use diagnostics::RemoveCommandError;
+    let plan = hydragen::removal::prepare_remove(directory, requests).map_err(|failure| {
+        for discovery in &failure.discoveries {
+            diagnostics::warn_duplicates(discovery, presentation, invocation);
+        }
+        RemoveCommandError::Verification {
+            failure,
+            invocation: directory.to_owned(),
+        }
+    })?;
+    for discovery in plan.discoveries() {
+        diagnostics::warn_duplicates(discovery, presentation, invocation);
+    }
+    hydragen::removal::apply_remove(&plan).map_err(RemoveCommandError::Apply)?;
+    // A successful apply has committed replacement. Both write and flush failures
+    // must retain that state rather than claim that removal changed nothing.
+    invocation
+        .begin(output)
+        .and_then(|()| output.write_all(presentation.remove_completion(&plan).as_bytes()))
+        .and_then(|()| output.flush())
+        .map_err(|source| RemoveCommandError::Completion {
+            layer: plan.current().metadata.name.clone(),
+            path: plan.current().path.clone(),
+            source,
+        })
 }
 
 fn prepare_author(
@@ -649,6 +727,8 @@ mod tests {
                 vec!["hydragen", "init", "-h"],
                 vec!["hydragen", "add", "--help"],
                 vec!["hydragen", "add", "-h"],
+                vec!["hydragen", "remove", "--help"],
+                vec!["hydragen", "remove", "-h"],
                 vec!["hydragen", "--non-interactive", "--help"],
                 vec!["hydragen", "init", "--non-interactive", "-h"],
                 vec!["hydragen", "--non-interactive", "add", "--help"],
@@ -766,6 +846,15 @@ mod tests {
         )
         .unwrap_or_else(|error| panic!("{}", error.text));
         assert!(matches!(cli.command, Command::Add(AddArgs { sources, .. }) if sources == [raw]));
+        let cli = parse_cli(
+            ["hydragen", "remove", raw],
+            presentation::Presentation {
+                decorated: false,
+                basic: false,
+            },
+        )
+        .unwrap_or_else(|error| panic!("{}", error.text));
+        assert!(matches!(cli.command, Command::Remove(RemoveArgs { layers }) if layers == [raw]));
     }
 
     #[test]
@@ -1060,6 +1149,153 @@ mod tests {
     }
 
     #[test]
+    fn remove_completion_write_and_flush_failures_retain_already_updated_state() {
+        for (remaining, fail_flush) in [(0, false), (12, false), (usize::MAX, true)] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("layer.yaml");
+            std::fs::write(&path,
+                "name: app\ndependencies: [../absent]\nanswers:\n  ../absent:\n    obsolete: false\n"
+            ).unwrap();
+            let error = run_remove(
+                root.path(),
+                &["../absent".into()],
+                presentation::Presentation {
+                    decorated: false,
+                    basic: false,
+                },
+                &mut FailingOutput {
+                    remaining,
+                    fail_flush,
+                },
+            )
+            .unwrap_err();
+            assert!(matches!(&error,
+                diagnostics::RemoveCommandError::Completion { source, .. }
+                if source.kind() == io::ErrorKind::BrokenPipe
+            ));
+            let message = diagnostics::error_message(&error);
+            assert!(message.contains("was already updated"), "{message}");
+            assert!(message.contains(&path.display().to_string()));
+            assert!(!message.contains("No files were changed"));
+            assert!(!message.contains("cancel"));
+            assert_eq!(std::fs::read_to_string(path).unwrap(), "name: app\n");
+            assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+        }
+    }
+
+    #[test]
+    fn remove_delivery_shares_one_opening_attempt_even_when_prefix_output_fails() {
+        for fail_prefix in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("layer.yaml");
+            std::fs::write(&path, "name: app\ndependencies: [../absent]\n").unwrap();
+            let invocation = presentation::InvocationOutput::new(true);
+            let presentation = presentation::Presentation {
+                decorated: false,
+                basic: false,
+            };
+            if fail_prefix {
+                let error = run_remove_with(
+                    root.path(),
+                    &["../absent".into()],
+                    presentation,
+                    &invocation,
+                    &mut FailingOutput {
+                        remaining: 0,
+                        fail_flush: false,
+                    },
+                )
+                .unwrap_err();
+                assert!(diagnostics::error_message(&error).contains("was already updated"));
+            } else {
+                let mut output = Vec::new();
+                run_remove_with(
+                    root.path(),
+                    &["../absent".into()],
+                    presentation,
+                    &invocation,
+                    &mut output,
+                )
+                .unwrap();
+                assert_eq!(output, b"\nRemoved ../absent from app.\n");
+            }
+            let mut fallback = Vec::new();
+            invocation.begin(&mut fallback).unwrap();
+            assert!(
+                fallback.is_empty(),
+                "later diagnostics must not repeat the gap"
+            );
+            assert_eq!(std::fs::read_to_string(path).unwrap(), "name: app\n");
+        }
+    }
+
+    #[test]
+    fn remove_syntax_and_help_return_before_any_operational_callback() {
+        for arguments in [
+            vec!["hydragen", "remove"],
+            vec!["hydragen", "remove", "--force"],
+            vec!["hydragen", "remove", "-h"],
+            vec!["hydragen", "remove", "--help"],
+            vec!["hydragen", "help", "remove"],
+        ] {
+            let parsed = parse_cli(
+                arguments.clone(),
+                presentation::Presentation {
+                    decorated: false,
+                    basic: false,
+                },
+            );
+            let Err(output) = parsed else {
+                panic!("unexpected operational route");
+            };
+            assert_eq!(
+                output.stderr,
+                arguments.len() < 3
+                    || arguments.contains(&"--force")
+                    || arguments.contains(&"help")
+            );
+            assert!(!output.text.contains('\x1b'));
+            if arguments.contains(&"help") {
+                assert!(output.text.contains("Unrecognized command 'help'"));
+                assert!(output.text.contains("[ARGS]"));
+            } else {
+                assert!(output.text.contains("hydragen remove"));
+            }
+        }
+    }
+
+    #[test]
+    fn remove_dispatch_never_selects_interaction_or_starts_author_work() {
+        for arguments in [
+            vec!["hydragen", "remove", "../absent"],
+            vec!["hydragen", "--non-interactive", "remove", "../absent"],
+            vec!["hydragen", "remove", "../absent", "--non-interactive"],
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            // A failure exercises dispatch without writing completion to test stdout.
+            std::fs::write(root.path().join("layer.yaml"), "name: app\n").unwrap();
+            let cli = Cli::try_parse_from(arguments).unwrap();
+            let error = run_in(
+                cli,
+                root.path(),
+                presentation::Presentation {
+                    decorated: false,
+                    basic: false,
+                },
+                |_, _| panic!("remove cannot select a guided mode"),
+                |_| panic!("remove cannot start author preparation"),
+                |_, _, _| panic!("remove cannot collect input"),
+            )
+            .unwrap_err();
+            assert!(diagnostics::error_message(error.as_ref()).contains("No direct dependency"));
+            assert_eq!(
+                std::fs::read_to_string(root.path().join("layer.yaml")).unwrap(),
+                "name: app\n"
+            );
+        }
+    }
+
+    #[test]
     fn add_completion_failures_retain_committed_or_noop_state() {
         for kind in ["added", "formatted", "noop"] {
             for (remaining, fail_flush) in [(0, false), (12, false), (usize::MAX, true)] {
@@ -1150,17 +1386,17 @@ mod tests {
                     document["dependencies"] = serde_json::json!(["../rules"]);
                 }
                 if matches!(kind, "formatted" | "noop") {
-                    document["answers"] = serde_json::json!({"rules":{"q":false}});
+                    document["answers"] = serde_json::json!({"../rules":{"q":false}});
                 }
                 let path = app.join("layer.json");
                 let original = if kind == "noop" {
-                    "{\n  \"name\": \"app\",\n  \"dependencies\": [\n    \"../rules\"\n  ],\n  \"answers\": {\n    \"rules\": {\n      \"q\": false\n    }\n  }\n}\n".to_owned()
+                    "{\n  \"name\": \"app\",\n  \"dependencies\": [\n    \"../rules\"\n  ],\n  \"answers\": {\n    \"../rules\": {\n      \"q\": false\n    }\n  }\n}\n".to_owned()
                 } else {
                     document.to_string()
                 };
                 std::fs::write(&path, &original).unwrap();
                 let input = root.path().join("answers.json");
-                std::fs::write(&input, r#"{"rules":{"q":false}}"#).unwrap();
+                std::fs::write(&input, r#"{"../rules":{"q":false}}"#).unwrap();
                 let error = run_add(
                     &app,
                     &["../rules".into()],
@@ -1199,11 +1435,11 @@ mod tests {
                     assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
                 }
                 let saved = hydragen::discover(&app).unwrap().load().unwrap().document;
-                assert_eq!(saved["answers"]["rules"]["q"], false);
+                assert_eq!(saved["answers"]["../rules"]["q"], false);
                 assert_eq!(saved["dependencies"], serde_json::json!(["../rules"]));
                 assert_eq!(
                     std::fs::read_to_string(&input).unwrap(),
-                    r#"{"rules":{"q":false}}"#
+                    r#"{"../rules":{"q":false}}"#
                 );
                 assert_eq!(
                     std::fs::read_to_string(rules.join("layer.json")).unwrap(),
@@ -1274,7 +1510,7 @@ mod tests {
             }
         }
         let input = root.path().join("answers.json");
-        for content in ["{}", r#"{"rules":{"q":false}}"#, "bad JSON"] {
+        for content in ["{}", r#"{"../rules":{"q":false}}"#, "bad JSON"] {
             std::fs::write(&input, content).unwrap();
             let result = add_input(
                 &app,
@@ -1294,7 +1530,7 @@ mod tests {
                 ));
             }
         }
-        for content in ["{}", r#"{"rules":{"q":false}}"#, "{bad JSON"] {
+        for content in ["{}", r#"{"../rules":{"q":false}}"#, "{bad JSON"] {
             let result = add_input(
                 &app,
                 &questions,
@@ -1319,7 +1555,7 @@ mod tests {
         }
         std::fs::write(
             app.join("layer.json"),
-            r#"{"name":"app","answers":{"rules":{"q":false}}}"#,
+            r#"{"name":"app","dependencies":["../rules"],"answers":{"../rules":{"q":false}}}"#,
         )
         .unwrap();
         let plan = hydragen::dependencies::prepare_add(&app, &["../rules".into()]).unwrap();
@@ -1385,16 +1621,16 @@ mod tests {
             guided_calls.set(guided_calls.get() + 1);
             Ok(())
         };
-        deliver_add_completion(message, false, &mut output, &outro).unwrap();
+        deliver_add_completion(message, false, &mut output, outro).unwrap();
         assert_eq!(output.remaining, 0);
         assert_eq!(guided_calls.get(), 0);
         // Guided delivery can still succeed with an exhausted stdout writer:
         // it must use the supplied terminal callback instead.
-        deliver_add_completion(message, true, &mut output, &outro).unwrap();
+        deliver_add_completion(message, true, &mut output, outro).unwrap();
         assert_eq!(guided_calls.get(), 1);
         // The writer has now exhausted its allowance: a new delivery must retain
         // the output cause rather than claim the previous delivery did not commit.
-        let source = deliver_add_completion(message, false, &mut output, &outro).unwrap_err();
+        let source = deliver_add_completion(message, false, &mut output, outro).unwrap_err();
         assert_eq!(
             guided_calls.get(),
             1,
@@ -1537,6 +1773,44 @@ mod tests {
             command.render_long_help().to_string()
         } else {
             command.render_help().to_string()
+        }
+    }
+
+    #[test]
+    fn remove_help_wraps_plain_prose_with_next_line_arguments_and_no_answer_tutorial() {
+        for width in [40, 80, 100] {
+            let mut root = Cli::command();
+            root.build();
+            let mut command = root
+                .find_subcommand("remove")
+                .unwrap()
+                .clone()
+                .term_width(width);
+            let help = command.render_long_help().to_string();
+            for line in help.lines() {
+                assert!(
+                    line.trim() == help::DOCUMENTATION_URL
+                        || console::measure_text_width(line) <= width,
+                    "width {width}: {line:?}"
+                );
+            }
+            let prose = help.split_whitespace().collect::<Vec<_>>().join(" ");
+            for phrase in [
+                "match exactly",
+                "no source access",
+                "even for a published-name request",
+                "every direct local source identity",
+                "whole batch without changes",
+                "complete saved answer groups",
+                "Does not delete content",
+                "Always prompt-free",
+            ] {
+                assert!(prose.contains(phrase), "{phrase}: {help}");
+            }
+            assert!(help.contains("<LAYER>...\n"));
+            assert!(help.contains("  hydragen remove shared-rules tooling\n"));
+            assert!(!help.contains("--answers"));
+            assert!(!help.contains('\x1b'));
         }
     }
 
@@ -1768,6 +2042,8 @@ mod tests {
             vec!["hydragen", "help", "add"],
             vec!["hydragen", "notreal"],
             vec!["hydragen", "render"],
+            vec!["hydragen", "remove", "--help"],
+            vec!["hydragen", "help", "remove"],
             vec!["hydragen", "--version"],
             vec!["hydragen", "init", "--unknown"],
             vec!["hydragen", "init", "--format", "invalid"],
@@ -1775,6 +2051,8 @@ mod tests {
             vec!["hydragen", "init", "--author-url", "https://example.com"],
             vec!["hydragen", "add"],
             vec!["hydragen", "add", "--unknown"],
+            vec!["hydragen", "remove"],
+            vec!["hydragen", "remove", "--unknown"],
         ] {
             let dispatched = parse_cli(
                 arguments,

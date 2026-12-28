@@ -13,23 +13,23 @@ fn combined_candidates_keep_request_order_and_all_values_while_canonicalizing_fi
     for (format, source) in [
         (
             F::Json,
-            r#"{"name":"app","dependencies":["../old"],"answers":{"@team/zulu":{"saved":false}},"questions":{"own":{"prompt":"Keep?","choices":[false,true]}},"custom":"keep"}"#,
+            r#"{"name":"app","dependencies":["../old","../z"],"answers":{"../z":{"saved":false}},"questions":{"own":{"prompt":"Keep?","choices":[false,true]}},"custom":"keep"}"#,
         ),
         (
             F::Jsonc,
-            "{\n\"name\":\"app\",\"dependencies\":[\"../old\" /* old */],\n\"answers\":{\"@team/zulu\":{\"saved\":false /* saved */}},\n\"questions\":{\"own\":{\"prompt\":\"Keep?\",\"choices\":[false,true]}},\"custom\":\"keep\"\n}\n",
+            "{\n\"name\":\"app\",\"dependencies\":[\"../old\" /* old */,\"../z\"],\n\"answers\":{\"../z\":{\"saved\":false /* saved */}},\n\"questions\":{\"own\":{\"prompt\":\"Keep?\",\"choices\":[false,true]}},\"custom\":\"keep\"\n}\n",
         ),
         (
             F::Yaml,
-            "name: app\ndependencies:\n  - '../old' # old\nanswers:\n  '@team/zulu':\n    saved: false # saved\nquestions: {own: {prompt: 'Keep?', choices: [false, true]}}\ncustom: keep\n",
+            "name: app\ndependencies:\n  - '../old' # old\n  - '../z'\nanswers:\n  '../z':\n    saved: false # saved\nquestions: {own: {prompt: 'Keep?', choices: [false, true]}}\ncustom: keep\n",
         ),
         (
             F::Yml,
-            "name: app\ndependencies: ['../old'] # old\nanswers: {'@team/zulu': {saved: false}}\nquestions: {own: {prompt: 'Keep?', choices: [false, true]}}\ncustom: keep\n",
+            "name: app\ndependencies: ['../old', '../z'] # old\nanswers: {'../z': {saved: false}}\nquestions: {own: {prompt: 'Keep?', choices: [false, true]}}\ncustom: keep\n",
         ),
         (
             F::Toml,
-            "name='app'\ndependencies=['../old'] # old\nquestions.own = { prompt = 'Keep?', choices = [false, true] }\ncustom='keep'\n[answers.'@team/zulu']\nsaved=false # saved\n",
+            "name='app'\ndependencies=['../old','../z'] # old\nquestions.own = { prompt = 'Keep?', choices = [false, true] }\ncustom='keep'\n[answers.'../z']\nsaved=false # saved\n",
         ),
     ] {
         let root = tempfile::tempdir().unwrap();
@@ -68,7 +68,7 @@ fn combined_candidates_keep_request_order_and_all_values_while_canonicalizing_fi
             ]
         );
         let supplied = SuppliedAnswers::from_value(
-            json!({"@team/zulu":{"zeta":"","alpha":0},"@team/alpha":{"zeta":[1,"x"],"alpha":true}}),
+            json!({"../z":{"zeta":"","alpha":0},"../a":{"zeta":[1,"x"],"alpha":true}}),
             None,
         )
         .unwrap();
@@ -82,8 +82,8 @@ fn combined_candidates_keep_request_order_and_all_values_while_canonicalizing_fi
         let expected = json!({
             "name":"app", "dependencies":["../old","../z","../a"],
             "answers":{
-                "@team/zulu":{"saved":false,"alpha":0,"zeta":""},
-                "@team/alpha":{"alpha":true,"zeta":[1,"x"]}
+                "../z":{"saved":false,"alpha":0,"zeta":""},
+                "../a":{"alpha":true,"zeta":[1,"x"]}
             },
             "questions":{"own":{"prompt":"Keep?","choices":[false,true]}}, "custom":"keep"
         });

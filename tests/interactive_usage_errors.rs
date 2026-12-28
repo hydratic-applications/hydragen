@@ -41,8 +41,21 @@ fn assert_styled_failure(output: &Output) {
         if plain.trim_start().starts_with("Usage:") {
             usage = true;
         }
-        if plain.trim().is_empty() || plain.trim_start().starts_with("Example:") {
+        if plain.trim().is_empty() {
             usage = false;
+        }
+        if let Some(example) = plain.trim_start().strip_prefix("Example: ") {
+            usage = false;
+            assert!(
+                line.contains(&format!("\x1b[1m{example}")),
+                "example command is not bold: {line:?}"
+            );
+            assert!(
+                line.contains("\x1b[1m\x1b[36mExample:"),
+                "example label does not share the usage palette: {line:?}"
+            );
+            assert!(!line.contains("\x1b[31m"), "{line:?}");
+            continue;
         }
         if usage {
             assert!(
@@ -120,6 +133,8 @@ fn non_interactive_before_or_after_each_subcommand_does_not_disable_error_stylin
     for (label, arguments) in [
         ("add-before", vec!["--non-interactive", "add"]),
         ("add-after", vec!["add", "--non-interactive"]),
+        ("remove-before", vec!["--non-interactive", "remove"]),
+        ("remove-after", vec!["remove", "--non-interactive"]),
         ("init-before", vec!["--non-interactive", "init", "--name"]),
         ("init-after", vec!["init", "--non-interactive", "--name"]),
     ] {
@@ -146,6 +161,7 @@ fn shared_colour_gates_win_over_both_force_variables_for_every_command() {
             ("root", vec!["--bogus"]),
             ("init", vec!["init", "--format", "yam"]),
             ("add", vec!["add"]),
+            ("remove", vec!["remove"]),
         ] {
             let output = run(
                 directory.path(),
@@ -209,6 +225,7 @@ fn every_redirected_stream_mask_is_plain_and_usage_errors_stay_on_stderr() {
             ("root", vec!["--bogus"]),
             ("init", vec!["init", "--format", "yam"]),
             ("add", vec!["add"]),
+            ("remove", vec!["remove"]),
         ] {
             let capture = captures.path().join(format!("{streams}-{label}.txt"));
             let output = run(
@@ -331,7 +348,7 @@ fn explicit_help_and_version_keep_streams_and_widths_in_hostile_layer_state() {
 
 fn help_forms() -> Vec<(&'static str, String, Vec<&'static str>)> {
     let mut forms = Vec::new();
-    for target in ["root", "init", "add"] {
+    for target in ["root", "init", "add", "remove"] {
         for flag in ["-h", "--help"] {
             let base = if target == "root" {
                 vec![flag]
@@ -361,7 +378,7 @@ fn help_forms() -> Vec<(&'static str, String, Vec<&'static str>)> {
 #[test]
 fn help_caps_at_100_and_unknown_width_matches_the_same_native_layout() {
     let directory = tempfile::tempdir().unwrap();
-    for target in ["root", "init", "add"] {
+    for target in ["root", "init", "add", "remove"] {
         for flag in ["-h", "--help"] {
             let arguments = if target == "root" {
                 vec![flag]
@@ -459,7 +476,7 @@ fn help_obeys_every_shared_colour_gate_and_force_precedence() {
         ("dumb", ("TERM", "dumb")),
     ] {
         let environment = [disabled, ("FORCE_COLOR", "1"), ("CLICOLOR_FORCE", "1")];
-        for target in ["root", "init", "add"] {
+        for target in ["root", "init", "add", "remove"] {
             for flag in ["-h", "--help"] {
                 let arguments = if target == "root" {
                     vec![flag]
@@ -511,7 +528,7 @@ fn help_obeys_every_shared_colour_gate_and_force_precedence() {
             vec![("FORCE_COLOR", "false"), ("CLICOLOR_FORCE", "false")],
         ),
     ] {
-        for target in ["root", "init", "add"] {
+        for target in ["root", "init", "add", "remove"] {
             let arguments = if target == "root" {
                 vec!["--help"]
             } else {
@@ -547,7 +564,7 @@ fn help_is_plain_stdout_with_every_mixed_redirected_stream_mask() {
         "stdout,stderr",
         "stdin,stdout,stderr",
     ] {
-        for target in ["root", "init", "add"] {
+        for target in ["root", "init", "add", "remove"] {
             for flag in ["-h", "--help"] {
                 let capture = captures.path().join("output");
                 let arguments = if target == "root" {
@@ -655,11 +672,14 @@ fn parser_failures_never_warn_or_change_invalid_duplicate_layer_manifests_on_a_t
         vec!["help"],
         vec!["help", "init"],
         vec!["help", "add"],
+        vec!["help", "remove"],
         vec!["init", "unexpected"],
         vec!["init", "--name"],
         vec!["init", "--format", "yam"],
         vec!["add"],
         vec!["add", "--path", "../rules"],
+        vec!["remove"],
+        vec!["remove", "--force"],
     ] {
         let output = run(directory.path(), &arguments, Settings::default());
         assert_styled_failure(&output);

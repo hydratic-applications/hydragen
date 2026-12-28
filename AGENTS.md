@@ -197,6 +197,34 @@ schema machinery. Keep supported-dialect/reference and resource-limit refusals
 explicit rather than silently weakening validation or suppressing failures for
 optional questions.
 
+Derive answer keys through the shared schema-backed reference API: exact stored
+paths for local dependencies, classified versionless names including scopes for
+published dependencies. Keep keys separate from declared display names and
+resolved directory identity. Complete-document loading/validation and final
+candidates must run shared offline association checks, separate from structural
+schema and source-question validation: reject duplicate declaration-derived keys
+even without answers, and require every saved group, including empty groups, to
+match one direct declaration. Do not read sources to establish this association.
+No saved orphan prerecording is allowed; associated extra saved question IDs
+remain preserved unless their entire dependency is explicitly removed. Standalone
+answer maps use the same structural definitions without claiming declaration context.
+
+Use the same effective keys for saved, inline, file, prompted, and final-plan
+answers. Alias re-add uses the original retained reference's key; repeated new
+aliases use the first retained reference. Supplied groups must match explicitly
+requested effective keys, not alternative path spellings or unrequested
+declarations. Keep human-facing prompt names distinct from keys. Never assign
+association meaning to arbitrary nested answer data.
+
+This is a breaking format change: require manual outer-key conversion in saved
+and supplied maps, preserving nested IDs/values. Do not auto-migrate, fall back
+to local names, merge old/new groups, or discard orphan values. A legacy local
+name that matches a published declaration associates with that published
+dependency; do not promise detection of its earlier intent. A manual path change
+requires moving the group. Versionless published keys do not promise answer
+compatibility, published add/upgrade support, or rendering. See the
+[answer-key reference and migration guidance](docs/layer-questions.md#answer-keys-and-declaration-association).
+
 Apply the shared lowercase name policy to every loader, init flag, guided answer,
 and completed directory-derived candidate. Never trim, lowercase, or sanitise
 explicit names or names loaded from layer manifests. Directory names and path
@@ -240,13 +268,15 @@ Preserve tests demonstrating that input acceptance and leave archived artifacts
 unchanged.
 
 Hydragen owns the presentation of the complete destination layer manifest.
-Successful init/add output uses one native, readable canonical format with LF
+Successful init/add/remove output uses one native, readable canonical format with LF
 line endings and a final newline. Normalize hand-edited layout, comments,
 quoting and physical field order; do not retain a source-preserving edit engine
-or old compact-output branch. Preserve every decoded configuration value,
-including extra fields, existing answers, author representation and literal
+or old compact-output branch. Preserve every decoded configuration value outside
+explicitly planned semantic changes, including extra fields, unrelated answers,
+author representation and literal
 schema data/alias keys. Formatting is not schema normalization or answer
-replacement. JSONC canonical output may use the pretty JSON subset and discard
+replacement; remove's planned declaration and whole-group deletions are separate
+semantic changes. JSONC canonical output may use the pretty JSON subset and discard
 comments. Existing comments are accepted as input, not a reason to refuse an
 otherwise representable update.
 
@@ -786,7 +816,7 @@ dependency. Help/version, usage failures, failed validation and cancellation do
 not format or write files. Read-only loading has no formatting side effects;
 only the selected destination is rewritten, not source layers or answer files.
 
-For actual updates, write a hidden sibling staging file, preserve original file
+For actual add/remove updates, write a hidden sibling staging file, preserve original file
 permissions, synchronise and close it, then atomically replace the selected file.
 Do not truncate in place, use a non-atomic copy fallback, or repair permissions
 after replacement. Attempt cleanup on handled failures and report cleanup failures
@@ -827,3 +857,59 @@ selection remain deferred. Future published add must reject a different version
 of an already-declared layer, never overwrite it. Design the separate explicit
 upgrade/version-change workflow later; no command name or placeholder implementation
 is selected. Retrieval, rendering, and broader validation also remain separate work.
+
+### Direct dependency removal
+
+Require `hydragen remove <layer> [<layer> ...]`. Remove is always prompt-free:
+no confirmation, guided frame, introduction or spinner. Accept global
+`--non-interactive` on either side without changing eligible compact styling.
+Do not add `--all`, `--force`, answer-retention flags or an `rm` alias.
+
+Reuse add's enclosing-layer discovery and current-file safety policy, not its
+blanket direct-source verification. Load the current layer manifest with the
+shared schema and offline answer-association checks. Compare each unchanged
+argument with exact stored references first. Do not trim, lowercase, expand
+home/environment syntax, normalise paths or match filesystem aliases. All-exact
+batches must read no dependency directories or source layer manifests, including
+unselected sources; unavailable sources or colliding declared names cannot block
+this route when current content and associations are valid.
+
+Only arguments without exact matches need declared-name lookup. Classify
+published names offline, and establish every direct local identity through shared
+read-only schema-backed metadata loading, resolving stored paths from the selected
+layer manifest's directory. Even a published-name request is uncertain while any
+local identity is unknown. Fail on an unavailable identity or ambiguous name with
+actual source context and exact-stored-reference recovery. Do not infer local
+names from basenames or answer keys, traverse chains, or compile source question
+schemas for identity lookup or deleted-answer validation.
+
+Freeze a typed plan before preparing bytes. Reject the whole batch for any
+unknown/ambiguous request or other prerequisite failure, with independent failures
+in request order. Deduplicate selections by declaration identity in first-request
+order. Remove each selected declaration and its complete shared `AnswerKey` group,
+including empty groups and obsolete question IDs. Absence of a selected group is
+harmless. Preserve survivor order and all unrelated decoded values. Omit
+`dependencies` when the last declaration is removed; omit `answers` if deleting
+selected groups makes it empty, but preserve a pre-existing empty object when no
+group was removed. Reject orphan associations rather than sweeping them away.
+Re-add cannot restore deleted answers; no backup fields or reset workflow are added.
+
+Reuse the shared canonical encoder, decoder, schema/association validation and
+add/remove replacement lifecycle above. Prove exact equality to the intended
+document, allowing only planned deletions and specified empty-container cleanup;
+refuse lossy candidates before staging. A failed request, including a later
+already-removed request, must not format or write the destination. Removal changes
+only the exact selected layer manifest path, not source/content/project/workspace/
+contribution files. No fetch, registry, rendering, contribution capture, transitive
+pruning, Git mutation or lockfile. Do not certify remaining source relationships
+or promise contributions will still work.
+
+Report one effective selection as `Removed <dependency> from <destination>.`.
+For several, use `Removed layers from <destination>.` and one `Removed (N):`
+list in first-request order. Use names established during required name lookup,
+otherwise unchanged stored references; never read sources just for display.
+Complete once on stdout with shared green-success styling when eligible; warnings
+and errors use stderr. Extend trusted root/init/add/remove parser context and help
+targets through the diagnostic reference, not English error parsing. Returned
+completion write/flush failures after replacement remain fatal and say the layer
+manifest was already updated, without rollback or a no-change claim.

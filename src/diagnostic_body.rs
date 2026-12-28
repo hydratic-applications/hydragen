@@ -71,7 +71,11 @@ impl Diagnostic {
                 _ => usage.clone(),
             };
             if let Some(example) = self.example {
-                block.push_str(&format!("\nExample: {example}"));
+                block.push('\n');
+                block.push_str(&crate::help::diagnostic_example(
+                    example,
+                    presentation.is_some_and(|presentation| presentation.decorated),
+                ));
             }
             blocks.push(block);
         }
@@ -156,7 +160,15 @@ mod tests {
             basic: false,
         });
         assert_eq!(console::strip_ansi_codes(&styled), format!("✕ {plain}"));
-        assert!(styled.lines().skip(1).all(|line| !line.contains('\x1b')));
+        assert!(styled.lines().skip(1).all(|line| {
+            !line.contains('\x1b')
+                || console::strip_ansi_codes(line)
+                    .trim_start()
+                    .starts_with("Example:")
+        }));
+        let example = crate::help::diagnostic_example("hydragen add ../rules", true);
+        assert!(styled.contains(&format!("  {example}\n")));
+        assert!(example.contains("\x1b[1mhydragen add ../rules"));
     }
 
     #[test]

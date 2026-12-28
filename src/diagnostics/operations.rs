@@ -25,6 +25,9 @@ pub(super) fn diagnostic(error: &(dyn Error + 'static)) -> Diagnostic {
     if let Some(error) = error.downcast_ref::<AddCommandError>() {
         return add(error);
     }
+    if let Some(error) = error.downcast_ref::<super::RemoveCommandError>() {
+        return super::removal::diagnostic(error);
+    }
     if let Some(error) = error.downcast_ref::<InitCreationError>() {
         return creation(error);
     }
@@ -254,6 +257,7 @@ fn schema_error(error: &schema::Error) -> Diagnostic {
     let mut model = Diagnostic::new(match error {
         schema::Error::Setup { .. } => "Internal layer manifest schema error.",
         schema::Error::Content(_) => "Layer metadata does not satisfy the schema.",
+        schema::Error::Association(_) => "Invalid dependency answer association.",
     });
     schema_details(error, &mut model);
     if let schema::Error::Content(violation) = error {
@@ -497,7 +501,7 @@ pub(super) fn add(error: &AddCommandError) -> Diagnostic {
     }
 }
 
-fn edit(error: &hydragen::layer_manifest::edit::EditError) -> Diagnostic {
+pub(super) fn edit(error: &hydragen::layer_manifest::edit::EditError) -> Diagnostic {
     use hydragen::layer_manifest::edit::EditError;
     let mut model = match error {
         EditError::UnsupportedEdit {
@@ -564,7 +568,7 @@ fn edit(error: &hydragen::layer_manifest::edit::EditError) -> Diagnostic {
     model
 }
 
-fn replacement_parts(
+pub(super) fn replacement_parts(
     operation: hydragen::replacement::ReplaceLayerManifestOperation,
     destination: &Path,
     path: &Path,

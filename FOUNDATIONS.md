@@ -299,6 +299,18 @@ they are distinct from contributions that add, modify, or delete content beyond
 that configured result. For example, an answer could select a button variant
 without requiring a local modification to the shared button definition.
 
+Answers belong to a declared direct dependency through an
+**[answer key](GLOSSARY.md#answer-key)**: the exact stored path for a local
+dependency, or the versionless name including any scope for a published dependency.
+This makes ownership understandable from the consumer's layer manifest alone,
+even when the source is unavailable. A stable published key does not guarantee
+that answers remain compatible when the selected version changes.
+
+Stopping a declared direct relationship also removes its saved answers: those
+choices belong to that relationship, not to an independent store for later reuse.
+This is distinct from deleting source content or reconciling the consumer's
+contributions and workspace; changing the declaration alone does neither.
+
 The prototype supports declaring questions and recording answers in layer
 manifests. When adding explicitly requested direct local dependencies, the CLI
 reuses valid saved answers and collects missing values through terminal prompts
@@ -751,11 +763,18 @@ the supported choices, extension interfaces, or whether they share the same need
 
 A developer adding only `ui` and answering its `variant` question has already
 identified the layer through `hydragen add ../ui`. Requiring
-`{"ui":{"variant":"primary"}}` repeats that context; the proposed shorthand
+`{"../ui":{"variant":"primary"}}` repeats that context; the proposed shorthand
 `{"variant":"primary"}` would remove that extra step. Adding several layers still
-needs layer-name groups to identify each answer's recipient. Such input
+needs answer-key groups to identify each answer's recipient. Such input
 conveniences should preserve answer validation and the saved relationship, not
 make attribution ambiguous or change what the layer manifest stores.
+
+A consumer may declare `../shared-ui` while that source calls itself
+`design-system`. Recording its button-variant answer under `../shared-ui` makes
+the relationship visible without opening the shared directory. Re-adding the
+same directory through another path should retain the existing reference and
+answer association, not create a second set of choices. Manually changing the
+stored path requires moving its answer group deliberately.
 
 ### Intentional local changes and partially shared files
 

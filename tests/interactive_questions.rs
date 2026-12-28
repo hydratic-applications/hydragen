@@ -264,12 +264,13 @@ fn eligible_terminal_answer_files_never_open_sessions_for_complete_or_rejected_i
             "optional": {"optional":true,"type":"integer"}
         }),
     );
-    let original = br#"{"name":"app","answers":{"rules":{"saved":false}}}"#;
+    let original =
+        br#"{"name":"app","dependencies":["../rules"],"answers":{"../rules":{"saved":false}}}"#;
     let input = fixture.root.path().join("answers.json");
     for (label, contents, succeeds, cause) in [
         (
             "complete",
-            r#"{"rules":{"q":"old","saved":false}}"#,
+            r#"{"../rules":{"q":"old","saved":false}}"#,
             true,
             "",
         ),
@@ -277,50 +278,50 @@ fn eligible_terminal_answer_files_never_open_sessions_for_complete_or_rejected_i
         ("malformed", "{", false, "Could not decode"),
         (
             "duplicate",
-            r#"{"rules":{"q":"old","\u0071":"new"}}"#,
+            r#"{"../rules":{"q":"old","\u0071":"new"}}"#,
             false,
             "duplicate",
         ),
-        ("wrong-shape", r#"{"rules":null}"#, false, "answer map"),
+        ("wrong-shape", r#"{"../rules":null}"#, false, "answer map"),
         (
             "required-empty",
-            r#"{"rules":{"q":""}}"#,
+            r#"{"../rules":{"q":""}}"#,
             false,
             "Required answer is empty",
         ),
         (
             "optional-invalid",
-            r#"{"rules":{"q":"old","optional":"bad"}}"#,
+            r#"{"../rules":{"q":"old","optional":"bad"}}"#,
             false,
             "Invalid answer",
         ),
         (
             "unknown-layer",
-            r#"{"rules":{"q":"old"},"other":{}}"#,
+            r#"{"../rules":{"q":"old"},"../other":{}}"#,
             false,
             "unrequested",
         ),
         (
             "unknown-question",
-            r#"{"rules":{"q":"old","unknown":7}}"#,
+            r#"{"../rules":{"q":"old","unknown":7}}"#,
             false,
             "undefined question",
         ),
         (
             "schema-invalid",
-            r#"{"rules":{"q":"old","saved":0}}"#,
+            r#"{"../rules":{"q":"old","saved":0}}"#,
             false,
             "Invalid answer",
         ),
         (
             "enum-invalid",
-            r#"{"rules":{"q":"elsewhere"}}"#,
+            r#"{"../rules":{"q":"elsewhere"}}"#,
             false,
             "Invalid answer",
         ),
         (
             "conflict",
-            r#"{"rules":{"q":"old","saved":true}}"#,
+            r#"{"../rules":{"q":"old","saved":true}}"#,
             false,
             "Conflicting answers",
         ),
@@ -348,10 +349,10 @@ fn eligible_terminal_answer_files_never_open_sessions_for_complete_or_rejected_i
                 assert!(terminal.stderr.is_empty());
                 assert_eq!(
                     plain(&terminal.stdout),
-                    "\n✓ Added rules to app.\n\nAnswers saved (1)\n  rules\n"
+                    "\n✓ Saved answers for rules in app.\n"
                 );
                 assert_eq!(
-                    fixture.stored()["answers"]["rules"],
+                    fixture.stored()["answers"]["../rules"],
                     json!({"q":"old","saved":false})
                 );
                 assert_eq!(fixture.stored()["dependencies"], json!(["../rules"]));
@@ -380,6 +381,91 @@ fn eligible_terminal_answer_files_never_open_sessions_for_complete_or_rejected_i
             assert_eq!(fs::read_dir(&fixture.app).unwrap().count(), 1);
             terminal.evidence(&format!("{route}-{label}"));
         }
+    }
+}
+
+#[test]
+fn legacy_and_old_plus_new_keys_refuse_before_guided_opening_or_questions() {
+    for both in [false, true] {
+        for no_color in [false, true] {
+            let mut fixture = Fixture::new();
+            fixture.source(
+                "rules",
+                json!({"q":{"title":"Do not ask","type":"boolean"}}),
+            );
+            let mut document = json!({"name":"app","dependencies":["../rules"],
+                "answers":{"rules":{"q":false}}});
+            if both {
+                document["answers"]["../rules"] = json!({"q":true});
+            }
+            let original = document.to_string().into_bytes();
+            fs::write(fixture.path(), &original).unwrap();
+            let before = fs::metadata(fixture.path()).unwrap();
+            let mut terminal = Session::spawn(
+                &fixture.app,
+                &["add", "../rules"],
+                Settings {
+                    no_color,
+                    require_terminals: true,
+                    ..Settings::default()
+                },
+            );
+            assert_eq!(terminal.finish().exit_code(), 1);
+            terminal.assert_compact();
+            let error = plain(&terminal.stderr);
+            assert!(error.contains("Answer group: 'rules'"), "{error}");
+            assert!(error.contains("../rules"), "{error}");
+            assert!(!error.contains("Do not ask"), "{error}");
+            assert!(!error.contains("Add rules to app"), "{error}");
+            fixture.unchanged(&original, &before);
+            fixture.sources_unchanged();
+            if no_color {
+                assert_no_colour(&terminal.stderr);
+            }
+            terminal.evidence("legacy-answer-key-refusal");
+        }
+    }
+}
+
+#[test]
+fn prompted_alias_readd_displays_declared_names_but_persists_under_the_retained_path() {
+    for no_color in [false, true] {
+        let mut fixture = Fixture::new();
+        fixture.source(
+            "rules",
+            json!({"q/~":{"title":"Choose mode","type":"boolean"}}),
+        );
+        let retained = "../rules/./";
+        let document = json!({"name":"app","dependencies":[retained]});
+        let original = document.to_string().into_bytes();
+        fs::write(fixture.path(), &original).unwrap();
+        let before = fs::metadata(fixture.path()).unwrap();
+        let absolute = fixture.root.path().join("rules");
+        let mut terminal = Session::spawn(
+            &fixture.app,
+            &["add", absolute.to_str().unwrap(), "../rules"],
+            Settings {
+                no_color,
+                require_terminals: true,
+                ..Settings::default()
+            },
+        );
+        let label = field("rules", "q/~", Some("Choose mode"));
+        let frame = terminal.frame(0, "◆", &label);
+        assert!(!frame.contains(retained), "{frame}");
+        assert!(plain(&terminal.stderr).contains("Add rules to app"));
+        fixture.unchanged(&original, &before);
+        terminal.send(b"\r");
+        assert!(terminal.finish().success(), "{}", plain(&terminal.stderr));
+        assert!(terminal.stdout.is_empty());
+        assert_eq!(fixture.stored()["dependencies"], json!([retained]));
+        assert_eq!(fixture.stored()["answers"], json!({retained:{"q/~":false}}));
+        fixture.sources_unchanged();
+        assert_eq!(fs::read_dir(&fixture.app).unwrap().count(), 1);
+        if no_color {
+            assert_no_colour(&terminal.stderr);
+        }
+        terminal.evidence("prompted-retained-answer-key");
     }
 }
 
@@ -523,14 +609,14 @@ fn native_controls_preserve_typed_values_retry_constraints_and_follow_frozen_req
     let stored = fixture.stored();
     assert_eq!(stored["dependencies"], json!(["../b", "../a"]));
     assert_eq!(
-        stored["answers"]["b"],
+        stored["answers"]["../b"],
         json!({
             "a_enum":{"host":"x"},"b_zero":0,"d_bool":false,
             "e_numeric":3,"f_json":{"host":"local"}
         })
     );
     assert_eq!(
-        stored["answers"]["a"],
+        stored["answers"]["../a"],
         json!({"a_true":true,hostile_id:hostile})
     );
     assert_eq!(fs::read_dir(&fixture.app).unwrap().count(), 1);
@@ -721,7 +807,7 @@ fn narrow_colour_disabled_long_enum_scrolls_natively_with_complete_labels_and_wr
         );
     }
     assert!(!plain(&terminal.stderr).contains("Skipped"));
-    assert_eq!(fixture.stored()["answers"]["rules"][id], choices[11]);
+    assert_eq!(fixture.stored()["answers"]["../rules"][id], choices[11]);
     fixture.sources_unchanged();
     terminal.evidence("narrow-no-colour-long-enum");
 }
@@ -794,7 +880,7 @@ fn required_text_controls_reject_blank_before_parsing_in_styled_and_plain_frames
             let _ = terminal.send(b"\r");
             assert!(terminal.finish().success(), "{}", plain(&terminal.stderr));
             assert!(terminal.stdout.is_empty());
-            assert_eq!(fixture.stored()["answers"]["rules"]["q"], expected);
+            assert_eq!(fixture.stored()["answers"]["../rules"]["q"], expected);
             let stderr = plain(&terminal.stderr);
             assert!(!stderr.contains("empty text is a string answer"));
             assert_eq!(stderr.matches("Added rules to app.").count(), 1);
@@ -962,7 +1048,7 @@ fn optional_text_omission_preserves_intentional_values_and_repeat_skips_are_true
     assert!(terminal.finish().success(), "{}", plain(&terminal.stderr));
     assert!(terminal.stdout.is_empty());
     assert_eq!(
-        fixture.stored()["answers"]["rules"],
+        fixture.stored()["answers"]["../rules"],
         json!({
             "d_empty_value":"","e_spaces":"  ","f_zero":0,"g_null":null
         })
@@ -1050,7 +1136,7 @@ fn optional_selectors_initially_skip_without_colliding_with_words_empty_values_o
     assert!(terminal.stdout.is_empty());
     assert_eq!(
         fixture.stored()["answers"],
-        json!({"rules":{
+        json!({"../rules":{
             "a_skip_word":"Skip","b_skipped_word":"Skipped","c_empty_value":"","d_false":false,"e_true":true
         }})
     );

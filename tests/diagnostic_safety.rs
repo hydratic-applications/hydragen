@@ -3,6 +3,7 @@ use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+use hydragen::diagnostic_text::display;
 use hydragen::layer_manifest::{LayerManifestError, LayerManifestFormat, edit::EditError, schema};
 use serde_json::json;
 
@@ -207,12 +208,12 @@ fn representation_refusal_under_control_containing_directory_keeps_path_safe() {
     fs::write(rules.join("layer.json"), source).unwrap();
     let output = run(
         &app,
-        &["add", "../rules", "--answers", r#"{"rules":{"q":null}}"#],
+        &["add", "../rules", "--answers", r#"{"../rules":{"q":null}}"#],
     );
     assert!(!output.status.success());
     let stderr = safe_text(&output.stderr);
     assert!(stderr.contains("Could not safely edit toml layer manifest"));
-    assert!(stderr.contains("Cannot represent answer rules/q in toml"));
+    assert!(stderr.contains("Cannot represent answer ../rules/q in toml"));
     assert!(stderr.contains(r"app\x1b[2J\n\t/layer.toml"), "{stderr:?}");
     assert!(stderr.contains("\n  No files were changed."));
     assert!(output.stdout.is_empty());
@@ -224,6 +225,32 @@ fn representation_refusal_under_control_containing_directory_keeps_path_safe() {
         fs::read_to_string(rules.join("layer.json")).unwrap(),
         source
     );
+    assert_eq!(fs::read_dir(&app).unwrap().count(), 1);
+}
+
+#[test]
+fn answer_key_collision_references_are_inert_and_checked_without_opening_sources() {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app");
+    fs::create_dir(&app).unwrap();
+    let reference = "../missing\x1b[2J\n~\u{202e}";
+    let original =
+        serde_json::json!({"name":"app","dependencies":[reference,reference]}).to_string();
+    let path = app.join("layer.json");
+    fs::write(&path, &original).unwrap();
+    let output = run(&app, &["add", "../another-missing"]);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let stderr = safe_text(&output.stderr);
+    assert!(stderr.contains("Duplicate answer key:"), "{stderr}");
+    assert!(stderr.contains("/dependencies/0"), "{stderr}");
+    assert!(stderr.contains("/dependencies/1"), "{stderr}");
+    assert!(stderr.contains(&display(reference).to_string()), "{stderr}");
+    assert!(
+        !stderr.contains("Could not resolve local directory"),
+        "{stderr}"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
     assert_eq!(fs::read_dir(&app).unwrap().count(), 1);
 }
 

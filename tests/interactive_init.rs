@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Mutex, MutexGuard};
@@ -2859,8 +2859,13 @@ fn terminal_version_stays_plain_and_argument_errors_use_shared_style_without_wri
                     if plain.trim_start().starts_with("Usage:") {
                         syntax = true;
                     }
-                    if plain.trim().is_empty() || plain.trim_start().starts_with("Example:") {
+                    if plain.trim().is_empty() {
                         syntax = false;
+                    }
+                    if plain.trim_start().starts_with("Example:") {
+                        assert!(line.contains("\x1b[1m\x1b[36mExample:"), "{line:?}");
+                        assert!(!line.contains("\x1b[31m"), "{line:?}");
+                        continue;
                     }
                     if syntax {
                         assert!(!line.contains("\x1b[31m"), "{line:?}");
@@ -3219,18 +3224,19 @@ fn no_default_name_retries_keep_one_preparation_attempt_and_cleanup_at_original_
         assert_empty_required_name(&session);
         let pid_path = session.identity.path().join("pending-gh-pid");
         let source_start_deadline = Instant::now() + Duration::from_secs(1);
-        while !pid_path.exists() {
+        let pid: i32 = loop {
+            match fs::read_to_string(&pid_path) {
+                Ok(value) if !value.trim().is_empty() => break value.trim().parse().unwrap(),
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => panic!("could not read fake gh PID: {error}"),
+            }
             assert!(
                 Instant::now() < source_start_deadline,
-                "fake gh did not start"
+                "fake gh did not publish its PID"
             );
             session.receive(Duration::from_millis(5));
-        }
-        let pid: i32 = fs::read_to_string(pid_path)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
+        };
         for retry in 0..2 {
             if retry > 0 {
                 // A repeated Enter on the same rejected empty value need not

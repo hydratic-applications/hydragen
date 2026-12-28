@@ -40,13 +40,15 @@ name: my-project
 dependencies:
   - ../shared-buttons
 answers:
-  shared-buttons:
+  "../shared-buttons":
     button_variant: secondary
     retries: 3
 ```
 
-`answers` groups values by the source's verified layer name, not its directory
-name or path, then by exact question identifier. Values can be strings, numbers,
+`answers` groups values by a declaration-derived
+[answer key](../GLOSSARY.md#answer-key), then by exact question identifier.
+For this local dependency, the key is the stored path `../shared-buttons`, not
+the source's declared name `shared-buttons`. Values can be strings, numbers,
 booleans, arrays, objects, or null, subject to the question schema and the storage
 format. The outer map and each group must be objects; they may be empty. A null
 answer is different from a null group, which is invalid.
@@ -74,6 +76,164 @@ that value either.
 
 YAML/YML, JSON, JSONC, and TOML layer manifests use the same decoded content
 rules. Init does not generate question or answer placeholders.
+
+## Answer keys and declaration association
+
+Derive each outer answer key from its direct `dependencies` declaration:
+
+- **Local dependency:** use the entire exact stored path. If `../shared-ui`
+  declares its name as `design-system`, the key is still `../shared-ui`.
+  Do not replace it with a basename, declared name, resolved absolute path, or
+  normalised spelling.
+- **Published dependency:** use its name without the version, retaining any
+  scope. `design-system@1.2.0` uses `design-system`;
+  `@team/tooling@2.0.0-beta.1+build.7` uses `@team/tooling`, without version,
+  prerelease, or build data.
+
+For example, this YAML layer manifest records both kinds of declaration:
+
+```yaml
+name: my-project
+dependencies:
+  - ../shared-ui
+  - design-system@1.2.0
+  - "@team/tooling@2.0.0-beta.1+build.7"
+answers:
+  "../shared-ui":
+    variant: primary
+  design-system:
+    theme: dark
+  "@team/tooling":
+    lint: true
+```
+
+Quote strings beginning with `@` in YAML, including scoped declarations and
+answer keys. In TOML, quote a path key as a single table-name component:
+
+```toml
+name = "my-project"
+dependencies = ["../shared-ui"]
+
+[answers."../shared-ui"]
+variant = "primary"
+```
+
+Saved answers, prompt results, inline JSON, and answer files all use the same
+keys. Human-facing prompts still show the source's declared layer name and
+question identifier.
+
+If `../ui` is already stored and `/work/ui` identifies the same verified layer,
+`hydragen add /work/ui` retains `../ui` and reads or records answers under
+`../ui`. Supplied input must also use `../ui`; `/work/ui` is not an alternative
+answer key. When several arguments identify the same new dependency, the first
+retained reference supplies its key.
+
+### Offline association checks
+
+Loading or validating a complete layer manifest checks all its declarations and
+saved groups without reading dependency sources or using the network:
+
+- Every saved group, even an empty one, must match exactly one declaration-derived
+  key. A group with no match is an **orphan group** and is rejected, not deleted.
+  You cannot pre-record a saved group before declaring its dependency.
+- Declaration-derived keys must be unique, even if no answers exist. For example,
+  `rules@1.0.0` and `rules@2.0.0` collide because both derive `rules`.
+- A declaration need not have an answer group. An associated group can retain
+  extra saved question IDs, including ones its source no longer declares;
+  association is about the outer group, not those nested IDs.
+
+Association does not prove a source exists or its answers satisfy that source's
+questions. A missing local directory can still have a correctly associated
+group, although add's separate source verification will fail. Standalone answer
+maps have no dependency list: their structure is checked separately, then add
+requires supplied groups to match its explicitly requested effective keys.
+
+### Migrate older name-keyed answers manually
+
+**This is a breaking prototype format change.** Earlier local groups used the
+source's declared name. Convert the outer keys in both saved layer manifests and
+supplied answer files or inline maps before using the new binary:
+
+1. Inspect each declaration and confirm which source owns each old group. For a
+   local source declaring `design-system` at stored path `../shared-ui`, change
+   the saved group from `answers.design-system` to `answers["../shared-ui"]`.
+2. Make the same outer-key change in any supplied map: for example,
+   `{"design-system":{"variant":"primary"}}` becomes
+   `{"../shared-ui":{"variant":"primary"}}`. Do not add an `answers` wrapper.
+3. Preserve every nested question identifier and value unchanged. If old and new
+   groups both exist, inspect and reconcile them yourself rather than expecting
+   Hydragen to choose or merge them. Remove an unwanted orphan group only after
+   deciding its values are no longer needed.
+
+Correctly associated versionless published groups need no key conversion.
+However, **mixed legacy local/published intent cannot be detected**: if an old
+local group named `design-system` also matches a published
+`design-system@1.2.0` declaration, the new format associates it with the published
+dependency. Inspect these cases manually; successful association cannot establish
+what an older binary or author intended.
+
+Hydragen does not automatically migrate, rename, merge, discard, or fall back to
+local name-keyed groups. A failed saved association stops add or remove before
+writes (and add before prompts), including when both a valid path group and an
+orphan old name group exist. Supplied maps must use the new effective keys too;
+no legacy fallback is available there.
+
+Manually changing a local reference from `../ui` to `../layers/ui` also requires
+moving its answer group to that exact new key, even if both paths reach the same
+directory. A published version change leaves its versionless key unchanged, but
+does **not** establish that saved answers are compatible with the new version's
+questions. Published addition, remote retrieval, an upgrade workflow, and applying
+or rendering answers are not implemented by this key format.
+
+## Removing a dependency and its answers
+
+`hydragen remove <layer> [<layer> ...]` deletes selected direct declarations and
+their complete associated answer groups together. For the example above,
+`hydragen remove ../shared-ui` deletes the `../shared-ui` declaration and
+`answers["../shared-ui"]`; removing the exact `design-system@1.2.0` declaration
+deletes `answers.design-system`. The entire selected group is deleted, whether
+empty or containing answers for current or obsolete question IDs. Source question
+schemas are not compiled and deleted values are not checked against them. A
+selected dependency without an answer group is still removable.
+
+Selection first compares each argument with the exact stored references. It
+does not trim, change case, expand home/environment syntax, normalise paths or
+resolve aliases for matching. An all-exact-reference batch reads no dependency
+directories or source layer manifests, selected or unselected. Missing or invalid
+sources therefore do not prevent this route, provided the current layer manifest
+and its offline answer associations are valid.
+
+An argument without an exact match instead selects by declared name. Published
+names come from their stored declarations; local names come from the direct
+sources' layer manifests, with stored paths resolved from the consumer's layer
+manifest directory. Every direct local identity must be established to rule out
+ambiguity, even for a published-name request. An unavailable local identity or
+multiple matches fails name selection; retry with exact stored references rather
+than assuming an unreadable source cannot match. Directory basenames and answer
+keys are not substitutes for declared local names. No dependency chain is traversed.
+
+Remove never prompts. Every selection must succeed before any update; an unknown
+or ambiguous selection rejects the whole batch, including requests that matched
+exactly. Repeated selections are deduplicated in first-request order. A later
+request for an already-removed dependency fails as unknown without formatting.
+
+Remaining dependencies keep their order, and unrelated answer groups, the
+consumer's own questions, author representation and extra values are preserved.
+Removing the final dependency omits `dependencies`; deleting the final saved group
+omits `answers`. A pre-existing empty `answers` object remains if no selected group
+was removed. Invalid orphan groups are rejected before removal, not swept away.
+There is no answer-retention option, backup group or general answer-reset operation.
+Re-adding a removed dependency does not restore its answers and can ask questions
+again.
+
+The complete selected layer manifest is canonically formatted, reparsed and
+validated against the intended decoded values before staging. Unrepresentable or
+lossy output is refused without writing. One atomic replacement installs both
+declaration and answer deletions, using the existing
+[file-safety and concurrency limits](../README.md#existing-files-and-failures).
+This changes neither source content nor project, workspace or contribution files;
+it does not render, capture contributions, use a registry or change Git, and does
+not establish that remaining contributions will work without the removed layer.
 
 ## Two readable aliases
 
@@ -168,13 +328,15 @@ questions use lexical identifier order and enum choices retain authored order.
 Existing but unrequested dependencies are checked, not questioned. The current
 layer's own questions and transitive dependencies are not collected.
 
-Valid saved answers are reused unchanged, even if recorded before the dependency
-reference was added. An invalid saved answer to a currently requested question,
-including an optional one, fails before prompts or staging; explicit input cannot
-replace it. Extra saved question keys and unrequested groups with valid map
-shapes keep their values, without cleanup or migration, although a successful add
-rewrites the whole file in Hydragen's standard layout. Add has no answer
-replacement or reset operation.
+Valid saved answers under an already declared dependency's effective key are
+reused unchanged when that source is explicitly requested. Saved groups without
+a declaration are rejected; add cannot make an orphan group valid by adding its
+source later in that invocation. An invalid saved answer to a currently requested
+question, including an optional one, fails before prompts or staging; explicit
+input cannot replace it. Extra saved question IDs and unrequested groups
+associated with existing declarations keep their values, without cleanup or
+migration, although a successful add rewrites the whole file in Hydragen's
+standard layout. Add has no answer replacement or reset operation.
 
 Without `--answers`, missing questions use native cliclack terminal controls only
 when all standard streams are terminals, CI is disabled, and
@@ -237,13 +399,13 @@ reported separately.
 
 ```sh
 hydragen add ../shared-buttons --answers answers.json
-hydragen add ../shared-buttons --answers '{"shared-buttons":{"button_variant":"secondary","retries":3}}'
+hydragen add ../shared-buttons --answers '{"../shared-buttons":{"button_variant":"secondary","retries":3}}'
 ```
 
 Both forms supply the answer map itself, not an `answers` wrapper:
 
 ```json
-{"shared-buttons": {"button_variant": "secondary", "retries": 3}}
+{"../shared-buttons": {"button_variant": "secondary", "retries": 3}}
 ```
 
 The same `--answers <VALUE>` option chooses the form predictably, without checking
@@ -269,9 +431,10 @@ top-level values, or duplicate decoded keys at any depth. Files are read-only
 and must contain UTF-8 text. The same strict JSON rules apply to JSON-valued
 prompt entry.
 
-Every supplied layer must be explicitly requested in this invocation, and each
-supplied question must exist on that source. Unknown/unrequested layers and
-undefined question IDs fail, even when equivalent extra keys are preserved in
+Every supplied answer key must match an effective explicitly requested dependency
+in this invocation, using its retained declaration rather than a new alias
+spelling. Each supplied question must exist on that source. Unknown/unrequested
+keys and undefined question IDs fail, even when equivalent extra keys are preserved in
 saved data. Equal saved/supplied values are harmless; different values fail rather
 than replacing the saved value. All supplied values are validated. Combined
 valid saved and supplied values must answer every required question; a partial
@@ -338,6 +501,13 @@ See the [collection specification](../openspec/changes/collect-direct-layer-answ
 and [design decisions](../openspec/changes/collect-direct-layer-answers/design.md).
 The [canonical formatting design](../openspec/changes/pretty-layer-manifest-updates/design.md)
 supersedes that earlier change's insertion-only/source-layout promises, without
-changing question or answer semantics.
+changing question or answer values. The
+[answer-association design](../openspec/changes/associate-answers-with-dependency-references/design.md)
+and [association specification](../openspec/changes/associate-answers-with-dependency-references/specs/dependency-answer-association/spec.md)
+supersede the earlier name-keyed local storage/input rule and permission to save
+groups before declaring their dependencies. The
+[removal specification](../openspec/changes/remove-layer-dependencies/specs/layer-dependency-removal/spec.md)
+defines explicit dependency-and-answer deletion; it does not add general answer
+replacement or reset.
 Transitive aggregation, application/rendering, automatic defaults, answer
 changes/reset, update migrations, and secret handling are separate future work.

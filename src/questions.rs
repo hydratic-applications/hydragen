@@ -228,7 +228,7 @@ impl SuppliedAnswers {
     ) -> Result<(), AnswerValidationError> {
         question.validate(&value)?;
         self.values
-            .entry(question.layer_name.clone())
+            .entry(question.answer_key.as_str().to_owned())
             .or_default()
             .insert(question.id.clone(), value);
         Ok(())
@@ -263,6 +263,8 @@ pub enum PromptKind {
 #[derive(Clone, Debug)]
 pub struct PendingQuestion {
     pub layer_name: String,
+    /// Exact effective declaration identity; never used as the prompt's layer label.
+    pub answer_key: maintained::AnswerKey,
     pub id: String,
     pub source_path: PathBuf,
     pub origin: SourceOrigin,
@@ -303,7 +305,7 @@ pub enum QuestionError {
         saved: AnswerLocation,
         supplied: AnswerLocation,
     },
-    UnknownLayer {
+    UnknownAnswerKey {
         location: AnswerLocation,
     },
     UnknownQuestion {
@@ -318,6 +320,7 @@ pub enum QuestionError {
 #[derive(Debug)]
 pub struct QuestionIssue {
     pub layer_name: String,
+    pub answer_key: String,
     pub question_id: Option<String>,
     pub source_path: Option<PathBuf>,
     pub origin: Option<SourceOrigin>,
@@ -347,7 +350,7 @@ struct KnownQuestion {
 #[derive(Debug)]
 pub struct QuestionPlan {
     current_path: PathBuf,
-    layers: Vec<String>,
+    layers: BTreeMap<maintained::AnswerKey, String>,
     all: Vec<KnownQuestion>,
     missing: Vec<PendingQuestion>,
 }
@@ -355,6 +358,7 @@ pub struct QuestionPlan {
 fn issue(question: &PendingQuestion, error: QuestionError) -> QuestionIssue {
     QuestionIssue {
         layer_name: question.layer_name.clone(),
+        answer_key: question.answer_key.as_str().to_owned(),
         question_id: Some(question.id.clone()),
         source_path: Some(question.source_path.clone()),
         origin: Some(question.origin.clone()),
@@ -412,13 +416,15 @@ pub fn prepare_questions(plan: &AddPlan) -> Result<QuestionPlan, QuestionFailure
     let mut all = Vec::new();
     let mut missing = Vec::new();
     let mut issues = Vec::new();
-    let mut layers = Vec::new();
+    let mut layers = BTreeMap::new();
     for requested in plan.requested_sources() {
         let name = &requested.dependency.name;
-        layers.push(name.clone());
+        let key = &requested.answer_key;
+        layers.insert(key.clone(), name.clone());
         for (id, schema) in &requested.layer.questions {
             let mut question = PendingQuestion {
                 layer_name: name.clone(),
+                answer_key: key.clone(),
                 id: id.clone(),
                 source_path: requested.layer.path.clone(),
                 origin: requested.argument_origin.clone(),
@@ -429,7 +435,7 @@ pub fn prepare_questions(plan: &AddPlan) -> Result<QuestionPlan, QuestionFailure
                 .current()
                 .document
                 .get("answers")
-                .and_then(|v| v.get(name))
+                .and_then(|v| v.get(key.as_str()))
                 .and_then(|v| v.get(id))
                 .cloned();
             if let Some(value) = &saved {
@@ -437,7 +443,7 @@ pub fn prepare_questions(plan: &AddPlan) -> Result<QuestionPlan, QuestionFailure
                     issues.push(issue(
                         &question,
                         QuestionError::InvalidAnswer {
-                            location: saved_location(&plan.current().path, name, id),
+                            location: saved_location(&plan.current().path, key.as_str(), id),
                             source,
                         },
                     ));
@@ -478,31 +484,33 @@ impl QuestionPlan {
         let known: HashMap<_, _> = self
             .all
             .iter()
-            .map(|q| ((q.question.layer_name.as_str(), q.question.id.as_str()), q))
+            .map(|q| ((q.question.answer_key.as_str(), q.question.id.as_str()), q))
             .collect();
         let mut issues = Vec::new();
-        for (name, values) in &supplied.values {
-            if !self.layers.contains(name) {
+        for (key, values) in &supplied.values {
+            let Some(name) = self.layers.get(key.as_str()) else {
                 issues.push(QuestionIssue {
-                    layer_name: name.clone(),
+                    layer_name: String::new(),
+                    answer_key: key.clone(),
                     question_id: None,
                     source_path: None,
                     origin: None,
-                    error: QuestionError::UnknownLayer {
-                        location: supplied.location(name, ""),
+                    error: QuestionError::UnknownAnswerKey {
+                        location: supplied.location(key, ""),
                     },
                 });
                 continue;
-            }
+            };
             for id in values.keys() {
-                if !known.contains_key(&(name.as_str(), id.as_str())) {
+                if !known.contains_key(&(key.as_str(), id.as_str())) {
                     issues.push(QuestionIssue {
                         layer_name: name.clone(),
+                        answer_key: key.clone(),
                         question_id: Some(id.clone()),
                         source_path: None,
                         origin: None,
                         error: QuestionError::UnknownQuestion {
-                            location: supplied.location(name, id),
+                            location: supplied.location(key, id),
                         },
                     });
                 }
@@ -513,14 +521,14 @@ impl QuestionPlan {
             let q = &known.question;
             let supplied_value = supplied
                 .values
-                .get(&q.layer_name)
+                .get(q.answer_key.as_str())
                 .and_then(|g| g.get(&q.id));
             if let Some(value) = supplied_value {
                 if let Err(source) = q.validate(value) {
                     issues.push(issue(
                         q,
                         QuestionError::InvalidAnswer {
-                            location: supplied.location(&q.layer_name, &q.id),
+                            location: supplied.location(q.answer_key.as_str(), &q.id),
                             source,
                         },
                     ));
@@ -531,14 +539,19 @@ impl QuestionPlan {
                         issues.push(issue(
                             q,
                             QuestionError::Conflict {
-                                saved: saved_location(&self.current_path, &q.layer_name, &q.id),
-                                supplied: supplied.location(&q.layer_name, &q.id),
+                                saved: saved_location(
+                                    &self.current_path,
+                                    q.answer_key.as_str(),
+                                    &q.id,
+                                ),
+                                supplied: supplied.location(q.answer_key.as_str(), &q.id),
                             },
                         ));
                     }
                 } else {
                     entries.push(AnswerInsertion {
                         layer_name: q.layer_name.clone(),
+                        answer_key: q.answer_key.clone(),
                         question_id: q.id.clone(),
                         value: value.clone(),
                         schema: Arc::clone(&q.schema),
@@ -558,6 +571,7 @@ impl QuestionPlan {
 #[derive(Clone, Debug)]
 pub struct AnswerInsertion {
     pub layer_name: String,
+    pub answer_key: maintained::AnswerKey,
     pub question_id: String,
     pub value: Value,
     schema: Arc<QuestionSchema>,
@@ -738,6 +752,7 @@ mod tests {
         );
         failure.issues.push(QuestionIssue {
             layer_name: "layer".into(),
+            answer_key: "../layer".into(),
             question_id: Some("required".into()),
             source_path: None,
             origin: None,

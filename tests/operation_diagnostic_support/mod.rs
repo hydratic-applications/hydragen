@@ -325,14 +325,14 @@ impl Case {
                     )
                     .unwrap();
                     case.arguments =
-                        strings(&["add", "../rules", "--answers", r#"{"rules":{"q":null}}"#]);
+                        strings(&["add", "../rules", "--answers", r#"{"../rules":{"q":null}}"#]);
                     case.summary = format!(
                         "Could not safely edit toml layer manifest '{}'.",
                         shown(&fs::canonicalize(&case.app).unwrap().join("layer.toml"))
                     );
                     case.facts.extend(strings(&[
                         "Details:",
-                        "Cannot represent answer rules/q in toml",
+                        "Cannot represent answer ../rules/q in toml",
                         "Adjust the value or source construct",
                         "without changing its intended meaning",
                     ]));

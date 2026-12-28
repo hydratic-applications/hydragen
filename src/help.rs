@@ -86,7 +86,7 @@ const ADD: &[Block] = &[
     Example("hydragen add ./rules ../shared-tooling"),
     Example("hydragen --non-interactive add \\\n    ../ui"),
     Example("hydragen add ../ui \\\n    --answers answers.json"),
-    Example("hydragen add ../ui \\\n    --answers \\\n    '{\"ui\":{\"variant\":\"primary\"}}'"),
+    Example("hydragen add ../ui \\\n    --answers \\\n    '{\"../ui\":{\"variant\":\"primary\"}}'"),
     Heading("Sources:"),
     Prose(
         "Supply explicit local paths: ./, ../ or absolute paths. Local references have no version and are stored unchanged.",
@@ -115,7 +115,13 @@ const ADD: &[Block] = &[
     ),
     Heading("Answers:"),
     Prose(
-        "--answers VALUE accepts an inline strict-JSON object or a file containing the same map from requested layer names to question/value maps, without an answers wrapper.",
+        "--answers VALUE accepts an inline strict-JSON object or a file containing the same map from answer keys for explicitly requested sources to question/value maps, without an answers wrapper.",
+    ),
+    Prose(
+        "Local keys use the exact stored dependency path. Re-adding by another path keeps the stored key; new aliases use the first supplied path. Published keys use versionless names. Prompts still show declared layer names.",
+    ),
+    Prose(
+        "Saved groups must match dependency declarations. Convert legacy local-name keys manually in saved and supplied maps; add does not migrate or fall back to names.",
     ),
     Prose(
         "A leading { after JSON whitespace selects inline JSON; otherwise VALUE is an unchanged native file path. Use ./ before a literal brace-prefixed filename. Invalid inline JSON never falls back to a file.",
@@ -125,6 +131,40 @@ const ADD: &[Block] = &[
     ),
     Prose(
         "Relative answer-file paths use the invocation directory, unlike source paths. Files are read-only. Quote inline JSON for your shell; arguments may appear in shell history and process lists and are size-limited. Prefer files for larger input; neither route is for secrets.",
+    ),
+];
+
+const REMOVE: &[Block] = &[
+    Prose(
+        "Removes selected dependencies from the current layer's layer manifest, along with their saved answers. The current layer is identified by the nearest layer manifest in this directory or its parents. It does not delete the layers' content.",
+    ),
+    Heading("Examples:"),
+    Example("hydragen remove shared-rules"),
+    Example("hydragen remove ../rules-source"),
+    Example("hydragen remove @team/rules@1.2.3"),
+    Example("hydragen remove shared-rules tooling"),
+    Heading("Selection:"),
+    Prose(
+        "Select a declared layer name or an exact stored dependency reference, including a published name@version.",
+    ),
+    Prose(
+        "Stored paths must match exactly; equivalent path spellings are not matched or resolved.",
+    ),
+    Prose(
+        "A batch of exact references needs no source access. Name lookup reads every direct local source identity, even for a published-name request, and fails if any identity is unavailable or the name is ambiguous; use exact stored references in that case.",
+    ),
+    Prose(
+        "Searches this directory and its parents for the nearest layer manifest. Unknown selections fail the whole batch without changes. Repeated selections are removed once, in first-request order.",
+    ),
+    Heading("Behaviour:"),
+    Prose(
+        "Removes declarations and their complete saved answer groups together, then formats the destination layer manifest.",
+    ),
+    Prose(
+        "Does not delete content, source directories, contributions or project files, fetch layers, render files or change Git.",
+    ),
+    Prose(
+        "Always prompt-free, including in a terminal. --non-interactive may appear before or after remove.",
     ),
 ];
 
@@ -212,6 +252,14 @@ pub(crate) fn diagnostic_width() -> usize {
     if width == 0 { 100 } else { width.min(100) }
 }
 
+/// Authored examples are trusted command text, never diagnostic input data.
+pub(crate) fn diagnostic_example(text: &'static str, decorated: bool) -> String {
+    let styles = styles(decorated);
+    let heading = styles.get_header();
+    let command = styles.get_literal();
+    format!("{heading}Example:{heading:#} {command}{text}{command:#}")
+}
+
 fn authored(blocks: &[Block], decorated: bool) -> StyledStr {
     let styles = styles(decorated);
     let heading = styles.get_header();
@@ -248,6 +296,10 @@ pub fn init() -> StyledStr {
 
 pub fn add() -> StyledStr {
     authored(ADD, false)
+}
+
+pub fn remove() -> StyledStr {
+    authored(REMOVE, false)
 }
 
 pub fn documentation() -> StyledStr {
@@ -308,6 +360,8 @@ fn styled(mut command: Command) -> Command {
             Some(authored(INIT, true))
         } else if content == &add() {
             Some(authored(ADD, true))
+        } else if content == &remove() {
+            Some(authored(REMOVE, true))
         } else if content == &documentation() {
             Some(authored(&[], true))
         } else {
@@ -509,6 +563,7 @@ mod tests {
                 let blocks = match command.get_name() {
                     "init" => INIT,
                     "add" => ADD,
+                    "remove" => REMOVE,
                     _ => &[],
                 };
                 for block in blocks {
@@ -559,6 +614,7 @@ mod tests {
                     let blocks = match command.get_name() {
                         "init" => INIT,
                         "add" => ADD,
+                        "remove" => REMOVE,
                         _ => &[],
                     };
                     let words = prose(&plain);
@@ -703,6 +759,10 @@ mod tests {
         for (name, summary) in [
             ("init", "Set up the current directory as a layer"),
             ("add", "Add one or more layers to the current layer"),
+            (
+                "remove",
+                "Remove dependencies and their saved answers from the current layer",
+            ),
         ] {
             assert_eq!(
                 root.find_subcommand(name)
@@ -779,7 +839,7 @@ mod tests {
         assert!(examples.contains(&"hydragen --non-interactive add ../ui".to_owned()));
         assert!(examples.contains(&"hydragen add ../ui --answers answers.json".to_owned()));
         assert!(examples.contains(
-            &"hydragen add ../ui --answers '{\"ui\":{\"variant\":\"primary\"}}'".to_owned()
+            &"hydragen add ../ui --answers '{\"../ui\":{\"variant\":\"primary\"}}'".to_owned()
         ));
     }
 

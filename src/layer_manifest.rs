@@ -129,12 +129,19 @@ pub struct LoadedLayerManifest {
 
 /// Read only the candidate selected by the original observation. Never retry a lower priority.
 pub fn load(discovery: &LayerManifestDiscovery) -> Result<LoadedLayerManifest, LayerManifestError> {
+    let (candidate, text) = read_selected(discovery)?;
+    parse_source(&candidate.path, candidate.format, text)
+}
+
+fn read_selected(
+    discovery: &LayerManifestDiscovery,
+) -> Result<(&LayerManifestCandidate, String), LayerManifestError> {
     let candidate = discovery
         .selected()
         .ok_or_else(|| LayerManifestError::Missing {
             directory: discovery.directory.clone(),
         })?;
-    let LayerManifestCandidate { path, format } = candidate;
+    let path = &candidate.path;
     let io_error = |source| LayerManifestError::Io {
         action: "read layer manifest",
         path: path.clone(),
@@ -146,7 +153,47 @@ pub fn load(discovery: &LayerManifestDiscovery) -> Result<LoadedLayerManifest, L
     }
     // The string API rejects invalid UTF-8 before any parser can replace or reinterpret it.
     let text = fs::read_to_string(path).map_err(io_error)?;
-    parse_source(path, *format, text)
+    Ok((candidate, text))
+}
+
+/// A source identity observation, not a fully loaded layer. Question definitions
+/// have not been compiled and no dependency relationships have been inspected.
+#[derive(Clone, Debug)]
+pub struct LayerIdentity {
+    pub path: PathBuf,
+    pub format: LayerManifestFormat,
+    pub name: String,
+}
+
+/// Read only the selected source, using guarded decoding, maintained structural
+/// validation, and offline answer associations. Deliberately excludes question
+/// compilation; normal `load`, `parse_source`, and public validation are unchanged.
+pub fn load_identity(
+    discovery: &LayerManifestDiscovery,
+) -> Result<LayerIdentity, LayerManifestError> {
+    let (candidate, source) = read_selected(discovery)?;
+    let document = decode::document(&source, candidate.format).map_err(|message| {
+        LayerManifestError::Decode {
+            path: candidate.path.clone(),
+            format: candidate.format,
+            message,
+        }
+    })?;
+    schema::validate_identity_content(&document).map_err(|source| {
+        LayerManifestError::Metadata {
+            path: candidate.path.clone(),
+            source: MetadataError::from(source),
+        }
+    })?;
+    let metadata = extract_metadata(&document).map_err(|source| LayerManifestError::Metadata {
+        path: candidate.path.clone(),
+        source,
+    })?;
+    Ok(LayerIdentity {
+        path: candidate.path.clone(),
+        format: candidate.format,
+        name: metadata.name,
+    })
 }
 
 /// Decode and schema-check in-memory source with exactly the loading rules.

@@ -208,8 +208,10 @@ mod tests {
         let mut saw_usage = false;
         for line in text.lines().skip(1) {
             let plain = console::strip_ansi_codes(line);
-            if plain.trim_start().starts_with("Usage:") {
-                saw_usage = true;
+            if plain.trim_start().starts_with("Usage:")
+                || plain.trim_start().starts_with("Example:")
+            {
+                saw_usage |= plain.trim_start().starts_with("Usage:");
                 assert!(line.contains("\x1b[36m"), "{line:?}");
                 assert!(line.contains("\x1b[1m"), "{line:?}");
                 assert!(!line.contains("\x1b[31m"), "{line:?}");
@@ -498,8 +500,11 @@ mod tests {
             ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
         );
         let text = render(error, &command, plain());
-        assert!(text.contains("Commands: init, add"), "{text}");
-        assert!(!text.contains("Commands: init, add, help"), "{text}");
+        assert!(text.contains("Commands: init, add, remove"), "{text}");
+        assert!(
+            !text.contains("Commands: init, add, remove, help"),
+            "{text}"
+        );
         assert!(!text.contains("Options:"));
         assert!(!text.contains("Build projects from shared layers"));
         assert!(text.ends_with("For more information, try 'hydragen --help'.\n"));

@@ -460,7 +460,7 @@ fn normalize_with(
     match validate(value) {
         Ok(()) => Ok(Some(value.to_owned())),
         Err(schema::Error::Content(_)) => Ok(None),
-        Err(error @ schema::Error::Setup { .. }) => Err(error),
+        Err(error) => Err(error),
     }
 }
 

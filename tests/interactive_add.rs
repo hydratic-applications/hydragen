@@ -866,8 +866,13 @@ fn terminal_help_and_usage_failures_share_style_gates_without_discovery() {
                 if plain.trim_start().starts_with("Usage:") {
                     syntax = true;
                 }
-                if plain.trim().is_empty() || plain.trim_start().starts_with("Example:") {
+                if plain.trim().is_empty() {
                     syntax = false;
+                }
+                if plain.trim_start().starts_with("Example:") {
+                    assert!(line.contains("\x1b[1m\x1b[36mExample:"), "{line:?}");
+                    assert!(!line.contains("\x1b[31m"), "{line:?}");
+                    continue;
                 }
                 if syntax {
                     assert!(!line.contains("\x1b[31m"), "{line:?}");
