@@ -21,24 +21,28 @@ fn frozen_sources_keep_request_and_lexical_question_order_and_ignore_unrequested
     let app = write(
         root.path(),
         "app",
-        json!({"name":"app","dependencies":["../unrequested"]}),
+        json!({"hydragen":"=0.1.0", "name":"app","dependencies":["../unrequested"]}),
     );
     write(
         root.path(),
         "unrequested",
-        json!({"name":"unrequested","questions":{"ignored":false}}),
+        json!({"hydragen":"=0.1.0", "name":"unrequested","questions":{"ignored":false}}),
     );
     let b = write(
         root.path(),
         "b",
-        json!({"name":"b","dependencies":["../unavailable"],"questions":{
+        json!({"hydragen":"=0.1.0", "name":"b","dependencies":["../unavailable"],"questions":{
         "zebra":{"choices":["old"]},"alpha":true}}),
     );
-    write(root.path(), "a", json!({"name":"a","questions":{"q":true}}));
+    write(
+        root.path(),
+        "a",
+        json!({"hydragen":"=0.1.0", "name":"a","questions":{"q":true}}),
+    );
     let plan = prepare_add(&app, &["../b".into(), "../a".into(), "../b/./".into()]).unwrap();
     fs::write(
         b.join("layer.json"),
-        json!({"name":"changed","questions":{"new":false}}).to_string(),
+        json!({"hydragen":"=0.1.0", "name":"changed","questions":{"new":false}}).to_string(),
     )
     .unwrap();
     let questions = prepare_questions(&plan).unwrap();
@@ -73,11 +77,15 @@ fn saved_falsy_values_are_present_and_extras_and_predeclared_groups_are_preserve
     let root = tempfile::tempdir().unwrap();
     let stored = json!({"s":{"false":false,"zero":0,"empty":"","null":null,"stale":{"x":1}},
         "unrequested":{"anything":42}});
-    let app = write(root.path(), "app", json!({"name":"app","answers":stored}));
+    let app = write(
+        root.path(),
+        "app",
+        json!({"hydragen":"=0.1.0", "name":"app","answers":stored}),
+    );
     write(
         root.path(),
         "s",
-        json!({"name":"s","questions":{
+        json!({"hydragen":"=0.1.0", "name":"s","questions":{
             "false":true,"zero":true,"empty":{"optional":true},"null":true
         }}),
     );
@@ -96,12 +104,12 @@ fn invalid_saved_values_fail_before_file_can_replace_and_conflicts_keep_both_loc
     let app = write(
         root.path(),
         "app",
-        json!({"name":"app","answers":{"s":{"q":1}}}),
+        json!({"hydragen":"=0.1.0", "name":"app","answers":{"s":{"q":1}}}),
     );
     write(
         root.path(),
         "s",
-        json!({"name":"s","questions":{"q":{"type":"string"}}}),
+        json!({"hydragen":"=0.1.0", "name":"s","questions":{"q":{"type":"string"}}}),
     );
     let add = prepare_add(&app, &["../s".into()]).unwrap();
     let failure = prepare_questions(&add).unwrap_err();
@@ -114,7 +122,7 @@ fn invalid_saved_values_fail_before_file_can_replace_and_conflicts_keep_both_loc
     ));
     fs::write(
         app.join("layer.json"),
-        json!({"name":"app","answers":{"s":{"q":"old"}}}).to_string(),
+        json!({"hydragen":"=0.1.0", "name":"app","answers":{"s":{"q":"old"}}}).to_string(),
     )
     .unwrap();
     let add = prepare_add(&app, &["../s".into()]).unwrap();
@@ -140,13 +148,17 @@ fn completeness_ignores_annotations_and_supplied_membership_is_strict() {
     let app = write(
         root.path(),
         "app",
-        json!({"name":"app","dependencies":["../other"]}),
+        json!({"hydragen":"=0.1.0", "name":"app","dependencies":["../other"]}),
     );
-    write(root.path(), "other", json!({"name":"other"}));
+    write(
+        root.path(),
+        "other",
+        json!({"hydragen":"=0.1.0", "name":"other"}),
+    );
     write(
         root.path(),
         "s",
-        json!({"name":"s","questions":{"q":{"default":1,"examples":[1]}}}),
+        json!({"hydragen":"=0.1.0", "name":"s","questions":{"q":{"default":1,"examples":[1]}}}),
     );
     let add = prepare_add(&app, &["../s".into()]).unwrap();
     let questions = prepare_questions(&add).unwrap();
@@ -224,14 +236,14 @@ fn file_path_uses_invocation_directory_and_combines_with_saved_without_writing()
     let app = write(
         root.path(),
         "app",
-        json!({"name":"app","answers":{"s":{"saved":false}}}),
+        json!({"hydragen":"=0.1.0", "name":"app","answers":{"s":{"saved":false}}}),
     );
     let nested = app.join("src");
     fs::create_dir(&nested).unwrap();
     write(
         root.path(),
         "s",
-        json!({"name":"s","questions":{"saved":true,"new":{"type":"array"}}}),
+        json!({"hydragen":"=0.1.0", "name":"s","questions":{"saved":true,"new":{"type":"array"}}}),
     );
     fs::write(
         nested.join("answers.json"),
@@ -262,11 +274,15 @@ fn file_path_uses_invocation_directory_and_combines_with_saved_without_writing()
 fn missing_false_and_fully_filtered_enum_fail_before_any_interaction() {
     for definition in [json!(false), json!({"enum":[1,2],"minimum":3})] {
         let root = tempfile::tempdir().unwrap();
-        let app = write(root.path(), "app", json!({"name":"app"}));
+        let app = write(
+            root.path(),
+            "app",
+            json!({"hydragen":"=0.1.0", "name":"app"}),
+        );
         write(
             root.path(),
             "s",
-            json!({"name":"s","questions":{"q":definition}}),
+            json!({"hydragen":"=0.1.0", "name":"s","questions":{"q":definition}}),
         );
         let add = prepare_add(&app, &["../s".into()]).unwrap();
         assert!(matches!(
@@ -358,13 +374,13 @@ fn inline_validation_reuses_saved_values_and_keeps_inline_pointers_for_relations
     let app = write(
         root.path(),
         "app",
-        json!({"name":"app","dependencies":["../s"],
+        json!({"hydragen":"=0.1.0", "name":"app","dependencies":["../s"],
         "answers":{"s":{"q/~":false,"stale":7}}}),
     );
     write(
         root.path(),
         "s",
-        json!({"name":"s","questions":{"q/~":{"type":"boolean"}}}),
+        json!({"hydragen":"=0.1.0", "name":"s","questions":{"q/~":{"type":"boolean"}}}),
     );
     let plan = prepare_add(&app, &["../s".into()]).unwrap();
     let questions = prepare_questions(&plan).unwrap();
@@ -409,12 +425,12 @@ fn conflicts_use_declared_scoped_names_and_escaped_exact_ids_not_directory_names
     let app = write(
         root.path(),
         "app",
-        json!({"name":"app","answers":{"@team/buttons":{"q/~":0}}}),
+        json!({"hydragen":"=0.1.0", "name":"app","answers":{"@team/buttons":{"q/~":0}}}),
     );
     write(
         root.path(),
         "unrelated-directory",
-        json!({"name":"@team/buttons","questions":{"q/~":true}}),
+        json!({"hydragen":"=0.1.0", "name":"@team/buttons","questions":{"q/~":true}}),
     );
     let add = prepare_add(&app, &["../unrelated-directory".into()]).unwrap();
     let plan = prepare_questions(&add).unwrap();

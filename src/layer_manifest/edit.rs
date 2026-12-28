@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::{
     EncodeError, LayerManifestError, LayerManifestFormat, LoadedLayerManifest, encode_document,
-    parse_source, validate_document,
+    parse_source, validate_document, validated_document_name,
 };
 use crate::diagnostic_text::display;
 use crate::questions::AnswerAdditions;
@@ -90,6 +90,7 @@ pub fn append_dependencies(
     layer: &LoadedLayerManifest,
     references: &[&str],
 ) -> Result<String, EditError> {
+    check_compatibility(layer, &layer.document)?;
     canonical_candidate(layer, &expected_document(layer, references)?)
 }
 
@@ -100,6 +101,9 @@ pub fn append_dependencies_and_answers(
     references: &[&str],
     answers: &AnswerAdditions,
 ) -> Result<String, EditError> {
+    // Loaded data is public to library callers. Recheck eligibility before any
+    // answer or complete-content interpretation, even if they changed that data.
+    check_compatibility(layer, &layer.document)?;
     let mut expected = if references.is_empty() {
         layer.document.clone()
     } else {
@@ -186,7 +190,21 @@ fn check_toml_value(value: &Value) -> Result<(), String> {
     Ok(())
 }
 
+fn check_compatibility(layer: &LoadedLayerManifest, expected: &Value) -> Result<(), EditError> {
+    crate::compatibility::check_document(expected).map_err(|source| {
+        invalid_candidate(
+            layer,
+            LayerManifestError::Compatibility {
+                path: layer.path.clone(),
+                name: validated_document_name(expected),
+                source,
+            },
+        )
+    })
+}
+
 fn canonical_candidate(layer: &LoadedLayerManifest, expected: &Value) -> Result<String, EditError> {
+    check_compatibility(layer, expected)?;
     let bytes = encode_document(expected, layer.format).map_err(|error| match error {
         EncodeError::Metadata(source) => invalid_candidate(
             layer,
@@ -269,10 +287,14 @@ mod tests {
         let source = root.path().join("source");
         std::fs::create_dir(&app).unwrap();
         std::fs::create_dir(&source).unwrap();
-        std::fs::write(app.join("layer.json"), r#"{"name":"app"}"#).unwrap();
+        std::fs::write(
+            app.join("layer.json"),
+            r#"{"name":"app","hydragen":"=0.1.0"}"#,
+        )
+        .unwrap();
         std::fs::write(
             source.join("layer.json"),
-            r#"{"name":"source","questions":{"q":{"type":"integer"}}}"#,
+            r#"{"name":"source","hydragen":"=0.1.0","questions":{"q":{"type":"integer"}}}"#,
         )
         .unwrap();
         let plan = crate::dependencies::prepare_add(&app, &["../source".into()]).unwrap();
@@ -318,7 +340,7 @@ mod tests {
         assert!(error.source().is_none());
         assert_eq!(layer.document, before);
 
-        layer.document = serde_json::json!({"name": "UPPER"});
+        layer.document = serde_json::json!({"name": "UPPER", "hydragen": "=0.1.0"});
         let before = layer.document.clone();
         let error = append_dependencies_and_answers(&layer, &[], &answers).unwrap_err();
         assert!(matches!(&error, EditError::InvalidCandidate { .. }));
@@ -355,7 +377,7 @@ mod tests {
         parse_source(
             Path::new("/diagnostic-only/layer.json"),
             LayerManifestFormat::Json,
-            r#"{"name":"app","dependencies":["../old"],"custom":{"keep":true}}"#.into(),
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../old"],"custom":{"keep":true}}"#.into(),
         )
         .unwrap()
     }
@@ -365,11 +387,12 @@ mod tests {
         let original = original();
         let expected = expected_document(&original, &["../new"]).unwrap();
         for candidate in [
-            r#"{"name":"other","dependencies":["../old","../new"],"custom":{"keep":true}}"#,
-            r#"{"name":"app","dependencies":["../old","../new"],"custom":{"keep":false}}"#,
-            r#"{"name":"app","dependencies":["../new","../old"],"custom":{"keep":true}}"#,
-            r#"{"name":"app","dependencies":["../old","../new"],"custom":{}}"#,
-            r#"{"name":"app","dependencies":["../old"],"custom":{"keep":true}}"#,
+            r#"{"name":"other","hydragen":"=0.1.0","dependencies":["../old","../new"],"custom":{"keep":true}}"#,
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../old","../new"],"custom":{"keep":false}}"#,
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../new","../old"],"custom":{"keep":true}}"#,
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../old","../new"],"custom":{}}"#,
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../old"],"custom":{"keep":true}}"#,
+            r#"{"name":"app","hydragen":">=0.1.0  <1.0.0","dependencies":["../old","../new"],"custom":{"keep":true}}"#,
         ] {
             assert!(matches!(
                 verify_candidate(&original, &expected, candidate.into()),
@@ -383,9 +406,9 @@ mod tests {
         let original = original();
         let expected = expected_document(&original, &["../new"]).unwrap();
         for candidate in [
-            r#"{"name":"app","dependencies":["../old","../new",],"custom":{"keep":true}}"#,
-            r#"{"name":"app","dependencies":["../old","../new"],"custom":{"keep":true,"keep":true}}"#,
-            r#"{"name":"app","dependencies":["bare-name"],"custom":{"keep":true}}"#,
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../old","../new",],"custom":{"keep":true}}"#,
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../old","../new"],"custom":{"keep":true,"keep":true}}"#,
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["bare-name"],"custom":{"keep":true}}"#,
         ] {
             assert!(matches!(
                 verify_candidate(&original, &expected, candidate.into()),
@@ -400,7 +423,7 @@ mod tests {
         let original = parse_source(
             Path::new("/diagnostic-only/layer.json"),
             LayerManifestFormat::Json,
-            r#"{"name":"app","dependencies":["../old"],"answers":{"@team/zulu":{"saved":false}},"custom":{"keep":true}}"#.into(),
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../old"],"answers":{"@team/zulu":{"saved":false}},"custom":{"keep":true}}"#.into(),
         ).unwrap();
         let mut expected = expected_document(&original, &["../new"]).unwrap();
         expected["answers"]["@team/zulu"]["new"] =
@@ -423,6 +446,92 @@ mod tests {
                 verify_candidate(&original, &expected, candidate.to_string()),
                 Err(EditError::UnintendedChange { .. })
             ));
+        }
+    }
+
+    #[test]
+    fn direct_edit_callers_cannot_interpret_mutated_unsupported_loaded_content() {
+        let root = tempfile::tempdir().unwrap();
+        crate::initialize(
+            root.path(),
+            &crate::Metadata {
+                name: "app".into(),
+                author: None,
+                description: None,
+            },
+        )
+        .unwrap();
+        let plan = crate::dependencies::prepare_add(root.path(), &[]).unwrap();
+        let questions = crate::questions::prepare_questions(&plan).unwrap();
+        let answers = questions
+            .complete(&crate::questions::SuppliedAnswers::empty())
+            .unwrap();
+        let mut loaded = original();
+        loaded.metadata.name = "Invalid Metadata".into();
+        loaded.document["name"] = serde_json::json!("actual-layer");
+        loaded.document["hydragen"] = serde_json::json!("=99.0.0");
+        loaded.document["questions"] = serde_json::json!({"future":{"type":42}});
+        for result in [
+            append_dependencies(&loaded, &[]),
+            append_dependencies_and_answers(&loaded, &[], &answers),
+        ] {
+            assert!(matches!(
+                result,
+                Err(EditError::InvalidCandidate {
+                    source: LayerManifestError::Compatibility {
+                        name: Some(ref name),
+                        source: crate::compatibility::Error::Unsupported { .. },
+                        ..
+                    },
+                    ..
+                }) if name == "actual-layer"
+            ));
+        }
+    }
+
+    #[test]
+    fn nonempty_append_checks_compatibility_before_dependencies_and_uses_only_document_names() {
+        use serde_json::json;
+
+        for metadata_name in ["stale-valid-name", "Invalid Metadata"] {
+            for document_name in [
+                None,
+                Some(json!(null)),
+                Some(json!(42)),
+                Some(json!("Invalid Document")),
+                Some(json!("actual-layer")),
+            ] {
+                let mut loaded = original();
+                loaded.metadata.name = metadata_name.into();
+                loaded.document["hydragen"] = json!("=99.0.0");
+                loaded.document["dependencies"] = json!(false);
+                if let Some(name) = &document_name {
+                    loaded.document["name"] = name.clone();
+                } else {
+                    loaded.document.as_object_mut().unwrap().remove("name");
+                }
+                let error = append_dependencies(&loaded, &["../new"]).unwrap_err();
+                let EditError::InvalidCandidate {
+                    source:
+                        LayerManifestError::Compatibility {
+                            path,
+                            name,
+                            source: crate::compatibility::Error::Unsupported { .. },
+                        },
+                    ..
+                } = error
+                else {
+                    panic!("expected early typed compatibility failure, got {error:?}");
+                };
+                assert_eq!(path, loaded.path);
+                assert_eq!(
+                    name.as_deref(),
+                    document_name
+                        .as_ref()
+                        .and_then(Value::as_str)
+                        .filter(|name| *name == "actual-layer")
+                );
+            }
         }
     }
 }

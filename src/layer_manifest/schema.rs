@@ -26,7 +26,7 @@ const AUTHOR_FIELDS: [(&str, &str); 3] = [
 ];
 const NONBLANK_PATTERN_PATH: &str = "/$defs/nonBlankString/pattern";
 const NONBLANK_APPROVAL_PATH: &str = "/$defs/nonBlankString/x-hydragen-nonblank-pattern-sha256";
-const DEFINITIONS: [&str; 19] = [
+const DEFINITIONS: [&str; 24] = [
     "questionId",
     "questionSchema",
     "questionRootSchema",
@@ -43,6 +43,11 @@ const DEFINITIONS: [&str; 19] = [
     "layerName",
     "exactVersionSuffix",
     "exactVersion",
+    "releaseVersion",
+    "exactCompatibility",
+    "boundedCompatibility",
+    "compatibility",
+    "compatibilityEnvelope",
     "localReference",
     "publishedReference",
     "reference",
@@ -87,6 +92,7 @@ pub enum ViolationKind {
     /// Source-authored schema facts, not a failure of bundled schema setup.
     QuestionDefinition(Box<crate::questions::schema::DefinitionError>),
     Other,
+    CompatibilityBounds,
 }
 
 impl Error {
@@ -245,7 +251,7 @@ impl Validators {
     fn compile(source: &str) -> Result<Self, Error> {
         let schema: Value = serde_json::from_str(source).map_err(Error::setup)?;
         jsonschema::draft202012::meta::validate(&schema).map_err(Error::compilation)?;
-        for field in FIELDS.into_iter().chain(["dependencies"]) {
+        for field in FIELDS.into_iter().chain(["dependencies", "hydragen"]) {
             if schema.pointer(&format!("/properties/{field}")).is_none() {
                 return Err(Error::setup(format!(
                     "Missing layer manifest schema definition /properties/{field}"
@@ -315,7 +321,7 @@ impl Validators {
             .build(&schema)
             .map_err(Error::compilation)?;
         let mut fields = Vec::with_capacity(FIELDS.len());
-        for field in FIELDS {
+        for field in FIELDS.into_iter().chain(["hydragen"]) {
             let wrapper = json!({"$ref": format!("{SCHEMA_URI}#/properties/{field}")});
             fields.push((field, options.build(&wrapper).map_err(Error::compilation)?));
         }
@@ -435,7 +441,9 @@ pub fn ensure_ready() -> Result<(), Error> {
     cached(&VALIDATORS, SCHEMA).map(|_| ())
 }
 
-/// Validate complete parsed content without file access, normalization, or field extraction.
+/// Validate complete parsed content and ordered compatibility bounds without file
+/// access, normalization, or running-version matching. Operational loaders must
+/// check eligibility before calling this content-only API.
 pub fn validate(document: &Value) -> Result<(), Error> {
     validate_and_compile(document).map(|_| ())
 }
@@ -444,6 +452,9 @@ pub(crate) fn validate_and_compile(
     document: &Value,
 ) -> Result<crate::questions::schema::CompiledQuestions, Error> {
     cached(&VALIDATORS, SCHEMA)?.validate(document)?;
+    if let Some(text) = document.get("hydragen").and_then(Value::as_str) {
+        crate::compatibility::Requirement::parse(text)?;
+    }
     crate::questions::schema::compile_map(document)
 }
 
@@ -467,13 +478,24 @@ pub(crate) fn required_answer_validator() -> Result<Validator, Error> {
 /// directly, without manufacturing unrelated metadata. Use `validate_value` for
 /// a whole author object or a value whose type must also be checked.
 pub fn validate_field(field: &'static str, value: &str) -> Result<(), Error> {
+    if field == "hydragen" {
+        return validate_value(field, &Value::String(value.to_owned()));
+    }
     cached(&VALIDATORS, SCHEMA)?.validate_field(field, value)
 }
 
 /// Validate a whole author, a nested author field, or another known root field.
 /// Selectors are `author`, `author.name`, `author.email`, `author.url`, `name`,
-/// `description`, and `$schema`. Unknown selectors are internal setup errors.
+/// `description`, `hydragen`, and `$schema`. The `hydragen` field also checks ordered
+/// bounds, not running-version support. Unknown selectors are internal setup errors.
 pub fn validate_value(field: &'static str, value: &Value) -> Result<(), Error> {
+    if field == "hydragen" {
+        cached(&VALIDATORS, SCHEMA)?.validate_value(field, value)?;
+        crate::compatibility::Requirement::parse(value.as_str().ok_or_else(|| {
+            Error::setup("Validated 'hydragen' declaration cannot be extracted as a string")
+        })?)?;
+        return Ok(());
+    }
     if field == "questions" {
         validate_definition("questions", value)?;
         return crate::questions::schema::compile_map(&json!({"questions": value})).map(|_| ());
@@ -730,8 +752,10 @@ mod tests {
             author[field] = value.clone();
             let nested = violation(validate_value(selector, &value).unwrap_err());
             let whole_author = violation(validate_value("author", &author).unwrap_err());
-            let root =
-                violation(validate(&json!({"name": "layer", "author": author})).unwrap_err());
+            let root = violation(
+                validate(&json!({"hydragen": "=0.1.0", "name": "layer", "author": author}))
+                    .unwrap_err(),
+            );
             assert_eq!(nested, whole_author);
             assert_eq!(nested, root);
             assert_eq!(nested.instance_path, format!("/author/{field}"));
@@ -796,7 +820,7 @@ mod tests {
                 nested,
                 violation(
                     validators
-                        .validate(&json!({"name": "layer", "author": author}))
+                        .validate(&json!({"hydragen": "=0.1.0", "name": "layer", "author": author}))
                         .unwrap_err()
                 )
             );
@@ -856,7 +880,7 @@ mod tests {
         ] {
             let field = violation(validate_field("name", &name).unwrap_err());
             assert_eq!(field.kind, ViolationKind::Name { guidance: expected }, "{name:?}");
-            assert_eq!(field, violation(validate(&json!({"name": name})).unwrap_err()));
+            assert_eq!(field, violation(validate(&json!({"hydragen": "=0.1.0", "name": name})).unwrap_err()));
         }
     }
 
@@ -879,7 +903,7 @@ mod tests {
             &longest,
             &longest_scoped,
         ] {
-            let original = json!({"name": name});
+            let original = json!({"hydragen": "=0.1.0", "name": name});
             validate_field("name", name).unwrap();
             validate(&original).unwrap();
             assert_eq!(original["name"], name);
@@ -914,7 +938,10 @@ mod tests {
             &format!("@s/{}", "a".repeat(212)),
         ] {
             assert!(validate_field("name", name).is_err(), "{name:?}");
-            assert!(validate(&json!({"name": name})).is_err(), "{name:?}");
+            assert!(
+                validate(&json!({"hydragen": "=0.1.0", "name": name})).is_err(),
+                "{name:?}"
+            );
             assert!(
                 classify_reference(&format!("{name}@1.2.3")).is_err(),
                 "{name:?}"
@@ -961,7 +988,8 @@ mod tests {
                 unreachable!()
             };
             assert_eq!(borrowed.as_ptr(), local.as_ptr());
-            validate(&json!({"name": "layer", "dependencies": [local]})).unwrap();
+            validate(&json!({"hydragen": "=0.1.0", "name": "layer", "dependencies": [local]}))
+                .unwrap();
         }
         for version in [
             "0.0.0",
@@ -993,7 +1021,8 @@ mod tests {
             };
             assert_eq!(name.as_ptr(), reference.as_ptr());
             assert_eq!(borrowed, version);
-            validate(&json!({"name": "layer", "dependencies": [reference]})).unwrap();
+            validate(&json!({"hydragen": "=0.1.0", "name": "layer", "dependencies": [reference]}))
+                .unwrap();
             assert!(
                 compile(&schema())
                     .definition("exactVersion")
@@ -1026,7 +1055,12 @@ mod tests {
         ] {
             let reference = format!("layer@{version}");
             assert!(classify_reference(&reference).is_err(), "{reference:?}");
-            assert!(validate(&json!({"name": "layer", "dependencies": [reference]})).is_err());
+            assert!(
+                validate(
+                    &json!({"hydragen": "=0.1.0", "name": "layer", "dependencies": [reference]})
+                )
+                .is_err()
+            );
             assert!(
                 !compile(&schema())
                     .definition("exactVersion")
@@ -1053,9 +1087,49 @@ mod tests {
     }
 
     #[test]
+    fn compatibility_operators_never_widen_exact_published_version_syntax() {
+        for rejected in [
+            "layer@>=1.2.3",
+            "layer@=1.2.3",
+            "layer@>=1.2.3 <2.0.0",
+            "layer@^1.2.3",
+            "layer@~1.2.3",
+            "layer@1.2",
+            "layer@v1.2.3",
+            "layer@01.2.3",
+            "layer@1.2.3-01",
+            "layer@1.2.3 ",
+            "layer@1.2.3\n",
+        ] {
+            assert!(
+                matches!(classify_reference(rejected), Err(Error::Content(_))),
+                "{rejected:?}"
+            );
+        }
+        for version in [
+            "0.0.0",
+            "1.2.3",
+            "1.2.3-beta.1+build.007",
+            "999999999999999999999999999999.0.0",
+        ] {
+            let text = format!("layer@{version}");
+            assert_eq!(
+                classify_reference(&text).unwrap(),
+                Reference::Published {
+                    name: "layer",
+                    version
+                }
+            );
+        }
+        assert!(validate_definition("exactVersion", &json!("=1.2.3")).is_err());
+        assert!(validate_definition("releaseVersion", &json!("1.2.3+build")).is_err());
+        assert!(validate_definition("releaseVersion", &json!("1.2.3-rc.1")).is_err());
+    }
+
+    #[test]
     fn dependency_shapes_order_and_unknown_fields_follow_complete_schema() {
         for dependencies in [json!([]), json!(["../shared", "layer@1.2.3", "../shared"])] {
-            let document = json!({"name": "layer", "dependencies": dependencies, "custom": {"dependencies": null}});
+            let document = json!({"hydragen": "=0.1.0", "name": "layer", "dependencies": dependencies, "custom": {"dependencies": null}});
             let original = document.clone();
             validate(&document).unwrap();
             assert_eq!(document, original);
@@ -1070,7 +1144,10 @@ mod tests {
             json!(["layer@latest"]),
         ] {
             let failure = violation(
-                validate(&json!({"name": "layer", "dependencies": dependencies})).unwrap_err(),
+                validate(
+                    &json!({"hydragen": "=0.1.0", "name": "layer", "dependencies": dependencies}),
+                )
+                .unwrap_err(),
             );
             assert!(failure.instance_path.starts_with("/dependencies"));
             assert_ne!(failure.kind, ViolationKind::NonBlank);
@@ -1088,7 +1165,11 @@ mod tests {
         assert_eq!(field.schema_path, "/$defs/layerNameSyntax/pattern");
         assert_eq!(
             field,
-            violation(validators.validate(&json!({"name": "layer"})).unwrap_err())
+            violation(
+                validators
+                    .validate(&json!({"hydragen": "=0.1.0", "name": "layer"}))
+                    .unwrap_err()
+            )
         );
         assert!(validators.classify_reference("layer@1.2.3").is_err());
         validators.validate_field("name", "prefix-layer").unwrap();
@@ -1178,7 +1259,11 @@ mod tests {
         assert!(failure.message.contains('3'));
         assert_eq!(
             failure,
-            violation(validators.validate(&json!({"name": "layer"})).unwrap_err())
+            violation(
+                validators
+                    .validate(&json!({"hydragen": "=0.1.0", "name": "layer"}))
+                    .unwrap_err()
+            )
         );
         for approval in [
             None,
@@ -1261,7 +1346,7 @@ mod tests {
             for field in ["author", "description", "$schema"] {
                 for (texts, valid) in [(&blanks[..], false), (&accepted[..], true)] {
                     for text in texts {
-                        let mut document = json!({"name": "layer"});
+                        let mut document = json!({"hydragen": "=0.1.0", "name": "layer"});
                         document[field] = json!(text);
                         assert_eq!(validator.is_valid(&json!(text)), valid, "{field}={text:?}");
                         assert_eq!(validate(&document).is_ok(), valid, "{field}={text:?}");
@@ -1281,7 +1366,8 @@ mod tests {
                 }
             }
             for text in blanks {
-                let root = violation(validate(&json!({"name": text})).unwrap_err());
+                let root =
+                    violation(validate(&json!({"hydragen": "=0.1.0", "name": text})).unwrap_err());
                 let field = violation(validate_field("name", text).unwrap_err());
                 assert_eq!(root, field);
                 assert_eq!(field.kind, ViolationKind::NonBlank);
@@ -1295,12 +1381,12 @@ mod tests {
     #[test]
     fn complete_documents_preserve_the_metadata_contract() {
         for document in [
-            json!({"name": "layer"}),
-            json!({"name": "layer", "author": "person"}),
-            json!({"name": "layer", "description": "purpose"}),
-            json!({"name": "layer", "author": "person", "description": "purpose"}),
-            json!({"name": "layer", "$schema": "https://unavailable.invalid/schema.json", "extra": {"array": [null, false, 42]}}),
-            json!({"name": "layer", "$schema": "file:///unavailable/schema.json"}),
+            json!({"hydragen": "=0.1.0", "name": "layer"}),
+            json!({"hydragen": "=0.1.0", "name": "layer", "author": "person"}),
+            json!({"hydragen": "=0.1.0", "name": "layer", "description": "purpose"}),
+            json!({"hydragen": "=0.1.0", "name": "layer", "author": "person", "description": "purpose"}),
+            json!({"hydragen": "=0.1.0", "name": "layer", "$schema": "https://unavailable.invalid/schema.json", "extra": {"array": [null, false, 42]}}),
+            json!({"hydragen": "=0.1.0", "name": "layer", "$schema": "file:///unavailable/schema.json"}),
         ] {
             let original = document.clone();
             validate(&document).unwrap();
@@ -1331,7 +1417,7 @@ mod tests {
         assert!(missing.message.contains("name"));
         for field in FIELDS {
             for value in [Value::Null, json!(false), json!(1), json!([]), json!({})] {
-                let mut document = json!({"name": "layer"});
+                let mut document = json!({"hydragen": "=0.1.0", "name": "layer"});
                 document[field] = value;
                 let failure = violation(validate(&document).unwrap_err());
                 let missing_author_name = field == "author" && document[field].is_object();
@@ -1364,9 +1450,15 @@ mod tests {
         schema["properties"]["name"]["maxLength"] = json!(3);
         let validators = compile(&schema);
         validators.validate_field("name", "abc").unwrap();
-        validators.validate(&json!({"name": "abc"})).unwrap();
+        validators
+            .validate(&json!({"hydragen": "=0.1.0", "name": "abc"}))
+            .unwrap();
         let field = violation(validators.validate_field("name", "abcd").unwrap_err());
-        let root = violation(validators.validate(&json!({"name": "abcd"})).unwrap_err());
+        let root = violation(
+            validators
+                .validate(&json!({"hydragen": "=0.1.0", "name": "abcd"}))
+                .unwrap_err(),
+        );
         assert_eq!(field, root);
         assert_eq!(field.instance_path, "/name");
         assert_eq!(field.keyword, "maxLength");
@@ -1382,7 +1474,7 @@ mod tests {
         let field = violation(validators.validate_field("name", "visible").unwrap_err());
         let root = violation(
             validators
-                .validate(&json!({"name": "visible"}))
+                .validate(&json!({"hydragen": "=0.1.0", "name": "visible"}))
                 .unwrap_err(),
         );
         assert_eq!(field, root);
@@ -1400,7 +1492,7 @@ mod tests {
         assert!(validators.approved_nonblank_pattern.is_none());
         assert_eq!(schema.pointer(NONBLANK_APPROVAL_PATH), Some(&approval));
         for field in FIELDS {
-            let mut document = json!({"name": "prefix-layer"});
+            let mut document = json!({"hydragen": "=0.1.0", "name": "prefix-layer"});
             document[field] = json!("visible");
             let field_error = violation(validators.validate_field(field, "visible").unwrap_err());
             let root_error = violation(validators.validate(&document).unwrap_err());
@@ -1438,7 +1530,7 @@ mod tests {
             assert!(validators.approved_nonblank_pattern.is_none());
             for field in FIELDS {
                 for text in ["", "\u{0085}", " \t\u{00a0}\u{2003}"] {
-                    let mut document = json!({"name": "layer"});
+                    let mut document = json!({"hydragen": "=0.1.0", "name": "layer"});
                     document[field] = json!(text);
                     let approved = violation(shipped.validate_field(field, text).unwrap_err());
                     assert_eq!(approved.kind, ViolationKind::NonBlank);
@@ -1457,7 +1549,7 @@ mod tests {
                     &["visible", "\u{feff}", " 水🦀 "][..]
                 };
                 for text in accepted {
-                    let mut document = json!({"name": "layer"});
+                    let mut document = json!({"hydragen": "=0.1.0", "name": "layer"});
                     document[field] = json!(text);
                     validators.validate_field(field, text).unwrap();
                     validators.validate(&document).unwrap();
@@ -1475,7 +1567,7 @@ mod tests {
         validators.validate_field("author", "person").unwrap();
         let error = violation(
             validators
-                .validate(&json!({"name": "layer", "author": "person"}))
+                .validate(&json!({"hydragen": "=0.1.0", "name": "layer", "author": "person"}))
                 .unwrap_err(),
         );
         assert_eq!(error.keyword, "required");
@@ -1487,7 +1579,7 @@ mod tests {
         );
         assert_eq!(error.instance_path, "");
         validators
-            .validate(&json!({"name": "layer", "author": "person", "description": "purpose"}))
+            .validate(&json!({"hydragen": "=0.1.0", "name": "layer", "author": "person", "description": "purpose"}))
             .unwrap();
     }
 
@@ -1569,7 +1661,7 @@ mod tests {
     #[test]
     fn content_errors_outlive_the_document_and_keep_their_source() {
         let error = {
-            let document = json!({"name": "layer", "description": null});
+            let document = json!({"hydragen": "=0.1.0", "name": "layer", "description": null});
             validate(&document).unwrap_err()
         };
         let cloned = error.clone();

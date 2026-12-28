@@ -454,7 +454,7 @@ mod tests {
         std::fs::create_dir(&app).unwrap();
         std::fs::write(
             app.join("layer.json"),
-            serde_json::json!({"name": "@example/app", "dependencies": existing}).to_string(),
+            serde_json::json!({"name": "@example/app", "hydragen":"=0.1.0", "dependencies": existing}).to_string(),
         )
         .unwrap();
         for directory in ["rules", "tooling", "other"] {
@@ -462,7 +462,7 @@ mod tests {
             std::fs::create_dir(&path).unwrap();
             std::fs::write(
                 path.join("layer.yaml"),
-                format!("name: '@example/{directory}'\n"),
+                format!("name: '@example/{directory}'\nhydragen: '=0.1.0'\n"),
             )
             .unwrap();
         }
@@ -663,15 +663,15 @@ mod tests {
             std::fs::create_dir(&rules).unwrap();
             std::fs::write(
                 rules.join("layer.json"),
-                r#"{"name":"rules","questions":{"q":true}}"#,
+                r#"{"name":"rules","hydragen":"=0.1.0","questions":{"q":true}}"#,
             )
             .unwrap();
             std::fs::write(
                 app.join("layer.json"),
                 if repeat {
-                    r#"{"name":"app","dependencies":["../rules"]}"#
+                    r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../rules"]}"#
                 } else {
-                    r#"{"name":"app"}"#
+                    r#"{"name":"app","hydragen":"=0.1.0"}"#
                 },
             )
             .unwrap();
@@ -736,7 +736,7 @@ mod tests {
         std::fs::create_dir(&app).unwrap();
         std::fs::write(
             app.join("layer.json"),
-            r#"{"name":"app","dependencies":["../rules","../tooling"]}"#,
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../rules","../tooling"]}"#,
         )
         .unwrap();
         for name in ["rules", "tooling"] {
@@ -744,7 +744,8 @@ mod tests {
             std::fs::create_dir(&source).unwrap();
             std::fs::write(
                 source.join("layer.json"),
-                serde_json::json!({"name": name, "questions": {"q": true}}).to_string(),
+                serde_json::json!({"name": name, "hydragen":"=0.1.0", "questions": {"q": true}})
+                    .to_string(),
             )
             .unwrap();
         }

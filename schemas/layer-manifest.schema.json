@@ -3,7 +3,7 @@
   "title": "Hydragen layer manifest",
   "description": "Content requirements for parsed YAML/YML, TOML, JSON, or JSONC layer manifests. Validation is offline and does not check filenames, locations, source existence, or relationships between layers.",
   "type": "object",
-  "required": ["name"],
+  "required": ["name", "hydragen"],
   "x-hydragen-name-policy-sha256": "225f6b51735509610a0236ccd835ca20f7a00934da13e48254d59ddfb4a7f6a8",
   "$comment": "The name-policy fingerprint approves friendly diagnostics only, using SHA-256 of the compact JSON array [layerName, layerNameSyntax] with sorted object keys. Review the guidance before renewing approval; stale approval leaves validity unchanged and retains generic structured failures.",
   "$defs": {
@@ -62,12 +62,42 @@
     },
     "exactVersionSuffix": {
       "type": "string",
-      "pattern": "(?:^|@)(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?![\\s\\S])",
-      "$comment": "Strict SemVer 2.0.0 at the start of a version or after the published-reference separator. Build identifiers may contain leading zeroes; numeric prerelease identifiers may not."
+      "pattern": "(?:^=?|@)(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?![\\s\\S])",
+      "$comment": "Strict SemVer 2.0.0 at the start of a version or after a published-reference @ or compatibility = separator. The enclosing definition constrains the prefix. Build identifiers may contain leading zeroes; numeric prerelease identifiers may not."
     },
     "exactVersion": {
       "allOf": [{ "$ref": "#/$defs/exactVersionSuffix" }],
-      "pattern": "^[^@]+(?![\\s\\S])"
+      "pattern": "^[^@=]+(?![\\s\\S])"
+    },
+    "releaseVersion": {
+      "allOf": [{ "$ref": "#/$defs/exactVersion" }],
+      "pattern": "^[0-9.]+(?![\\s\\S])",
+      "description": "A complete strict SemVer release version, without prerelease or build identifiers."
+    },
+    "exactCompatibility": {
+      "allOf": [{ "$ref": "#/$defs/exactVersionSuffix" }],
+      "pattern": "^=[^@=]+(?![\\s\\S])"
+    },
+    "boundedCompatibility": {
+      "type": "string",
+      "pattern": "^>=(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*) +<(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?![\\s\\S])",
+      "$comment": "JSON Schema cannot apply a referenced string schema to substrings. The two release cores are embedded here using the same strict SemVer grammar; extraction additionally uses releaseVersion. Bound ordering is a separate semantic check."
+    },
+    "compatibility": {
+      "type": "string",
+      "oneOf": [
+        { "$ref": "#/$defs/exactCompatibility" },
+        { "$ref": "#/$defs/boundedCompatibility" }
+      ],
+      "description": "Supported Hydragen versions: =VERSION or >=LOWER <UPPER. Bounds are release-only, separated by one or more ASCII spaces, and must be strictly increasing. No surrounding whitespace is accepted."
+    },
+    "compatibilityEnvelope": {
+      "type": "object",
+      "required": ["hydragen"],
+      "properties": {
+        "hydragen": { "$ref": "#/$defs/compatibility" }
+      },
+      "$comment": "Early operational validation intentionally excludes unrelated content and source-question interpretation."
     },
     "localReference": {
       "type": "string",
@@ -132,6 +162,7 @@
     }
   },
   "properties": {
+    "hydragen": { "$ref": "#/$defs/compatibility" },
     "questions": { "$ref": "#/$defs/questions" },
     "answers": { "$ref": "#/$defs/answers" },
     "$schema": {

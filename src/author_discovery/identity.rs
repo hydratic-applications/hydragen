@@ -1128,6 +1128,8 @@ pub(super) mod tests {
     #[cfg(unix)]
     #[test]
     fn context_runs_after_published_identity_with_its_original_deadline_and_reaps_on_expiry() {
+        use std::io::Write;
+        use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
         use std::sync::{
             Arc,
             atomic::{AtomicU64, Ordering},
@@ -1135,23 +1137,47 @@ pub(super) mod tests {
         };
         let directory = tempfile::tempdir().unwrap();
         let pid_path = directory.path().join("context-pid");
+        let identity_started = directory.path().join("identity-started");
+        let identity_release = directory.path().join("identity-release");
+        let fifo = std::ffi::CString::new(identity_release.as_os_str().as_bytes()).unwrap();
+        // SAFETY: fifo is a valid NUL-terminated path in this fixture's directory.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
         let base = Instant::now();
         let elapsed = Arc::new(AtomicU64::new(0));
         let time = elapsed.clone();
         let context = Context::with_clock_for_tests(Arc::new(move || {
             base + Duration::from_millis(time.load(Ordering::SeqCst))
         }));
+        struct CloseOnDrop(Context);
+        impl Drop for CloseOnDrop {
+            fn drop(&mut self) {
+                self.0.close_for_tests();
+            }
+        }
+        // Failure during the fixture handshake must also stop a child whose
+        // policy clock is intentionally stationary.
+        let _cleanup = CloseOnDrop(context.clone());
         let worker_context = context.clone();
         let worker_pid = pid_path.clone();
+        let started_path = identity_started.clone();
+        let release_path = identity_release.clone();
         let (done, complete) = mpsc::channel();
         let worker = std::thread::spawn(move || {
             let mut identity = Command::new("/bin/sh");
             identity.args([
                 "-c",
-                "printf 'local\\0file:fixture\\0user.name\\nIdentity\\0'",
+                "printf started > \"$STARTED\"; IFS= read -r release < \"$RELEASE\"; printf 'local\\0file:fixture\\0user.name\\nIdentity\\0'",
             ]);
+            identity
+                .env("STARTED", started_path)
+                .env("RELEASE", release_path);
             let result = collect_git_then(identity, &worker_context, process::run, |deadline| {
+                assert_eq!(worker_context.now(), base + Duration::from_millis(250));
                 assert_eq!(deadline, base + Duration::from_millis(500));
+                assert_eq!(
+                    deadline.duration_since(worker_context.now()),
+                    Duration::from_millis(250)
+                );
                 assert_eq!(
                     worker_context.choices_for_tests().unwrap()[0].name,
                     "Identity"
@@ -1175,6 +1201,35 @@ pub(super) mod tests {
             done.send(()).unwrap();
         });
         let until = Instant::now() + Duration::from_secs(2);
+        while !identity_started.exists() && Instant::now() < until {
+            std::thread::yield_now();
+        }
+        assert!(
+            identity_started.exists(),
+            "identity subprocess failed to start"
+        );
+        assert!(
+            !pid_path.exists(),
+            "repository ran before identity completed"
+        );
+        elapsed.store(250, Ordering::SeqCst);
+        let mut release = loop {
+            match fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&identity_release)
+            {
+                Ok(file) => break file,
+                Err(error) if error.raw_os_error() == Some(libc::ENXIO) => {
+                    assert!(Instant::now() < until, "identity did not reach its gate");
+                    std::thread::yield_now();
+                }
+                Err(error) => panic!("failed to release identity: {error}"),
+            }
+        };
+        release.write_all(b"release\n").unwrap();
+        drop(release);
+        let until = Instant::now() + Duration::from_secs(2);
         let pid = loop {
             if let Ok(text) = fs::read_to_string(&pid_path)
                 && let Ok(pid) = text.parse::<libc::pid_t>()
@@ -1184,6 +1239,8 @@ pub(super) mod tests {
             assert!(Instant::now() < until, "context subprocess failed to start");
             std::thread::yield_now();
         };
+        elapsed.store(499, Ordering::SeqCst);
+        assert!(complete.try_recv().is_err());
         elapsed.store(500, Ordering::SeqCst);
         complete.recv_timeout(Duration::from_secs(2)).unwrap();
         worker.join().unwrap();

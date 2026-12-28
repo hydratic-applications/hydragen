@@ -40,7 +40,7 @@ fn prepare(
         .collect();
     fs::write(
         dependency.join("layer.json"),
-        json!({"name":"s","questions":questions}).to_string(),
+        json!({"name":"s","hydragen":"=0.1.0","questions":questions}).to_string(),
     )
     .unwrap();
     let add = prepare_add(&app, &["../source".into()]).unwrap();
@@ -64,28 +64,28 @@ fn first_answer_and_dependency_have_independent_complete_native_expectations() {
     for (format, source, expected) in [
         (
             F::Json,
-            r#"{"name":"app"}"#,
-            "{\n  \"name\": \"app\",\n  \"dependencies\": [\n    \"../source\"\n  ],\n  \"answers\": {\n    \"s\": {\n      \"q\": false\n    }\n  }\n}\n",
+            r#"{"name":"app","hydragen":"=0.1.0"}"#,
+            "{\n  \"name\": \"app\",\n  \"hydragen\": \"=0.1.0\",\n  \"dependencies\": [\n    \"../source\"\n  ],\n  \"answers\": {\n    \"s\": {\n      \"q\": false\n    }\n  }\n}\n",
         ),
         (
             F::Jsonc,
-            "{\n  \"name\":\"app\" // name\n  // footer\n}\n",
-            "{\n  \"name\": \"app\",\n  \"dependencies\": [\n    \"../source\"\n  ],\n  \"answers\": {\n    \"s\": {\n      \"q\": false\n    }\n  }\n}\n",
+            "{\n  \"hydragen\":\"=0.1.0\",\n  \"name\":\"app\" // name\n  // footer\n}\n",
+            "{\n  \"name\": \"app\",\n  \"hydragen\": \"=0.1.0\",\n  \"dependencies\": [\n    \"../source\"\n  ],\n  \"answers\": {\n    \"s\": {\n      \"q\": false\n    }\n  }\n}\n",
         ),
         (
             F::Yaml,
-            "name: app # name\n# footer\n",
-            "name: app\ndependencies:\n  - ../source\nanswers:\n  s:\n    q: false\n",
+            "name: app # name\nhydragen: =0.1.0\n# footer\n",
+            "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../source\nanswers:\n  s:\n    q: false\n",
         ),
         (
             F::Yml,
-            "name: app # name\n# footer\n",
-            "name: app\ndependencies:\n  - ../source\nanswers:\n  s:\n    q: false\n",
+            "name: app # name\nhydragen: =0.1.0\n# footer\n",
+            "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../source\nanswers:\n  s:\n    q: false\n",
         ),
         (
             F::Toml,
-            "name = 'app' # name\n# footer\n",
-            "name = \"app\"\ndependencies = [\"../source\"]\n\n[answers.s]\nq = false\n",
+            "name = 'app' # name\nhydragen = '=0.1.0'\n# footer\n",
+            "name = \"app\"\nhydragen = \"=0.1.0\"\ndependencies = [\"../source\"]\n\n[answers.s]\nq = false\n",
         ),
     ] {
         let actual = prepare(format, source, json!({"s":{"q":false}}), &["../source"]).unwrap();
@@ -98,43 +98,43 @@ fn nested_answer_layouts_preserve_existing_values_and_only_insert_missing_keys()
     for (format, source) in [
         (
             F::Json,
-            r#"{"name":"app","answers":{"s":{"old":"kept"}},"custom":-0}"#,
+            r#"{"name":"app","hydragen":"=0.1.0","answers":{"s":{"old":"kept"}},"custom":-0}"#,
         ),
         (
             F::Jsonc,
-            "{\n\"name\":\"app\",\n\"answers\": {\n  \"s\": {\n    \"old\":\"kept\" // attached old\n    // group footer\n  } // source\n  // answers footer\n},\n\"custom\":1e+2\n}",
+            "{\n\"name\":\"app\",\"hydragen\":\"=0.1.0\",\n\"answers\": {\n  \"s\": {\n    \"old\":\"kept\" // attached old\n    // group footer\n  } // source\n  // answers footer\n},\n\"custom\":1e+2\n}",
         ),
         (
             F::Yaml,
-            "name: app\nanswers:\n  s:\n    old: 'kept' # attached old\n    # group footer\n  # answers footer\n# root footer\n",
+            "name: app\nhydragen: =0.1.0\nanswers:\n  s:\n    old: 'kept' # attached old\n    # group footer\n  # answers footer\n# root footer\n",
         ),
         (
             F::Yml,
-            "name: app\nanswers: {s: {old: 'kept'}} # source\ncustom: 1e+2\n",
+            "name: app\nhydragen: =0.1.0\nanswers: {s: {old: 'kept'}} # source\ncustom: 1e+2\n",
         ),
         (
             F::Toml,
-            "name='app'\nanswers = { s = { old = 'kept' } } # source\n",
+            "name='app'\nhydragen='=0.1.0'\nanswers = { s = { old = 'kept' } } # source\n",
         ),
         (
             F::Toml,
-            "name='app'\nanswers = { s.old = 'kept' } # source\n",
+            "name='app'\nhydragen='=0.1.0'\nanswers = { s.old = 'kept' } # source\n",
         ),
         (
             F::Toml,
-            "name='app'\nanswers = { s = {\n  old = 'kept', # attached old\n  # group footer\n} } # source\n",
+            "name='app'\nhydragen='=0.1.0'\nanswers = { s = {\n  old = 'kept', # attached old\n  # group footer\n} } # source\n",
         ),
         (
             F::Toml,
-            "name='app'\n[answers.s] # source\nold='kept' # attached old\n# group footer\n\n[custom]\nx=1\n",
+            "name='app'\nhydragen='=0.1.0'\n[answers.s] # source\nold='kept' # attached old\n# group footer\n\n[custom]\nx=1\n",
         ),
         (
             F::Toml,
-            "name='app'\nanswers.s.old='kept' # attached old\ncustom.x=1\n",
+            "name='app'\nhydragen='=0.1.0'\nanswers.s.old='kept' # attached old\ncustom.x=1\n",
         ),
         (
             F::Toml,
-            "name='app'\n[answers]\ns = { old = 'kept' } # source\n[custom]\nx=1\n",
+            "name='app'\nhydragen='=0.1.0'\n[answers]\ns = { old = 'kept' } # source\n[custom]\nx=1\n",
         ),
     ] {
         for ending in ["\n", "\r\n"] {
@@ -175,18 +175,21 @@ fn nested_answer_layouts_preserve_existing_values_and_only_insert_missing_keys()
 #[test]
 fn answer_only_updates_preserve_saved_values_and_discard_comments() {
     for (format, source) in [
-        (F::Json, r#"{"name":"app","answers":{"s":{"old":1e+2}}}"#),
+        (
+            F::Json,
+            r#"{"name":"app","hydragen":"=0.1.0","answers":{"s":{"old":1e+2}}}"#,
+        ),
         (
             F::Yaml,
-            "name: app\nanswers:\n  s:\n    old: 100 # old\n    # group footer\n# root footer\n",
+            "name: app\nhydragen: =0.1.0\nanswers:\n  s:\n    old: 100 # old\n    # group footer\n# root footer\n",
         ),
         (
             F::Yml,
-            "name: app\nanswers: {s: {old: 100}} # answer footer\n",
+            "name: app\nhydragen: =0.1.0\nanswers: {s: {old: 100}} # answer footer\n",
         ),
         (
             F::Toml,
-            "name='app'\n[answers.s]\nold=100 # old\n# group footer\n",
+            "name='app'\nhydragen='=0.1.0'\n[answers.s]\nold=100 # old\n# group footer\n",
         ),
     ] {
         let candidate = prepare(format, source, json!({"s":{"q":false}}), &[]).unwrap();
@@ -199,7 +202,7 @@ fn answer_only_updates_preserve_saved_values_and_discard_comments() {
         assert_eq!(after.document["answers"]["s"]["q"], false);
         assert!(!candidate.contains("# group footer"));
     }
-    let source = "{\n\"name\":\"app\",\n\"answers\":{\"s\":{\n  \"old\":100 // old\n  // group footer\n}}\n}";
+    let source = "{\n\"name\":\"app\",\"hydragen\":\"=0.1.0\",\n\"answers\":{\"s\":{\n  \"old\":100 // old\n  // group footer\n}}\n}";
     let candidate = prepare(F::Jsonc, source, json!({"s":{"q":false}}), &[]).unwrap();
     let after = parse_source(Path::new("layer.jsonc"), F::Jsonc, candidate.clone()).unwrap();
     assert_eq!(after.document["answers"]["s"], json!({"old":100,"q":false}));
@@ -211,35 +214,39 @@ fn empty_and_new_groups_extend_existing_maps_and_keep_authored_alias_values() {
     for (format, source, question_fragment) in [
         (
             F::Json,
-            r#"{"name":"app","questions":{"own":{"prompt":"Own?","choices":[true]}},"answers":{}}"#,
+            r#"{"name":"app","hydragen":"=0.1.0","questions":{"own":{"prompt":"Own?","choices":[true]}},"answers":{}}"#,
             Some(r#""questions":{"own":{"prompt":"Own?","choices":[true]}}"#),
         ),
         (
             F::Jsonc,
-            "{\"name\":\"app\",\"questions\":{\"own\":{\"prompt\":\"Own?\",\"choices\":[true]}},\"answers\":{/* footer */}}",
+            "{\"name\":\"app\",\"hydragen\":\"=0.1.0\",\"questions\":{\"own\":{\"prompt\":\"Own?\",\"choices\":[true]}},\"answers\":{/* footer */}}",
             Some(r#""questions":{"own":{"prompt":"Own?","choices":[true]}}"#),
         ),
         (
             F::Yaml,
-            "name: app\nquestions: {own: {prompt: 'Own?', choices: [true]}}\nanswers: {}\n",
+            "name: app\nhydragen: =0.1.0\nquestions: {own: {prompt: 'Own?', choices: [true]}}\nanswers: {}\n",
             Some("questions: {own: {prompt: 'Own?', choices: [true]}}\n"),
         ),
         (
             F::Yml,
-            "name: app\nquestions: {own: {prompt: 'Own?', choices: [true]}}\nanswers: {other: {q: 1}}\n",
+            "name: app\nhydragen: =0.1.0\nquestions: {own: {prompt: 'Own?', choices: [true]}}\nanswers: {other: {q: 1}}\n",
             Some("questions: {own: {prompt: 'Own?', choices: [true]}}\n"),
         ),
         (
             F::Toml,
-            "name='app'\nquestions.own = { prompt = 'Own?', choices = [true] }\n[answers]\n# answers footer\n",
+            "name='app'\nhydragen='=0.1.0'\nquestions.own = { prompt = 'Own?', choices = [true] }\n[answers]\n# answers footer\n",
             Some("questions.own = { prompt = 'Own?', choices = [true] }\n"),
         ),
         (
             F::Toml,
-            "name='app'\nquestions.own = { prompt = 'Own?', choices = [true] }\n[answers.other]\nq=1\n",
+            "name='app'\nhydragen='=0.1.0'\nquestions.own = { prompt = 'Own?', choices = [true] }\n[answers.other]\nq=1\n",
             Some("questions.own = { prompt = 'Own?', choices = [true] }\n"),
         ),
-        (F::Toml, "name='app'\nanswers.s = {}\n", None),
+        (
+            F::Toml,
+            "name='app'\nhydragen='=0.1.0'\nanswers.s = {}\n",
+            None,
+        ),
     ] {
         let result = prepare(format, source, json!({"s":{"a":false,"b":0,"c":""}}), &[]).unwrap();
         let before = parse_source(Path::new(format.filename()), format, source.into()).unwrap();
@@ -269,9 +276,9 @@ fn arbitrary_json_values_roundtrip_where_representable_and_toml_limits_refuse_be
     let value = json!({"array":[null,false,0,1.25,"",{"controls":"a\u{85}\n\"\\b"}],"object":{}});
     for format in [F::Yaml, F::Yml, F::Json, F::Jsonc] {
         let source = if matches!(format, F::Yaml | F::Yml) {
-            "name: app\n"
+            "name: app\nhydragen: =0.1.0\n"
         } else {
-            r#"{"name":"app"}"#
+            r#"{"name":"app","hydragen":"=0.1.0"}"#
         };
         let result = prepare(format, source, json!({"s":{"q":value}}), &[]).unwrap();
         let after = parse_source(Path::new(format.filename()), format, result).unwrap();
@@ -280,7 +287,7 @@ fn arbitrary_json_values_roundtrip_where_representable_and_toml_limits_refuse_be
     for value in [Value::Null, json!({"nested":[null]}), json!(u64::MAX)] {
         let error = prepare(
             F::Toml,
-            "name='app'\n",
+            "name='app'\nhydragen='=0.1.0'\n",
             json!({"s":{"q":value}}),
             &["../source"],
         )
@@ -288,7 +295,13 @@ fn arbitrary_json_values_roundtrip_where_representable_and_toml_limits_refuse_be
         assert!(error.contains("s/q") && error.contains("toml"), "{error}");
     }
     let value = json!([false, 1, "", {}, [1.5, true]]);
-    let result = prepare(F::Toml, "name='app'\n", json!({"s":{"q":value}}), &[]).unwrap();
+    let result = prepare(
+        F::Toml,
+        "name='app'\nhydragen='=0.1.0'\n",
+        json!({"s":{"q":value}}),
+        &[],
+    )
+    .unwrap();
     let after = parse_source(Path::new("layer.toml"), F::Toml, result).unwrap();
     assert_eq!(after.document["answers"]["s"]["q"], value);
 }
@@ -296,9 +309,9 @@ fn arbitrary_json_values_roundtrip_where_representable_and_toml_limits_refuse_be
 #[test]
 fn yaml_aliases_and_terminal_block_strings_are_serialized_as_independent_values() {
     for source in [
-        "name: app\nanswers: &a {s: {old: 1}}\ncopy: *a\n",
-        "name: app\nanswers:\n  s: &a {old: 1}\ncopy: *a\n",
-        "name: app\nanswers:\n  s:\n    old: |\n      text",
+        "name: app\nhydragen: =0.1.0\nanswers: &a {s: {old: 1}}\ncopy: *a\n",
+        "name: app\nhydragen: =0.1.0\nanswers:\n  s: &a {old: 1}\ncopy: *a\n",
+        "name: app\nhydragen: =0.1.0\nanswers:\n  s:\n    old: |\n      text",
     ] {
         for format in [F::Yaml, F::Yml] {
             let before = parse_source(Path::new(format.filename()), format, source.into()).unwrap();
@@ -310,8 +323,8 @@ fn yaml_aliases_and_terminal_block_strings_are_serialized_as_independent_values(
         }
     }
     for source in [
-        "name: app\nanswers:\n  s:\n    old: |-\n      text",
-        "name: app\nanswers:\n  s:\n    old: |\n      text\n# root footer\n",
+        "name: app\nhydragen: =0.1.0\nanswers:\n  s:\n    old: |-\n      text",
+        "name: app\nhydragen: =0.1.0\nanswers:\n  s:\n    old: |\n      text\n# root footer\n",
     ] {
         prepare(F::Yaml, source, json!({"s":{"new":1}}), &[]).unwrap();
     }
@@ -327,10 +340,10 @@ fn fully_answered_canonical_repeat_is_byte_identical_without_staging() {
         fs::create_dir_all(&source_dir).unwrap();
         fs::write(
             source_dir.join("layer.json"),
-            r#"{"name":"s","questions":{"q":true}}"#,
+            r#"{"name":"s","hydragen":"=0.1.0","questions":{"q":true}}"#,
         )
         .unwrap();
-        let doc = json!({"name":"app","dependencies":["../source"],"answers":{"s":{"q":false}}});
+        let doc = json!({"name":"app","hydragen":"=0.1.0","dependencies":["../source"],"answers":{"s":{"q":false}}});
         let source =
             String::from_utf8(hydragen::layer_manifest::encode_document(&doc, format).unwrap())
                 .unwrap();

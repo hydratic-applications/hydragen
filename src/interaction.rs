@@ -704,7 +704,7 @@ pub fn collect_init_input(
     session: &GuidedSession,
     preparation: &Preparation,
 ) -> io::Result<InitInput> {
-    collect_init_input_ready(schema::ensure_ready, || {
+    collect_init_input_ready(hydragen::compatibility::ensure_ready, || {
         collect_ready_input(default_name, session, preparation)
     })
 }
@@ -1729,7 +1729,8 @@ mod tests {
     #[test]
     fn generic_schema_content_feedback_keeps_its_rule_and_can_retry() {
         let validation = PromptValidation::default();
-        let error = schema::validate(&serde_json::json!({"name": 42})).unwrap_err();
+        let error =
+            schema::validate(&serde_json::json!({"name": 42, "hydragen": "=0.1.0"})).unwrap_err();
         let expected = error.to_string();
         assert_eq!(
             validation
@@ -2012,6 +2013,96 @@ mod tests {
         assert_eq!(author_initial(&choices), AuthorAction::Candidate(1));
         assert_eq!(author_initial(&choices[..1]), AuthorAction::EnterAnother);
         assert_eq!(author_initial(&[]), AuthorAction::EnterAnother);
+
+        #[cfg(unix)]
+        {
+            use crate::author_discovery::{GitKey, GitScope, ProjectFile, Source, Status, testing};
+            use std::sync::Arc;
+            use std::time::{Duration, Instant};
+
+            let records = [
+                (
+                    "Declared organisation",
+                    Source::Project {
+                        file: ProjectFile::PackageJson,
+                        index: 0,
+                    },
+                ),
+                (
+                    "Corroborated organisation",
+                    Source::GithubOrganization {
+                        host: "github.com".into(),
+                        login: "team".into(),
+                    },
+                ),
+                (
+                    "Git identity",
+                    Source::Git {
+                        key: GitKey::User,
+                        scope: GitScope::Local,
+                        index: 0,
+                    },
+                ),
+                (
+                    "Profile identity",
+                    Source::GithubProfile {
+                        host: "github.com".into(),
+                        login: "person".into(),
+                    },
+                ),
+                ("Account identity", Source::AccountName),
+                (
+                    "Membership",
+                    Source::GithubOrganization {
+                        host: "github.com".into(),
+                        login: "other".into(),
+                    },
+                ),
+            ];
+            for first in 0..=records.len() {
+                let supplied = records[first..].to_vec();
+                let base = Instant::now();
+                let preparation = testing::start(
+                    Arc::new(move || base),
+                    [
+                        Box::new(move |publisher| {
+                            for (name, source) in supplied {
+                                assert!(publisher.publish_contacts(name, source, &[])?);
+                            }
+                            assert!(publisher.corroborate_origin("github.com", "team"));
+                            Ok(())
+                        }),
+                        Box::new(|_| Ok(())),
+                    ],
+                )
+                .unwrap();
+                let until = Instant::now() + Duration::from_secs(2);
+                while preparation.status() == Status::Pending && Instant::now() < until {
+                    std::thread::yield_now();
+                }
+                let choices = testing::ready_choices(&preparation).unwrap();
+                assert_eq!(
+                    choices
+                        .iter()
+                        .map(|choice| choice.name.as_str())
+                        .collect::<Vec<_>>(),
+                    records[first..]
+                        .iter()
+                        .map(|(name, _)| *name)
+                        .collect::<Vec<_>>()
+                );
+                assert_eq!(
+                    author_initial(&choices),
+                    if first < 5 {
+                        AuthorAction::Candidate(0)
+                    } else {
+                        AuthorAction::EnterAnother
+                    },
+                    "first evidence tier {first}"
+                );
+                assert_eq!(preparation.close_and_snapshot().unwrap(), choices);
+            }
+        }
     }
 
     #[test]

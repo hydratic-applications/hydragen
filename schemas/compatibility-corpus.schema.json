@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hydragen.dev/schemas/compatibility-corpus.schema.json",
+  "type": "object",
+  "required": ["format", "cases"],
+  "additionalProperties": false,
+  "properties": {
+    "format": {"const": 1},
+    "cases": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/case"}}
+  },
+  "$defs": {
+    "path": {"type": "string", "minLength": 1, "maxLength": 240},
+    "case": {
+      "type": "object",
+      "required": ["id", "introduced", "support", "contract", "files", "command", "expect"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+        "introduced": {
+          "$ref": "https://hydragen.dev/schemas/layer-manifest.schema.json#/$defs/releaseVersion",
+          "description": "First planned final version providing this contract. Its prereleases may exercise the case only when support explicitly matches that real prerelease."
+        },
+        "support": {
+          "$ref": "https://hydragen.dev/schemas/layer-manifest.schema.json#/$defs/compatibility",
+          "description": "Executable versions to which this case applies. It never rewrites the fixed layer manifest input declarations."
+        },
+        "contract": {"type": "string", "minLength": 1},
+        "files": {
+          "type": "object", "maxProperties": 32,
+          "propertyNames": {"$ref": "#/$defs/path"},
+          "additionalProperties": {"type": "string", "maxLength": 65536}
+        },
+        "command": {
+          "oneOf": [
+            {
+              "type": "object", "required": ["operation", "name", "format"],
+              "additionalProperties": false,
+              "properties": {
+                "operation": {"const": "init"},
+                "name": {"type": "string", "maxLength": 512},
+                "format": {"enum": ["json", "toml"]}
+              }
+            },
+            {
+              "type": "object", "required": ["operation", "sources"],
+              "additionalProperties": false,
+              "properties": {
+                "operation": {"const": "add"},
+                "sources": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"$ref": "#/$defs/path"}},
+                "answers": {"type": "object"}
+              }
+            }
+          ]
+        },
+        "expect": {
+          "type": "object", "required": ["exit", "documents", "unchanged", "absent"],
+          "additionalProperties": false,
+          "properties": {
+            "exit": {"enum": ["success", "refusal"]},
+            "generatedCompatibility": {
+              "type": "boolean",
+              "description": "For successful init only: assert compatibility is generated from the validated actual executable version, then compare other decoded fields to documents. No fixture is rewritten."
+            },
+            "stderrContains": {
+              "type": "array", "minItems": 1, "maxItems": 8, "uniqueItems": true,
+              "items": {"type": "string", "minLength": 1, "maxLength": 512},
+              "description": "Literal UTF-8 diagnostic fragments required on stderr. Data only: no regular expressions, shell, or executable assertions."
+            },
+            "documents": {"type": "object", "maxProperties": 32, "propertyNames": {"$ref": "#/$defs/path"}},
+            "unchanged": {"type": "array", "uniqueItems": true, "maxItems": 32, "items": {"$ref": "#/$defs/path"}},
+            "absent": {"type": "array", "uniqueItems": true, "maxItems": 32, "items": {"$ref": "#/$defs/path"}}
+          }
+        }
+      }
+    }
+  }
+}

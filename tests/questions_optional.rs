@@ -22,7 +22,7 @@ fn write(root: &Path, directory: &str, document: Value) -> PathBuf {
 
 fn fixture(questions: Value, saved: Option<Value>) -> (tempfile::TempDir, PathBuf) {
     let root = tempfile::tempdir().unwrap();
-    let mut current = json!({"name":"app"});
+    let mut current = json!({"hydragen":"=0.1.0", "name":"app"});
     if let Some(saved) = saved {
         current["answers"] = saved;
     }
@@ -30,7 +30,7 @@ fn fixture(questions: Value, saved: Option<Value>) -> (tempfile::TempDir, PathBu
     write(
         root.path(),
         "source",
-        json!({"name":"source","questions":questions}),
+        json!({"hydragen":"=0.1.0", "name":"source","questions":questions}),
     );
     (root, app)
 }
@@ -84,7 +84,7 @@ fn optional_is_boolean_root_metadata_only_and_loaders_preserve_source_and_canoni
         assert_eq!(error.path, "/optional");
     }
     for format in F::ALL {
-        let document = json!({"name":"layer","questions":{
+        let document = json!({"hydragen":"=0.1.0", "name":"layer","questions":{
             "required":true,"explicit":{"optional":false},"optional":nested
         }});
         let source = encode(format, &document);
@@ -92,7 +92,7 @@ fn optional_is_boolean_root_metadata_only_and_loaders_preserve_source_and_canoni
         assert_eq!(loaded.source, source);
         assert_eq!(loaded.document, document);
         assert!(loaded.questions["optional"].optional());
-        let invalid = json!({"name":"layer","questions":{"q":{"optional":1}}});
+        let invalid = json!({"hydragen":"=0.1.0", "name":"layer","questions":{"q":{"optional":1}}});
         assert!(
             parse_source(
                 Path::new(format.filename()),
@@ -358,12 +358,12 @@ fn omitting_optionals_never_creates_answer_groups_and_readding_can_offer_them_ag
         write(
             root.path(),
             "source",
-            json!({"name":"source","questions":{
+            json!({"hydragen":"=0.1.0", "name":"source","questions":{
                 "q":{"optional":true,"default":"not inserted"}
             }}),
         );
         let path = app.join(format.filename());
-        let original = encode(format, &json!({"name":"app"}));
+        let original = encode(format, &json!({"hydragen":"=0.1.0", "name":"app"}));
         fs::write(&path, &original).unwrap();
         let add = prepare_add(&app, &["../source".into()]).unwrap();
         let plan = prepare_questions(&add).unwrap();
@@ -378,7 +378,7 @@ fn omitting_optionals_never_creates_answer_groups_and_readding_can_offer_them_ag
         let decoded = parse_source(&path, format, candidate.clone()).unwrap();
         assert_eq!(
             decoded.document,
-            json!({"name":"app","dependencies":["../source"]})
+            json!({"hydragen":"=0.1.0", "name":"app","dependencies":["../source"]})
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
         assert_eq!(fs::read_dir(&app).unwrap().count(), 1);

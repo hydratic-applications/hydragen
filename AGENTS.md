@@ -156,6 +156,37 @@ progress with manageable scope: excessively small increments can slow progress a
 create review and testing fatigue, while oversized increments can become
 overwhelming.
 
+### Compatibility review
+
+Follow [the versioning policy](docs/versioning.md) for every implementation
+increment. Identify affected public contracts, the old and new consumer experience,
+impact, and concrete test/evidence references, including uncertainty. Relevant
+OpenSpec designs must include a `Compatibility Impact` section. Changes to
+implementation, maintained schemas, compatibility/check machinery, or support
+policy require a new schema-valid record under `changes/versioning/`; evidence
+references are data, not commands to execute. Pure documentation changes need no
+executable assessment unless they alter support policy.
+
+Pre-1.0 development has no historical preservation or migration obligation.
+Current correctness and safety still need tests. From final 1.0.0, patch/minor
+releases preserve supported contracts and breaking changes require a deliberate,
+reviewed major. Build and test stable safeguards during development; activation
+at 1.0 is automatic, not a future manual task.
+
+If impact is uncertain or a protected expectation fails, surface the conflict
+and stop for a decision. Do not unilaterally bump a major, weaken expectations,
+delete historical cases, or narrow compatibility declarations to hide a
+regression. Historical test corrections require explicit reviewed evidence and a
+baseline correction decision. Stable expectations come from independently
+supplied immutable committed bytes, not candidate edits or dirty baseline files;
+same-major baselines retain accumulated cases and their expectations.
+
+The evaluator and ordinary CI checks are not a publishing barrier. Future release
+automation must integrate required checks, trusted baseline context, exact
+source/tag/artifact identity, and a restricted publishing path that refuses missing
+or failed evidence. Keep that release-workflow obligation pending until the
+publishing integration itself is implemented and reviewed.
+
 ## Schemas and implementation assets
 
 Source code, tests, and build scripts must never load or embed files from
@@ -175,6 +206,41 @@ schema-backed API. Keep presentation and input interpretation
 native path interpretation, filesystem resolution, cross-layer relationship
 checks, repository-location checks, and safe file creation/replacement separate
 from content validity.
+
+Every layer manifest requires `hydragen`, using schema-owned exact/bounded
+syntax and shared version definitions. Interpret ordered bounds and SemVer
+precedence separately from lexical validity, with no second acceptance grammar
+or machine-integer component limit. Prepare bundled schema and build-version
+machinery before operational work. After decoding, check root/`hydragen` and
+running-version support before remaining content interpretation or source-question
+compilation. Content-only validation is not operational eligibility. Missing,
+invalid or unmet declarations fail without questions, staging, formatting, repair,
+fallback, warning-only continuation, or a force/ignore route.
+
+The former `compatibility` root key is not an alias or migration source. A valid
+former-key value cannot satisfy missing or invalid `hydragen`. With valid
+`hydragen`, preserve any `compatibility` extra and nested literal keys as
+uninterpreted data under the existing extra-field and canonical-formatting rules.
+
+Init generates `hydragen` from the executable: exact `=VERSION` for major-zero
+or prerelease builds; `>=MAJOR.MINOR.PATCH <NEXT_MAJOR.0.0` for final releases from
+1.0, without endpoint build metadata. Add no input flag, prompt, runtime-version
+override, or extra routine status. Keep `Metadata` as descriptive name/author/
+description input, not a caller-supplied compatibility default. Build a complete
+validated init document around it. A loaded layer manifest retains its actual
+declaration in both the complete document and explicit compatibility field;
+validation never fills it. Guarded init and verified add planning/execution own
+write-policy enforcement; raw `replacement::replace_layer_manifest` is only I/O
+for prepared bytes, whose caller owns those checks.
+
+Check every local layer within add's existing direct verification scope, including
+repeats and answer-only/formatting-only updates, without transitive traversal or
+published-source fetching. Later compatible use preserves declaration text
+unchanged. Broader support or a raised minimum is an intentional author edit with
+review/testing, not formatting. Report missing, malformed, empty/reversed, unmet,
+and internal setup failures distinctly through shared diagnostics; mismatch means
+no declared support, not proven malfunction. See
+[layer compatibility](docs/layer-compatibility.md) for recovery and old-binary limits.
 
 For source-defined layer questions, the maintained schema owns the question and
 answer containers, identifiers, alias structure, and question-root boolean
@@ -218,17 +284,18 @@ assets, require equality in tests, or use them as build or test inputs.
 ### Layer manifest field order
 
 Guide canonical output and maintained general-usage examples with the preferred
-order `$schema`, `name`, `author`, `description`, `dependencies`, `questions`,
-`answers`, skipping absent
-fields. Keep optional fields optional: init emits only name and supplied author
-and description, following that logical order within native syntax groups; it
-does not generate `$schema` or dependencies.
+order `$schema`, `name`, `author`, `description`, `hydragen`, `dependencies`,
+`questions`, `answers`, then lexical extras, skipping absent fields. Keep identifying
+metadata together before compatibility. Keep optional fields optional: init emits
+only name, generated compatibility, and supplied author and description, following
+that logical order within native syntax groups; it does not generate `$schema`,
+dependencies, questions, or answers.
 Init generates an object author with name, email, url in that order, omitting
 unsupplied contacts. TOML uses the native document pretty serializer: value
 assignments before child table sections at every object/table level. Preferred
 or lexical ordering applies within each group, not across native value/table
-boundaries. Object authors may use an author table; keep description and
-dependencies at the root rather than accidentally within that table.
+boundaries. Object authors may use an author table; keep description, `hydragen`,
+and dependencies at the root rather than accidentally within that table.
 Reading still accepts inline tables and dotted keys. Do not impose nested order
 as a validity rule.
 Accept any otherwise valid field order without ordering warnings or schema order

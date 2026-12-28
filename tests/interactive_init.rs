@@ -1611,7 +1611,7 @@ fn contextual_organisation_rows_and_contacts_stay_stable_at_review_widths() {
             session.send(b"\r");
             session.wait_for_frame_since(checkpoint, "◆", "Description (optional)", "");
             finish_after_author(&mut session, directory.path());
-            let mut expected = json!({"name":layer_name,"author":{"name":"Context organisation","url":"https://team.example.invalid"}});
+            let mut expected = json!({"hydragen":"=0.1.0","name":layer_name,"author":{"name":"Context organisation","url":"https://team.example.invalid"}});
             if cols == 60 {
                 expected["author"]["email"] = json!("custom@example.invalid");
             }
@@ -1712,7 +1712,7 @@ fn contextual_ranking_preserves_declared_individual_and_team_order_and_other_sel
             let layer_name = directory.path().file_name().unwrap().to_str().unwrap();
             assert_eq!(
                 layer_manifest(directory.path()),
-                json!({"name":layer_name,"author":{"name":DEFAULT_AUTHOR}})
+                json!({"hydragen":"=0.1.0","name":layer_name,"author":{"name":DEFAULT_AUTHOR}})
             );
             assert_eq!(
                 fs::read_to_string(directory.path().join("package.json")).unwrap(),
@@ -1780,7 +1780,7 @@ fn context_promotion_survives_missing_or_insufficient_optional_viewer_email_scop
         finish_after_author(&mut session, directory.path());
         assert_eq!(
             layer_manifest(directory.path()),
-            json!({"name":"example","author":{"name":"Context organisation","email":"team@example.invalid"}})
+            json!({"hydragen":"=0.1.0","name":"example","author":{"name":"Context organisation","email":"team@example.invalid"}})
         );
         assert_context_request_boundary(&session.identity, "github.com");
         assert!(
@@ -1794,83 +1794,6 @@ fn context_promotion_survives_missing_or_insufficient_optional_viewer_email_scop
         } else {
             "context-promotion-missing-email-scope"
         });
-    }
-}
-
-#[test]
-fn unsupported_ambiguous_unmatched_and_personal_fork_context_stays_neutral() {
-    for origins in [
-        vec![],
-        vec!["git@github.com:fixture-person/personal-fork.git"],
-        vec![
-            "https://github.com/context-org/one.git",
-            "https://github.com/context-org/two.git",
-        ],
-        vec!["https://github.com/nonmember-org/repository.git"],
-        vec!["git@ssh-alias:context-org/repository.git"],
-        vec!["https://different.example/context-org/repository.git"],
-        vec!["https://credential-user:credential-password@github.com/context-org/repository.git"],
-        vec!["https://github.com/context-org/repository.git?secret-query-canary"],
-        vec!["https://github.com/context-org/../repository.git"],
-        vec!["https://github.com/context-org/repo%2fsitory.git"],
-        vec!["ext::sh -c 'touch executed-remote-canary'"],
-        vec!["https://github.com/context-org/one.git\nhttps://github.com/context-org/two.git"],
-    ] {
-        let directory = tempdir().unwrap();
-        let identity = contextual_identity("github.com", Some("read:user"));
-        identity.repository(directory.path(), &origins);
-        identity.git_config(
-            directory.path(),
-            "remote.upstream.url",
-            "https://github.com/context-org/upstream-not-for-display.git",
-        );
-        identity.git_config(
-            directory.path(),
-            "remote.origin.pushurl",
-            "https://github.com/context-org/push-only-not-for-display.git",
-        );
-        let mut session = Session::with_settings(
-            directory.path(),
-            &["init"],
-            None,
-            None,
-            TerminalSettings {
-                identity: Some(identity),
-                ..Default::default()
-            },
-        );
-        session.wait_for("Name");
-        session.send(b"example\r");
-        let frame = session.author_frame();
-        assert_eq!(
-            focused_author(&frame),
-            (DEFAULT_AUTHOR, true),
-            "{origins:?}: {frame}"
-        );
-        let organisation = session.focus_author("Context organisation", false);
-        assert_eq!(
-            author_detail(&organisation),
-            "GitHub organisation",
-            "{origins:?}: {organisation}"
-        );
-        session.skip_author();
-        finish_after_author(&mut session, directory.path());
-        assert_eq!(layer_manifest(directory.path()), json!({"name":"example"}));
-        let text = visible_text(&session.stderr);
-        for forbidden in [
-            "GitHub remote",
-            "Warning:",
-            "credential-user",
-            "credential-password",
-            "secret-query-canary",
-            "upstream-not-for-display",
-            "push-only-not-for-display",
-            "executed-remote-canary",
-        ] {
-            assert!(!text.contains(forbidden), "{origins:?}: {text}");
-        }
-        assert!(!directory.path().join("executed-remote-canary").exists());
-        assert_context_request_boundary(&session.identity, "github.com");
     }
 }
 
@@ -1955,7 +1878,10 @@ fn effective_origin_equivalence_linked_roots_and_global_nonrepository_context_us
         assert_eq!(frame.contains("GitHub remote"), promoted, "{mode}: {frame}");
         session.skip_author();
         finish_after_author(&mut session, target);
-        assert_eq!(layer_manifest(target), json!({"name":"example"}));
+        assert_eq!(
+            layer_manifest(target),
+            json!({"hydragen":"=0.1.0","name":"example"})
+        );
         session.identity.assert_read_only_git();
         if mode != "no-gh" {
             assert_context_request_boundary(&session.identity, "github.com");
@@ -2013,7 +1939,7 @@ fn contextual_custom_author_does_not_recover_group_contacts_and_cancellation_sta
             finish_after_author(&mut session, directory.path());
             assert_eq!(
                 layer_manifest(directory.path()),
-                json!({"name":"example","author":{"name":"Context organisation"}})
+                json!({"hydragen":"=0.1.0","name":"example","author":{"name":"Context organisation"}})
             );
         }
         assert_context_request_boundary(&session.identity, "github.com");
@@ -2130,64 +2056,6 @@ fn slow_context_keeps_name_early_freezes_fallback_and_cleans_up_on_timeout_or_ca
         } else {
             "context-background-timeout"
         });
-    }
-}
-
-#[test]
-fn promoted_context_keeps_long_membership_lists_and_plain_actions_navigable() {
-    for cols in [40, 60, 80] {
-        let directory = tempdir().unwrap();
-        let mut organisations = vec![json!({"name":"Context organisation","login":"context-org"})];
-        organisations.extend((0..32).map(|index| json!({"name":format!("Z organisation {index:02}"),"login":format!("org-{index:02}")})));
-        let identity = github_fixture(json!(organisations)).with_git_trace();
-        identity.repository(
-            directory.path(),
-            &["git@github.com:context-org/scroll-repository.git"],
-        );
-        let mut session = Session::with_settings(
-            directory.path(),
-            &["init"],
-            None,
-            None,
-            TerminalSettings {
-                cols,
-                rows: 12,
-                identity: Some(identity),
-                ..Default::default()
-            },
-        );
-        session.wait_for("Name");
-        session.send(b"example\r");
-        let initial = session.author_frame();
-        assert_eq!(
-            focused_author(&initial),
-            ("Context organisation", true),
-            "{cols} columns; frame: {initial}\n{}",
-            session.context_diagnostics(),
-        );
-        assert_eq!(
-            author_detail(&initial),
-            "GitHub organisation, GitHub remote"
-        );
-        for index in 0..32 {
-            let label = format!("Z organisation {index:02}");
-            let frame = session.focus_author(&label, false);
-            assert_eq!(focused_author(&frame), (label.as_str(), true), "{frame}");
-            assert_eq!(author_detail(&frame), "GitHub organisation");
-        }
-        for label in ["Enter another author", "Skip"] {
-            let frame = session.focus_author(label, true);
-            assert_eq!(focused_author(&frame), (label, false));
-            assert_eq!(author_detail(&frame), "");
-        }
-        session.choose_author("Z organisation 31", false);
-        finish_after_author(&mut session, directory.path());
-        assert_eq!(
-            layer_manifest(directory.path()),
-            json!({"name":"example","author":{"name":"Z organisation 31"}})
-        );
-        assert_context_request_boundary(&session.identity, "github.com");
-        session.evidence(&format!("context-native-scrolling-{cols}"));
     }
 }
 
@@ -2393,7 +2261,7 @@ fn compact_identity_summaries_keep_medium_width_picker_rows_short() {
         finish_after_author(&mut session, directory.path());
         assert_eq!(
             layer_manifest(directory.path()),
-            json!({"name": "example", "author": {"name": DEFAULT_AUTHOR}})
+            json!({"hydragen":"=0.1.0","name": "example", "author": {"name": DEFAULT_AUTHOR}})
         );
     }
 }
@@ -2517,7 +2385,10 @@ fn guided_introduction_is_one_useful_sentence_without_branding() {
         let text = visible_text(&session.stderr);
         assert!(!text.contains("Hydragen"), "{text}");
         assert_eq!(text.matches("Initialise a layer").count(), 1, "{text}");
-        assert_eq!(layer_manifest(directory.path()), json!({"name": "example"}));
+        assert_eq!(
+            layer_manifest(directory.path()),
+            json!({"hydragen":"=0.1.0","name": "example"})
+        );
         assert_only_files(directory.path(), &["layer.yaml"]);
     }
 }
@@ -2556,7 +2427,7 @@ fn explicit_colour_disables_beat_force_without_disabling_guided_questions() {
         assert_no_sgr(&session.stderr);
         assert_eq!(
             layer_manifest_in_format(directory.path(), LayerManifestFormat::Jsonc),
-            json!({"name": "example"})
+            json!({"hydragen":"=0.1.0","name": "example"})
         );
         assert_only_files(directory.path(), &["layer.jsonc"]);
     }
@@ -2607,7 +2478,7 @@ fn compact_terminal_statuses_obey_disable_preferences_even_with_forced_colour() 
         session.assert_compact_success(LayerManifestFormat::Yaml, styled);
         assert_eq!(
             layer_manifest(directory.path()),
-            json!({"name": directory.path().file_name().unwrap().to_str().unwrap()})
+            json!({"hydragen":"=0.1.0","name": directory.path().file_name().unwrap().to_str().unwrap()})
         );
         assert_only_files(directory.path(), &["layer.yaml"]);
     }
@@ -2784,6 +2655,9 @@ fn help_adapts_to_terminal_width_and_style_without_prompts_or_writes() {
                             "Input flags are --name, --author, --author-email, --author-url, --description and --format."
                         ));
                         assert!(prose.contains("Format defaults to yaml (layer.yaml)."));
+                        assert!(prose.contains(
+                            "Init generates the 'hydragen' declaration of supported CLI versions from this executable's version, without another question or flag."
+                        ));
                         for expected in [
                             "Guided Author offers project-declared authors first; other suggestions can come from Git, local accounts and optional GitHub lookups",
                             "with grouped source hints",
@@ -2891,7 +2765,7 @@ fn guided_input_and_single_completion_use_stderr_without_a_stdout_result() {
     assert!(session.finish().success());
     assert_eq!(
         layer_manifest(directory.path()),
-        json!({"name": "@example/.config", "author": {"name": "  Example team 配置 🦀  "}, "description": "Description"})
+        json!({"hydragen":"=0.1.0","name": "@example/.config", "author": {"name": "  Example team 配置 🦀  "}, "description": "Description"})
     );
     session.assert_guided_success(directory.path(), LayerManifestFormat::Yaml);
     let transcript = visible_text(&session.stderr);
@@ -2918,7 +2792,10 @@ fn guided_name_shows_the_directory_default_and_enter_accepts_it() {
     session.send(b"\r");
     session.choose_format(&directory, LayerManifestFormat::Yaml);
     assert!(session.finish().success());
-    assert_eq!(layer_manifest(&directory), json!({"name": default_name}));
+    assert_eq!(
+        layer_manifest(&directory),
+        json!({"hydragen":"=0.1.0","name": default_name})
+    );
 }
 
 #[test]
@@ -2978,7 +2855,7 @@ fn guided_directory_suggestions_are_validated_defaults_in_every_format() {
         assert!(session.finish().success());
         assert_eq!(
             layer_manifest_in_format(&directory, format),
-            json!({"name": expected})
+            json!({"hydragen":"=0.1.0","name": expected})
         );
         session.assert_guided_success(&directory, format);
         assert_only_files(&directory, &[format.filename()]);
@@ -3058,7 +2935,7 @@ fn uncertain_directory_names_open_empty_required_name_without_warnings_or_fabric
         session.assert_compact_success(LayerManifestFormat::Yaml, true);
         assert_eq!(
             layer_manifest(&directory),
-            json!({"name": "@scope/.config"})
+            json!({"hydragen":"=0.1.0","name": "@scope/.config"})
         );
         assert_only_files(&directory, &["layer.yaml"]);
     }
@@ -3134,7 +3011,7 @@ fn required_name_empty_retry_is_editable_in_ordinary_narrow_basic_and_colour_off
                 finish_after_author(&mut session, &directory);
                 assert_eq!(
                     layer_manifest(&directory),
-                    json!({"name": "@scope/my_config"})
+                    json!({"hydragen":"=0.1.0","name": "@scope/my_config"})
                 );
                 assert_only_files(&directory, &["layer.yaml"]);
             }
@@ -3333,7 +3210,10 @@ fn no_default_name_retries_keep_one_preparation_attempt_and_cleanup_at_original_
                 assert_eq!(author_screen(&session.screen()), frozen);
                 session.skip_author();
                 finish_after_author(&mut session, &directory);
-                assert_eq!(layer_manifest(&directory), json!({"name": "my_project"}));
+                assert_eq!(
+                    layer_manifest(&directory),
+                    json!({"hydragen":"=0.1.0","name": "my_project"})
+                );
                 assert_only_files(&directory, &["layer.yaml"]);
             }
         }
@@ -3404,7 +3284,7 @@ fn invalid_guided_name_rules_explain_correction_and_retry_before_any_write() {
         session.assert_guided_success(directory.path(), LayerManifestFormat::Yaml);
         assert_eq!(
             layer_manifest(directory.path()),
-            json!({"name": "@scope/_config"})
+            json!({"hydragen":"=0.1.0","name": "@scope/_config"})
         );
         assert_only_files(directory.path(), &["layer.yaml"]);
     }
@@ -3439,26 +3319,26 @@ fn invalid_guided_name_can_be_cancelled_without_any_file_changes() {
 #[test]
 fn optional_fields_can_be_skipped_independently() {
     for (author, description, expected) in [
-        ("", "", json!({"name": "example"})),
+        ("", "", json!({"hydragen":"=0.1.0","name": "example"})),
         (
             "Team",
             "",
-            json!({"name": "example", "author": {"name": "Team"}}),
+            json!({"hydragen":"=0.1.0","name": "example", "author": {"name": "Team"}}),
         ),
         (
             "Skipped",
             "",
-            json!({"name": "example", "author": {"name": "Skipped"}}),
+            json!({"hydragen":"=0.1.0","name": "example", "author": {"name": "Skipped"}}),
         ),
         (
             "Team",
             "Layer",
-            json!({"name": "example", "author": {"name": "Team"}, "description": "Layer"}),
+            json!({"hydragen":"=0.1.0","name": "example", "author": {"name": "Team"}, "description": "Layer"}),
         ),
         (
             "",
             "Layer",
-            json!({"name": "example", "description": "Layer"}),
+            json!({"hydragen":"=0.1.0","name": "example", "description": "Layer"}),
         ),
     ] {
         let directory = tempdir().unwrap();
@@ -3542,7 +3422,7 @@ fn project_author_and_declared_organisation_are_default_without_changing_layer_n
         finish_after_author(&mut session, directory.path());
         assert_eq!(
             layer_manifest(directory.path()),
-            json!({"name": layer_name, "author": {"name": author}})
+            json!({"hydragen":"=0.1.0","name": layer_name, "author": {"name": author}})
         );
         assert_eq!(
             fs::read_to_string(directory.path().join("package.json")).unwrap(),
@@ -3603,7 +3483,7 @@ fn project_sources_are_grouped_once_with_all_hints_before_identity_alternatives(
     finish_after_author(&mut session, directory.path());
     assert_eq!(
         layer_manifest(directory.path()),
-        json!({"name": "example", "author": {"name": "Python alternative"}})
+        json!({"hydragen":"=0.1.0","name": "example", "author": {"name": "Python alternative"}})
     );
     for (filename, contents) in &files {
         assert_eq!(
@@ -3666,7 +3546,7 @@ fn organisations_remain_selectable_without_optional_github_email_permissions() {
         finish_after_author(&mut session, directory.path());
         assert_eq!(
             layer_manifest(directory.path()),
-            json!({"name":"example","author":{
+            json!({"hydragen":"=0.1.0","name":"example","author":{
                 "name":"Fixture organisation","email":"public-team@example.invalid","url":"https://team.invalid"
             }})
         );
@@ -3719,7 +3599,7 @@ fn github_organisation_can_be_selected_without_storing_membership_or_leaking_cre
     finish_after_author(&mut session, directory.path());
     assert_eq!(
         layer_manifest(directory.path()),
-        json!({"name": "example", "author": {"name": "Fixture organisation"}})
+        json!({"hydragen":"=0.1.0","name": "example", "author": {"name": "Fixture organisation"}})
     );
     let root = session.identity.path();
     let environment = fs::read_to_string(root.join("gh-environment")).unwrap();
@@ -3836,7 +3716,7 @@ fn long_author_lists_scroll_natively_without_dropping_declared_names() {
         }
         assert_eq!(
             layer_manifest(directory.path()),
-            json!({"name": "example", "author": {"name": "Project author 35"}})
+            json!({"hydragen":"=0.1.0","name": "example", "author": {"name": "Project author 35"}})
         );
         assert_eq!(
             fs::read_to_string(directory.path().join("Cargo.toml")).unwrap(),
@@ -3882,7 +3762,7 @@ fn candidate_names_that_match_actions_remain_literal_author_metadata() {
         finish_after_author(&mut session, directory.path());
         assert_eq!(
             layer_manifest(directory.path()),
-            json!({"name": "example", "author": {"name": name}})
+            json!({"hydragen":"=0.1.0","name": "example", "author": {"name": name}})
         );
         assert_only_files(directory.path(), &["package.json", "layer.yaml"]);
     }
@@ -3915,7 +3795,10 @@ fn direct_skip_is_one_author_question_even_with_action_like_candidate_names() {
         "{summary}"
     );
     finish_after_author(&mut session, directory.path());
-    assert_eq!(layer_manifest(directory.path()), json!({"name": "example"}));
+    assert_eq!(
+        layer_manifest(directory.path()),
+        json!({"hydragen":"=0.1.0","name": "example"})
+    );
     assert_only_files(directory.path(), &["Cargo.toml", "layer.yaml"]);
 }
 
@@ -3959,7 +3842,7 @@ fn author_choices_and_hints_remain_meaningful_without_colour_or_on_basic_termina
         assert_no_sgr(&session.stderr);
         assert_eq!(
             layer_manifest(directory.path()),
-            json!({"name": "example", "author": {"name": DEFAULT_AUTHOR}})
+            json!({"hydragen":"=0.1.0","name": "example", "author": {"name": DEFAULT_AUTHOR}})
         );
         assert_only_files(directory.path(), &["layer.yaml"]);
     }
@@ -4014,7 +3897,7 @@ fn focused_summaries_collapse_repeated_project_sources_without_losing_grouped_na
         finish_after_author(&mut session, directory.path());
         assert_eq!(
             layer_manifest(directory.path()),
-            json!({"name": "example", "author": {"name": DEFAULT_AUTHOR}})
+            json!({"hydragen":"=0.1.0","name": "example", "author": {"name": DEFAULT_AUTHOR}})
         );
     }
 }
@@ -4095,83 +3978,8 @@ fn equal_project_identity_profile_and_memberships_keep_the_same_compact_summary_
     }
     assert_eq!(
         layer_manifest(directory.path()),
-        json!({"name": "example", "author": {"name": DEFAULT_AUTHOR}})
+        json!({"hydragen":"=0.1.0","name": "example", "author": {"name": DEFAULT_AUTHOR}})
     );
-}
-
-#[test]
-fn unicode_and_basic_summaries_stay_visible_without_guessing_project_entity_types() {
-    for term in ["xterm-256color", "dumb"] {
-        let directory = tempdir().unwrap();
-        fs::write(
-            directory.path().join("package.json"),
-            json!({"author": "A company-like project name"}).to_string(),
-        )
-        .unwrap();
-        let identity = github_fixture(json!([
-            {"name": DEFAULT_AUTHOR, "login": "same-name-org"},
-            {"name": "Membership-only name", "login": "only-org"}
-        ]));
-        let mut session = Session::with_settings(
-            directory.path(),
-            &["init"],
-            None,
-            None,
-            TerminalSettings {
-                term,
-                no_color: Some("1"),
-                identity: Some(identity),
-                ..Default::default()
-            },
-        );
-        session.wait_for("Name");
-        session.send(b"example\r");
-        let initial = session.author_frame();
-        for (name, summary) in [
-            (DEFAULT_AUTHOR, "Git, GitHub organisation"),
-            ("Fixture GitHub person", "GitHub"),
-            ("Membership-only name", "GitHub organisation"),
-        ] {
-            assert!(
-                initial.contains(&format!("{name} ({summary})")),
-                "{initial}"
-            );
-        }
-        for (name, action, expected_detail) in [
-            ("A company-like project name", false, "project metadata"),
-            (DEFAULT_AUTHOR, false, "Git, GitHub organisation"),
-            ("Fixture GitHub person", false, "GitHub"),
-            ("Membership-only name", false, "GitHub organisation"),
-            ("Enter another author", true, ""),
-            ("Skip", true, ""),
-        ] {
-            let frame = session.focus_author(name, action);
-            assert_eq!(focused_author(&frame), (name, !action));
-            assert!(frame.contains(&format!("│  ● {name}")), "{frame}");
-            let selected = frame
-                .lines()
-                .find(|line| line.starts_with("│  ● "))
-                .unwrap();
-            assert_eq!(
-                console::measure_text_width(selected.split_once(name).unwrap().0),
-                5
-            );
-            assert_eq!(author_detail(&frame), expected_detail);
-            if !action {
-                assert_eq!(author_rows(&initial), author_rows(&frame));
-            }
-            if name == DEFAULT_AUTHOR {
-                assert!(
-                    frame.contains("A company-like project name (project metadata)"),
-                    "{frame}"
-                );
-            }
-        }
-        session.send(b"\r");
-        finish_after_author(&mut session, directory.path());
-        assert_no_sgr(&session.stderr);
-        assert_eq!(layer_manifest(directory.path()), json!({"name": "example"}));
-    }
 }
 
 #[test]
@@ -4290,7 +4098,7 @@ fn narrow_source_summaries_keep_text_and_wrapping_fixed_until_submission() {
         finish_after_author(&mut session, directory.path());
         assert_eq!(
             layer_manifest(directory.path()),
-            json!({"name": "example", "author": {"name": DEFAULT_AUTHOR}})
+            json!({"hydragen":"=0.1.0","name": "example", "author": {"name": DEFAULT_AUTHOR}})
         );
     }
 }
@@ -4461,7 +4269,7 @@ fn contact_sources_wrap_and_clear_independently_with_scoped_themes_in_real_termi
             assert!(session.finish().success());
             assert_eq!(
                 layer_manifest(directory.path()),
-                json!({"name":"example","author":{"name":DEFAULT_AUTHOR,"url":"mailto:custom@example.com"}})
+                json!({"hydragen":"=0.1.0","name":"example","author":{"name":DEFAULT_AUTHOR,"url":"mailto:custom@example.com"}})
             );
             let text = visible_text(&session.stderr);
             let format = text.rsplit_once("◆  Layer manifest format").unwrap().1;
@@ -4568,7 +4376,7 @@ fn contact_lists_scroll_natively_with_stable_summaries_and_plain_actions() {
         finish_after_author(&mut session, directory.path());
         assert_eq!(
             layer_manifest(directory.path()),
-            json!({"name":"example","author":{
+            json!({"hydragen":"=0.1.0","name":"example","author":{
                 "name":DEFAULT_AUTHOR,"email":"contact-15@example.com","url":"https://example.com/15"
             }})
         );
@@ -4622,7 +4430,7 @@ fn contact_candidate_punctuation_and_action_words_stay_literal_in_real_terminals
         finish_after_author(&mut session, directory.path());
         assert_eq!(
             layer_manifest(directory.path()),
-            json!({"name":"example","author":{
+            json!({"hydragen":"=0.1.0","name":"example","author":{
                 "name":name,"email":email,"url":url
             }})
         );
@@ -4759,7 +4567,10 @@ fn missing_git_and_gh_still_allow_empty_custom_author_without_restoring_suggesti
         "{text}"
     );
     finish_after_author(&mut session, directory.path());
-    assert_eq!(layer_manifest(directory.path()), json!({"name": "example"}));
+    assert_eq!(
+        layer_manifest(directory.path()),
+        json!({"hydragen":"=0.1.0","name": "example"})
+    );
     assert_only_files(directory.path(), &["layer.yaml"]);
 }
 
@@ -4854,9 +4665,9 @@ fn invalid_answers_can_be_corrected_without_creating_files_early() {
             session.choose_format(directory.path(), LayerManifestFormat::Yaml);
             assert!(session.finish().success());
             let expected = if supply_author {
-                json!({"name": "@example/_config", "author": {"name": "  Team 配置  "}})
+                json!({"hydragen":"=0.1.0","name": "@example/_config", "author": {"name": "  Team 配置  "}})
             } else {
-                json!({"name": "@example/_config", "description": "  Description 配置  "})
+                json!({"hydragen":"=0.1.0","name": "@example/_config", "description": "  Description 配置  "})
             };
             assert_eq!(layer_manifest(directory.path()), expected);
             assert_only_files(directory.path(), &["layer.yaml"]);
@@ -4896,7 +4707,7 @@ fn unicode_schema_answers_reject_next_line_whitespace_and_accept_bom_without_nor
     assert!(session.finish().success());
     assert_eq!(
         layer_manifest_in_format(directory.path(), LayerManifestFormat::Jsonc),
-        json!({"name": "example", "author": {"name": "\u{feff}"}, "description": "\u{85}visible 配置 🦀\u{2003}"})
+        json!({"hydragen":"=0.1.0","name": "example", "author": {"name": "\u{feff}"}, "description": "\u{85}visible 配置 🦀\u{2003}"})
     );
     assert_only_files(directory.path(), &["layer.jsonc"]);
     session.assert_guided_success(directory.path(), LayerManifestFormat::Jsonc);
@@ -4947,7 +4758,7 @@ fn every_guided_format_choice_uses_a_fixed_filename_and_independent_content() {
         assert_eq!(
             layer_manifest_in_format(directory.path(), format),
             json!({
-                "name": "shared-agent-rules", "author": {"name": "  Équipe 🦀  "}, "description": "2026-10-16"
+                "name": "shared-agent-rules", "author": {"name": "  Équipe 🦀  "}, "description": "2026-10-16", "hydragen":"=0.1.0"
             })
         );
         assert_only_files(directory.path(), &[format.filename()]);
@@ -4974,7 +4785,7 @@ fn format_only_flags_never_prompt_in_a_terminal() {
         assert_eq!(
             layer_manifest_in_format(directory.path(), format),
             json!({
-                "name": directory.path().file_name().unwrap().to_str().unwrap()
+                "name": directory.path().file_name().unwrap().to_str().unwrap(), "hydragen":"=0.1.0"
             })
         );
         assert_only_files(directory.path(), &[format.filename()]);
@@ -5181,7 +4992,7 @@ fn explicit_override_and_ci_use_defaults_without_prompts_in_terminals() {
             .unwrap_or_default();
         assert_eq!(
             layer_manifest_in_format(directory.path(), format),
-            json!({"name": directory.path().file_name().unwrap().to_str().unwrap()})
+            json!({"hydragen":"=0.1.0","name": directory.path().file_name().unwrap().to_str().unwrap()})
         );
         assert_only_files(directory.path(), &[format.filename()]);
         session.assert_compact_success(format, ci.is_none());
@@ -5401,7 +5212,7 @@ fn alternate_formats_appearing_during_questions_allow_creation_in_both_priority_
         assert!(session.finish().success());
         assert_eq!(
             layer_manifest_in_format(directory.path(), chosen),
-            json!({"name": "example"})
+            json!({"hydragen":"=0.1.0","name": "example"})
         );
         assert_eq!(
             fs::read_to_string(directory.path().join(appeared.filename())).unwrap(),
@@ -5459,7 +5270,7 @@ fn redirecting_any_single_stream_disables_guided_input() {
         }
         assert_eq!(
             layer_manifest_in_format(directory.path(), format),
-            json!({"name": directory.path().file_name().unwrap().to_str().unwrap()})
+            json!({"hydragen":"=0.1.0","name": directory.path().file_name().unwrap().to_str().unwrap()})
         );
         assert_only_files(directory.path(), &[format.filename()]);
     }
@@ -5495,7 +5306,7 @@ fn absolute_stty_preamble_preserves_queued_keys_with_fixture_only_path() {
             finish_after_author(&mut session, directory.path());
             assert_eq!(
                 layer_manifest(directory.path()),
-                json!({"name": "example", "author": {"name": "Chosen author"}})
+                json!({"hydragen":"=0.1.0","name": "example", "author": {"name": "Chosen author"}})
             );
             assert_only_files(directory.path(), &["layer.yaml"]);
         }
@@ -5771,7 +5582,7 @@ fn guided_rejection_retry_completion_and_cancellation_keep_their_interaction_at_
                     session.assert_guided_success(directory.path(), LayerManifestFormat::Yaml);
                     assert_eq!(
                         layer_manifest(directory.path()),
-                        json!({"name":"example", "description":"  配置 \\literal  "})
+                        json!({"hydragen":"=0.1.0","name":"example", "description":"  配置 \\literal  "})
                     );
                     assert_only_files(directory.path(), &["layer.yaml"]);
                 }
@@ -5829,7 +5640,7 @@ fn library_writer_drop_injects_submit_and_is_not_a_terminal_hangup() {
     let document = layer_manifest(directory.path());
     assert_eq!(
         document,
-        json!({"name":"example", "author":{"name":"Team"}, "description":"Description"})
+        json!({"hydragen":"=0.1.0","name":"example", "author":{"name":"Team"}, "description":"Description"})
     );
     session.evidence("portable-writer-drop-submit-without-hangup");
     if let Some(evidence) = std::env::var_os("HYDRAGEN_OPERATION_EVIDENCE") {

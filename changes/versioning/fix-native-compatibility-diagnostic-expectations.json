@@ -1,0 +1,14 @@
+{
+  "id": "fix-native-compatibility-diagnostic-expectations",
+  "impact": "none",
+  "rationale": "Correct five diagnostic test expectations to join the unchanged relative source reference and layer manifest filename using the host's native path separator. Production already formats these paths this way. No production behavior, accepted layer content, public contract, historical corpus expectation, deadline or coverage policy changes.",
+  "contracts": [
+    "No public contract changes: diagnostic tests retain exact relative source and filename attribution on every supported platform"
+  ],
+  "evidence": [
+    "tests/compatibility_diagnostics.rs",
+    "src/diagnostics/add_verification.rs",
+    "https://github.com/hydratic-applications/hydragen/actions/runs/52225403825/job/161500855568",
+    "openspec/changes/establish-layer-compatibility/verification.md"
+  ]
+}

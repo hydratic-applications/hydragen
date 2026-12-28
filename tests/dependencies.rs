@@ -15,7 +15,7 @@ fn write_layer(directory: &Path, name: &str, dependencies: &[&str]) {
     fs::create_dir_all(directory).unwrap();
     fs::write(
         directory.join("layer.json"),
-        json!({"name": name, "dependencies": dependencies, "custom": {"untouched": true}})
+        json!({"hydragen":"=0.1.0", "name": name, "dependencies": dependencies, "custom": {"untouched": true}})
             .to_string(),
     )
     .unwrap();
@@ -99,10 +99,10 @@ fn nested_invocation_crosses_git_boundaries_and_uses_the_declaring_base() {
 
 #[test]
 fn nearest_occupied_directory_blocks_valid_parent_and_lower_priority_fallback() {
-    for content in [
-        "broken: [",
-        "name: Uppercase",
-        "name: child\ndependencies: null",
+    for (content, decoder_failure) in [
+        ("hydragen: =0.1.0\nbroken: [", true),
+        ("hydragen: '=0.1.0'\nname: Uppercase", false),
+        ("hydragen: '=0.1.0'\nname: child\ndependencies: null", false),
     ] {
         let (_temporary, app) = fixture();
         let child = app.join("child");
@@ -111,6 +111,17 @@ fn nearest_occupied_directory_blocks_valid_parent_and_lower_priority_fallback() 
         let failure = prepare_add(&child, &args(&["../missing"])).unwrap_err();
         assert_eq!(failure.errors.len(), 1);
         assert_eq!(failure.errors[0].origin, SourceOrigin::Current);
+        let DependencyError::LayerManifest(error) = &failure.errors[0].error else {
+            panic!("expected selected layer manifest failure: {failure:?}");
+        };
+        assert!(
+            if decoder_failure {
+                matches!(error.as_ref(), LayerManifestError::Decode { .. })
+            } else {
+                matches!(error.as_ref(), LayerManifestError::Metadata { .. })
+            },
+            "{error:?}"
+        );
         assert_eq!(failure.discoveries.len(), 1);
         let observation = &failure.discoveries[0];
         assert!(observation.has_duplicates());
@@ -128,10 +139,14 @@ fn current_priority_selects_each_supported_format_without_parent_search_changes(
         let (_temporary, app) = fixture();
         fs::remove_file(app.join("layer.json")).unwrap();
         let text = match format {
-            LayerManifestFormat::Yaml | LayerManifestFormat::Yml => "# comment\nname: app\n",
-            LayerManifestFormat::Toml => "# comment\nname = 'app'\n",
-            LayerManifestFormat::Json => "{\"name\":\"app\"}",
-            LayerManifestFormat::Jsonc => "{/* comment */\"name\":\"app\",}",
+            LayerManifestFormat::Yaml | LayerManifestFormat::Yml => {
+                "# comment\nname: app\nhydragen: '=0.1.0'\n"
+            }
+            LayerManifestFormat::Toml => "# comment\nname = 'app'\nhydragen = '=0.1.0'\n",
+            LayerManifestFormat::Json => "{\"name\":\"app\",\"hydragen\":\"=0.1.0\"}",
+            LayerManifestFormat::Jsonc => {
+                "{/* comment */\"name\":\"app\",\"hydragen\":\"=0.1.0\",}"
+            }
         };
         fs::write(app.join(format.filename()), text).unwrap();
         let plan = prepare_add(&app, &[]).unwrap();
@@ -152,14 +167,16 @@ fn targets_use_each_selected_format_and_validate_it_without_lower_priority_fallb
         }
         let text = match format {
             LayerManifestFormat::Yaml | LayerManifestFormat::Yml => {
-                "name: target\ndependencies: ['../not-followed']"
+                "name: target\nhydragen: '=0.1.0'\ndependencies: ['../not-followed']"
             }
-            LayerManifestFormat::Toml => "name = 'target'\ndependencies = ['../not-followed']",
+            LayerManifestFormat::Toml => {
+                "name = 'target'\nhydragen = '=0.1.0'\ndependencies = ['../not-followed']"
+            }
             LayerManifestFormat::Json => {
-                "{\"name\":\"target\",\"dependencies\":[\"../not-followed\"]}"
+                "{\"name\":\"target\",\"hydragen\":\"=0.1.0\",\"dependencies\":[\"../not-followed\"]}"
             }
             LayerManifestFormat::Jsonc => {
-                "{/* comment */\"name\":\"target\",\"dependencies\":[\"../not-followed\"],}"
+                "{/* comment */\"name\":\"target\",\"hydragen\":\"=0.1.0\",\"dependencies\":[\"../not-followed\"],}"
             }
         };
         let selected = target.join(format.filename());
@@ -228,11 +245,20 @@ fn unavailable_current_prerequisite_stops_before_any_argument_inspection() {
     let (temporary, app) = fixture();
     let target = temporary.path().join("target");
     write_layer(&target, "target", &[]);
-    fs::write(target.join("layer.yaml"), "name: target").unwrap();
+    fs::write(
+        target.join("layer.yaml"),
+        "name: target\nhydragen: '=0.1.0'",
+    )
+    .unwrap();
     fs::write(app.join("layer.json"), "{bad").unwrap();
     let failure = prepare_add(&app, &args(&["../target", "invalid", "../missing"])).unwrap_err();
     assert_eq!(failure.errors.len(), 1);
     assert_eq!(failure.errors[0].origin, SourceOrigin::Current);
+    assert!(matches!(
+        &failure.errors[0].error,
+        DependencyError::LayerManifest(error)
+            if matches!(error.as_ref(), LayerManifestError::Decode { .. })
+    ));
     assert_eq!(failure.discoveries.len(), 1);
 }
 
@@ -284,16 +310,25 @@ fn existing_broken_sources_and_independent_arguments_are_all_checked_in_order() 
     fs::create_dir(temporary.path().join("old-bad")).unwrap();
     fs::write(
         temporary.path().join("old-bad/layer.yaml"),
-        "name: Uppercase",
+        "name: Uppercase\nhydragen: '=0.1.0'",
     )
     .unwrap();
     let bad = temporary.path().join("new-bad");
     fs::create_dir(&bad).unwrap();
     fs::write(bad.join("layer.yaml"), "name: [").unwrap();
-    fs::write(bad.join("layer.json"), "{\"name\":\"fallback\"}").unwrap();
+    fs::write(
+        bad.join("layer.json"),
+        "{\"name\":\"fallback\",\"hydragen\":\"=0.1.0\"}",
+    )
+    .unwrap();
     let failure =
         prepare_add(&app, &args(&["../new-missing", "../new-bad", "pkg@1.2.3"])).unwrap_err();
     assert_eq!(failure.errors.len(), 5);
+    assert!(matches!(
+        &failure.errors[3].error,
+        DependencyError::LayerManifest(error)
+            if matches!(error.as_ref(), LayerManifestError::Decode { .. })
+    ));
     assert!(matches!(
         failure.errors[0].origin,
         SourceOrigin::Existing { index: 0, .. }
@@ -335,6 +370,11 @@ fn batch_failures_include_every_independent_source_in_argument_order() {
     )
     .unwrap_err();
     assert_eq!(argument_indexes(&failure), [0, 2, 3, 4, 5]);
+    assert!(matches!(
+        &failure.errors[1].error,
+        DependencyError::LayerManifest(error)
+            if matches!(error.as_ref(), LayerManifestError::Decode { .. })
+    ));
     assert!(matches!(
         failure.errors[2].error,
         DependencyError::Schema(_)
@@ -682,23 +722,23 @@ fn in_memory_source_parsing_reuses_guarded_decoders_and_schema_without_file_acce
     for (format, source) in [
         (
             LayerManifestFormat::Yaml,
-            "# keep\r\nname: app\r\ndependencies: []\r\ncustom: !!str yes",
+            "# keep\r\nname: app\r\nhydragen: '=0.1.0'\r\ndependencies: []\r\ncustom: !!str yes",
         ),
         (
             LayerManifestFormat::Yml,
-            "name: app\ndependencies: []\ncustom: [1, true]",
+            "name: app\nhydragen: '=0.1.0'\ndependencies: []\ncustom: [1, true]",
         ),
         (
             LayerManifestFormat::Toml,
-            "# keep\nname = 'app'\ndependencies = []\n[custom]\nx = true",
+            "# keep\nname = 'app'\nhydragen = '=0.1.0'\ndependencies = []\n[custom]\nx = true",
         ),
         (
             LayerManifestFormat::Json,
-            "{\"name\":\"app\",\"dependencies\":[],\"custom\":true}",
+            "{\"name\":\"app\",\"hydragen\":\"=0.1.0\",\"dependencies\":[],\"custom\":true}",
         ),
         (
             LayerManifestFormat::Jsonc,
-            "{/*keep*/\"name\":\"app\",\"dependencies\":[],\"custom\":true,}",
+            "{/*keep*/\"name\":\"app\",\"hydragen\":\"=0.1.0\",\"dependencies\":[],\"custom\":true,}",
         ),
     ] {
         let parsed = layer_manifest::parse_source(&nonexistent, format, source.to_owned()).unwrap();
@@ -708,24 +748,58 @@ fn in_memory_source_parsing_reuses_guarded_decoders_and_schema_without_file_acce
         assert!(!nonexistent.exists());
     }
     for (format, source) in [
-        (LayerManifestFormat::Json, "{/*comment*/\"name\":\"app\"}"),
-        (LayerManifestFormat::Json, "{\"name\":\"app\",}"),
-        (LayerManifestFormat::Jsonc, "{name:'app'}"),
+        (
+            LayerManifestFormat::Json,
+            "{/*comment*/\"name\":\"app\",\"hydragen\":\"=0.1.0\"}",
+        ),
+        (
+            LayerManifestFormat::Json,
+            "{\"name\":\"app\",\"hydragen\":\"=0.1.0\",}",
+        ),
         (
             LayerManifestFormat::Jsonc,
-            "{\"name\":\"app\",\"custom\":{\"x\":1,\"x\":2}}",
+            r#"{name:'app',"hydragen":"=0.1.0"}"#,
         ),
-        (LayerManifestFormat::Yaml, "name: app\ncustom: {x: 1, x: 2}"),
-        (LayerManifestFormat::Yaml, "name: app\ncustom: {<<: {x: 1}}"),
+        (
+            LayerManifestFormat::Jsonc,
+            "{\"name\":\"app\",\"hydragen\":\"=0.1.0\",\"custom\":{\"x\":1,\"x\":2}}",
+        ),
+        (
+            LayerManifestFormat::Yaml,
+            "name: app\nhydragen: =0.1.0\ncustom: {x: 1, x: 2}",
+        ),
+        (
+            LayerManifestFormat::Yaml,
+            "name: app\nhydragen: =0.1.0\ncustom: {<<: {x: 1}}",
+        ),
         (
             LayerManifestFormat::Toml,
-            "name = 'app'\ncustom = 2026-10-18",
+            "name = 'app'\nhydragen = '=0.1.0'\ncustom = 2026-10-18",
         ),
-        (LayerManifestFormat::Json, "{\"name\":\"Uppercase\"}"),
-        (LayerManifestFormat::Yaml, "name: app\ndependencies: [bare]"),
     ] {
         assert!(
-            layer_manifest::parse_source(&nonexistent, format, source.to_owned()).is_err(),
+            matches!(
+                layer_manifest::parse_source(&nonexistent, format, source.to_owned()),
+                Err(LayerManifestError::Decode { .. })
+            ),
+            "{format}: {source}"
+        );
+    }
+    for (format, source) in [
+        (
+            LayerManifestFormat::Json,
+            "{\"name\":\"Uppercase\",\"hydragen\":\"=0.1.0\"}",
+        ),
+        (
+            LayerManifestFormat::Yaml,
+            "name: app\nhydragen: '=0.1.0'\ndependencies: [bare]",
+        ),
+    ] {
+        assert!(
+            matches!(
+                layer_manifest::parse_source(&nonexistent, format, source.to_owned()),
+                Err(LayerManifestError::Metadata { .. })
+            ),
             "{format}: {source}"
         );
     }
@@ -741,7 +815,7 @@ mod unix {
     #[test]
     fn lower_priority_current_symlink_does_not_refuse_the_regular_selected_file() {
         let (temporary, app) = fixture();
-        fs::write(app.join("layer.yaml"), "name: app\n").unwrap();
+        fs::write(app.join("layer.yaml"), "name: app\nhydragen: '=0.1.0'\n").unwrap();
         fs::remove_file(app.join("layer.json")).unwrap();
         symlink(temporary.path().join("absent"), app.join("layer.json")).unwrap();
         let plan = prepare_add(&app, &[]).unwrap();
@@ -755,7 +829,7 @@ mod unix {
             let (temporary, app) = fixture();
             let original = temporary.path().join("original.yaml");
             if !dangling {
-                fs::write(&original, "name: original\n").unwrap();
+                fs::write(&original, "name: original\nhydragen: '=0.1.0'\n").unwrap();
             }
             symlink(&original, app.join("layer.yaml")).unwrap();
             let before = snapshot(temporary.path());
@@ -776,7 +850,7 @@ mod unix {
         let target = temporary.path().join("target");
         write_layer(&target, "fallback", &[]);
         let actual = temporary.path().join("actual.yaml");
-        fs::write(&actual, "name: selected\n").unwrap();
+        fs::write(&actual, "name: selected\nhydragen: '=0.1.0'\n").unwrap();
         symlink(&actual, target.join("layer.yaml")).unwrap();
         let plan = prepare_add(&app, &args(&["../target"])).unwrap();
         assert_eq!(plan.added()[0].name, "selected");
@@ -794,7 +868,11 @@ mod unix {
         let (temporary, app) = fixture();
         let target = temporary.path().join("target");
         write_layer(&target, "target", &[]);
-        fs::write(target.join("layer.yaml"), "name: target").unwrap();
+        fs::write(
+            target.join("layer.yaml"),
+            "name: target\nhydragen: '=0.1.0'",
+        )
+        .unwrap();
         symlink(&target, temporary.path().join("alias")).unwrap();
         let sources = args(&["../target", "../alias", "../target/./"]);
         let plan = prepare_add(&app, &sources).unwrap();
@@ -814,7 +892,10 @@ mod unix {
             .errors
             .iter()
             .map(|item| match &item.error {
-                DependencyError::LayerManifest(error) => error,
+                DependencyError::LayerManifest(error) => {
+                    assert!(matches!(error.as_ref(), LayerManifestError::Decode { .. }));
+                    error
+                }
                 other => panic!("expected cached layer manifest error, got {other:?}"),
             })
             .collect();

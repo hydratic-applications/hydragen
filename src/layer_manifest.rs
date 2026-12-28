@@ -119,6 +119,8 @@ pub struct LoadedLayerManifest {
     pub path: PathBuf,
     pub format: LayerManifestFormat,
     pub metadata: Metadata,
+    /// The actual accepted `hydragen` declaration, never an inferred or generated load default.
+    pub compatibility: String,
     /// Complete JSON-compatible data, including uninterpreted additional fields.
     pub document: Value,
     /// Original UTF-8 text, including comments, formatting, and line endings.
@@ -129,6 +131,13 @@ pub struct LoadedLayerManifest {
 
 /// Read only the candidate selected by the original observation. Never retry a lower priority.
 pub fn load(discovery: &LayerManifestDiscovery) -> Result<LoadedLayerManifest, LayerManifestError> {
+    crate::compatibility::ensure_ready().map_err(|source| LayerManifestError::Metadata {
+        path: discovery.selected().map_or_else(
+            || discovery.directory.clone(),
+            |candidate| candidate.path.clone(),
+        ),
+        source: MetadataError::Schema(source),
+    })?;
     let candidate = discovery
         .selected()
         .ok_or_else(|| LayerManifestError::Missing {
@@ -149,19 +158,31 @@ pub fn load(discovery: &LayerManifestDiscovery) -> Result<LoadedLayerManifest, L
     parse_source(path, *format, text)
 }
 
-/// Decode and schema-check in-memory source with exactly the loading rules.
+/// Decode and operationally load in-memory source with exactly the loading rules.
+/// Compatibility is checked before complete content validation or source questions.
 /// The path is diagnostic context only: this operation never accesses the filesystem.
 pub fn parse_source(
     path: &Path,
     format: LayerManifestFormat,
     source: String,
 ) -> Result<LoadedLayerManifest, LayerManifestError> {
+    crate::compatibility::ensure_ready().map_err(|source| LayerManifestError::Metadata {
+        path: path.to_owned(),
+        source: MetadataError::Schema(source),
+    })?;
     let document =
         decode::document(&source, format).map_err(|message| LayerManifestError::Decode {
             path: path.to_owned(),
             format,
             message,
         })?;
+    crate::compatibility::check_document(&document).map_err(|source| {
+        LayerManifestError::Compatibility {
+            path: path.to_owned(),
+            name: validated_document_name(&document),
+            source,
+        }
+    })?;
     let questions =
         schema::validate_and_compile(&document).map_err(|source| LayerManifestError::Metadata {
             path: path.to_owned(),
@@ -175,10 +196,24 @@ pub fn parse_source(
         path: path.to_owned(),
         format,
         metadata,
+        compatibility: document["hydragen"]
+            .as_str()
+            .expect("validated hydragen declaration")
+            .to_owned(),
         document,
         source,
         questions,
     })
+}
+
+/// Early diagnostics may name only the current document's independently valid
+/// name. Missing or invalid names must not mask the compatibility failure.
+fn validated_document_name(document: &Value) -> Option<String> {
+    document
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| schema::validate_field("name", name).is_ok())
+        .map(str::to_owned)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -285,7 +320,9 @@ pub fn validate_field(field: &'static str, value: &str) -> Result<(), MetadataEr
     schema::validate_field(field, value).map_err(MetadataError::from)
 }
 
-/// Validate complete parsed data, without normalising strings or interpreting extra fields.
+/// Validate complete parsed content, including ordered compatibility bounds, without
+/// claiming running-version support. This authoring API never fills missing fields,
+/// normalises strings, or grants permission to process or write a layer.
 pub fn validate_document(document: &Value) -> Result<Metadata, MetadataError> {
     schema::validate(document).map_err(MetadataError::from)?;
     extract_metadata(document)
@@ -323,6 +360,12 @@ fn extract_metadata(document: &Value) -> Result<Metadata, MetadataError> {
 
 #[derive(Debug)]
 pub enum LayerManifestError {
+    Compatibility {
+        path: PathBuf,
+        /// Only an independently schema-valid name is used in early diagnostics.
+        name: Option<String>,
+        source: crate::compatibility::Error,
+    },
     Missing {
         directory: PathBuf,
     },
@@ -348,6 +391,11 @@ pub enum LayerManifestError {
 impl fmt::Display for LayerManifestError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Compatibility { path, source, .. } => write!(
+                formatter,
+                "Cannot process layer manifest '{}': {source}",
+                display(path.display())
+            ),
             Self::Missing { directory } => write!(
                 formatter,
                 "No layer manifest found in '{}'; expected one of: {}.",
@@ -395,6 +443,7 @@ impl fmt::Display for LayerManifestError {
 impl std::error::Error for LayerManifestError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::Compatibility { source, .. } => Some(source),
             Self::Io { source, .. } => Some(source),
             Self::Metadata { source, .. } => Some(source),
             _ => None,
@@ -433,16 +482,425 @@ impl std::error::Error for EncodeError {
     }
 }
 
-/// Encode only init metadata, validating everything before callers open an output file.
+/// Build a complete init document from descriptive input and the executable's baseline.
+/// This never repairs or supplies defaults for an existing layer manifest.
+pub fn init_document(metadata: &Metadata) -> Result<Value, EncodeError> {
+    let mut value = serde_json::to_value(metadata).map_err(|error| EncodeError::Serialization {
+        format: LayerManifestFormat::Json,
+        message: error.to_string(),
+    })?;
+    let compatibility = crate::compatibility::init_requirement()
+        .map_err(|error| EncodeError::Metadata(MetadataError::Schema(error)))?;
+    value["hydragen"] = Value::String(compatibility.to_owned());
+    Ok(value)
+}
+
+/// Generate and encode a complete init document, validating before any file is opened.
 pub fn encode_metadata(
     metadata: &Metadata,
     format: LayerManifestFormat,
 ) -> Result<Vec<u8>, EncodeError> {
-    let value = serde_json::to_value(metadata).map_err(|error| EncodeError::Serialization {
-        format,
-        message: error.to_string(),
+    let value = init_document(metadata)?;
+    crate::compatibility::check_document(&value).map_err(|error| {
+        EncodeError::Metadata(MetadataError::Schema(match error {
+            crate::compatibility::Error::Schema(error) => error,
+            other => schema::Error::Setup {
+                message: format!("Generated init document is unsupported: {other}"),
+                detail: None,
+            },
+        }))
     })?;
     encode_document(&value, format)
+}
+
+#[cfg(test)]
+mod compatibility_tests {
+    use super::*;
+    use crate::compatibility::{self, Error as CompatibilityError};
+    use serde_json::json;
+
+    #[test]
+    fn all_operational_decoders_require_compatibility_without_repair() {
+        for (format, source) in [
+            (LayerManifestFormat::Yaml, "name: example\n"),
+            (LayerManifestFormat::Yml, "name: example\n"),
+            (LayerManifestFormat::Toml, "name = 'example'\n"),
+            (LayerManifestFormat::Json, r#"{"name":"example"}"#),
+            (
+                LayerManifestFormat::Jsonc,
+                "{/* comment */\"name\":\"example\"}",
+            ),
+        ] {
+            let error =
+                parse_source(Path::new(format.filename()), format, source.into()).unwrap_err();
+            assert!(matches!(
+                error,
+                LayerManifestError::Compatibility {
+                    source: CompatibilityError::Schema(schema::Error::Content(ref violation)), ..
+                } if matches!(&violation.kind, schema::ViolationKind::Required { property } if property == "hydragen")
+            ));
+            assert!(validate_document(&json!({"name":"example"})).is_err());
+        }
+    }
+
+    #[test]
+    fn former_key_only_is_missing_hydragen_in_every_format() {
+        let document = json!({"name":"example","compatibility":"=0.1.0"});
+        assert!(matches!(
+            validate_document(&document),
+            Err(MetadataError::Schema(schema::Error::Content(ref violation)))
+                if matches!(&violation.kind, schema::ViolationKind::Required { property } if property == "hydragen")
+        ));
+        assert!(matches!(
+            schema::validate_field("compatibility", "=0.1.0"),
+            Err(schema::Error::Setup { .. })
+        ));
+        for (format, source) in [
+            (
+                LayerManifestFormat::Yaml,
+                "name: example\ncompatibility: '=0.1.0'\n",
+            ),
+            (
+                LayerManifestFormat::Yml,
+                "name: example\ncompatibility: '=0.1.0'\n",
+            ),
+            (
+                LayerManifestFormat::Toml,
+                "name = 'example'\ncompatibility = '=0.1.0'\n",
+            ),
+            (
+                LayerManifestFormat::Json,
+                r#"{"name":"example","compatibility":"=0.1.0"}"#,
+            ),
+            (
+                LayerManifestFormat::Jsonc,
+                "{/* former key */\"name\":\"example\",\"compatibility\":\"=0.1.0\"}",
+            ),
+        ] {
+            assert!(matches!(
+                parse_source(Path::new(format.filename()), format, source.into()),
+                Err(LayerManifestError::Compatibility {
+                    source: CompatibilityError::Schema(schema::Error::Content(ref violation)), ..
+                }) if matches!(&violation.kind, schema::ViolationKind::Required { property } if property == "hydragen")
+            ));
+        }
+        assert!(document.get("hydragen").is_none());
+    }
+
+    #[test]
+    fn valid_former_key_never_rescues_invalid_or_unmet_hydragen() {
+        for value in [
+            Value::Null,
+            json!(42),
+            json!("^1.2.3"),
+            json!(">=2.0.0 <1.0.0"),
+            json!("=99.0.0"),
+        ] {
+            let document = json!({
+                "name":"example",
+                "hydragen":value,
+                "compatibility":compatibility::init_requirement().unwrap()
+            });
+            let error = parse_source(
+                Path::new("layer.json"),
+                LayerManifestFormat::Json,
+                document.to_string(),
+            )
+            .unwrap_err();
+            match error {
+                LayerManifestError::Compatibility {
+                    source: CompatibilityError::Schema(schema::Error::Content(violation)),
+                    ..
+                } => {
+                    assert_ne!(value, "=99.0.0");
+                    assert_eq!(violation.instance_path, "/hydragen");
+                    assert!(schema::validate_value("hydragen", &value).is_err());
+                }
+                LayerManifestError::Compatibility {
+                    source: CompatibilityError::Unsupported { requirement, .. },
+                    ..
+                } => {
+                    assert_eq!(value, "=99.0.0");
+                    assert_eq!(requirement, "=99.0.0");
+                }
+                other => panic!("expected failure of the actual 'hydragen' declaration: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn former_key_extra_is_uninterpreted_and_preserved_by_canonical_updates() {
+        for extra in [
+            json!(false),
+            json!(42),
+            json!("not a requirement"),
+            json!(["=99.0.0", ">=9.0.0 <1.0.0"]),
+            json!({"compatibility":"literal","hydragen":"also literal"}),
+        ] {
+            for format in LayerManifestFormat::ALL {
+                let document = json!({
+                    "name":"example",
+                    "hydragen":compatibility::init_requirement().unwrap(),
+                    "dependencies":[],
+                    "questions":{},
+                    "answers":{},
+                    "a-extra":"first",
+                    "compatibility":extra,
+                    "z-extra":"last"
+                });
+                let bytes = encode_document(&document, format).unwrap();
+                let loaded = parse_source(
+                    Path::new(format.filename()),
+                    format,
+                    String::from_utf8(bytes).unwrap(),
+                )
+                .unwrap();
+                assert_eq!(loaded.document, document);
+                assert_eq!(loaded.compatibility, document["hydragen"].as_str().unwrap());
+                let candidate = edit::append_dependencies(&loaded, &["../shared"]).unwrap();
+                let updated =
+                    parse_source(Path::new(format.filename()), format, candidate.clone()).unwrap();
+                let mut expected = document.clone();
+                expected["dependencies"] = json!(["../shared"]);
+                assert_eq!(updated.document, expected);
+                assert_eq!(updated.document["compatibility"], extra);
+                assert_eq!(updated.compatibility, loaded.compatibility);
+                assert_eq!(
+                    encode_document(&updated.document, format).unwrap(),
+                    candidate.as_bytes()
+                );
+                // Check logical ordering independently of TOML's native table groups.
+                let canonical = String::from_utf8(
+                    encode_document(&updated.document, LayerManifestFormat::Json).unwrap(),
+                )
+                .unwrap();
+                let positions: Vec<_> = [
+                    "name",
+                    "hydragen",
+                    "dependencies",
+                    "questions",
+                    "answers",
+                    "a-extra",
+                    "compatibility",
+                    "z-extra",
+                ]
+                .iter()
+                .map(|field| canonical.find(&format!("\n  \"{field}\":")).unwrap())
+                .collect();
+                assert!(
+                    positions.windows(2).all(|pair| pair[0] < pair[1]),
+                    "{canonical}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn nested_literal_compatibility_keys_survive_canonical_updates() {
+        let literal = json!({"compatibility":"literal data","hydragen":"not a requirement"});
+        let document = json!({
+            "name":"example",
+            "hydragen":compatibility::init_requirement().unwrap(),
+            "author":{"name":"A","compatibility":literal},
+            "questions":{"config":{
+                "type":"object",
+                "$defs":{"compatibility":{"type":"string"}},
+                "properties":{
+                    "compatibility":{"$ref":"#/$defs/compatibility"},
+                    "hydragen":{"type":"string"}
+                },
+                "required":["compatibility"],
+                "default":literal,
+                "const":literal
+            }},
+            "answers":{"example":{"config":literal}},
+            "custom":{"compatibility":literal}
+        });
+        for format in LayerManifestFormat::ALL {
+            let bytes = encode_document(&document, format).unwrap();
+            let loaded = parse_source(
+                Path::new(format.filename()),
+                format,
+                String::from_utf8(bytes).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(loaded.document, document);
+            let candidate = edit::append_dependencies(&loaded, &["../shared"]).unwrap();
+            let updated = parse_source(Path::new(format.filename()), format, candidate).unwrap();
+            let mut expected = document.clone();
+            expected["dependencies"] = json!(["../shared"]);
+            assert_eq!(updated.document, expected);
+            for field in ["author", "questions", "answers", "custom"] {
+                assert_eq!(updated.document[field], document[field]);
+            }
+        }
+    }
+
+    #[test]
+    fn unsupported_guard_precedes_unrelated_content_and_question_compilation() {
+        let path = Path::new("/diagnostic-only/layer.json");
+        for name in [
+            None,
+            Some(json!("Bad Name")),
+            Some(json!(42)),
+            Some(json!("example")),
+        ] {
+            let mut document = json!({
+                "hydragen": "=999999999999999999999999999999999.0.0",
+                "author": null,
+                "dependencies": false,
+                "questions": {"future": {"$ref":"https://unavailable.invalid/new-schema"}},
+            });
+            if let Some(name) = &name {
+                document["name"] = name.clone();
+            }
+            let error =
+                parse_source(path, LayerManifestFormat::Json, document.to_string()).unwrap_err();
+            let LayerManifestError::Compatibility {
+                path: actual,
+                name: actual_name,
+                source:
+                    CompatibilityError::Unsupported {
+                        requirement,
+                        running,
+                    },
+            } = error
+            else {
+                panic!("expected early compatibility mismatch, got {error:?}");
+            };
+            assert_eq!(actual, path);
+            assert_eq!(requirement, document["hydragen"].as_str().unwrap());
+            assert_eq!(running, compatibility::RUNNING_VERSION);
+            assert_eq!(
+                actual_name.as_deref(),
+                name.as_ref()
+                    .and_then(Value::as_str)
+                    .filter(|name| *name == "example")
+            );
+        }
+        // A supported declaration still receives complete validation.
+        let supported = json!({
+            "name":"example", "hydragen": compatibility::init_requirement().unwrap(),
+            "questions":{"invalid":{"type":42}}
+        });
+        assert!(matches!(
+            parse_source(path, LayerManifestFormat::Json, supported.to_string()),
+            Err(LayerManifestError::Metadata { .. })
+        ));
+    }
+
+    #[test]
+    fn content_only_validation_is_not_operational_eligibility() {
+        let document = json!({"name":"example","hydragen":"=99.0.0"});
+        validate_document(&document).unwrap();
+        assert!(matches!(
+            parse_source(
+                Path::new("layer.json"),
+                LayerManifestFormat::Json,
+                document.to_string()
+            ),
+            Err(LayerManifestError::Compatibility {
+                source: CompatibilityError::Unsupported { .. },
+                ..
+            })
+        ));
+        for document in [json!(null), json!([]), json!("layer")] {
+            assert!(matches!(
+                compatibility::check_document(&document),
+                Err(CompatibilityError::Schema(schema::Error::Content(ref violation)))
+                    if violation.kind == schema::ViolationKind::Type && violation.instance_path.is_empty()
+            ));
+        }
+        for text in [">=2.0.0 <1.0.0", ">=1.0.0 <1.0.0"] {
+            assert!(matches!(
+                schema::validate(&json!({"name":"example","hydragen":text})),
+                Err(schema::Error::Content(ref violation)) if violation.kind == schema::ViolationKind::CompatibilityBounds
+            ));
+            assert!(schema::validate_field("hydragen", text).is_err());
+        }
+    }
+
+    #[test]
+    fn loaded_declaration_and_canonical_update_keep_multiple_spaces_exactly() {
+        for format in LayerManifestFormat::ALL {
+            let document = json!({
+                "$schema":"not-retrieved",
+                "name":"example",
+                "author":{"name":"A","email":"a@example.invalid"},
+                "description":"Purpose",
+                "hydragen":">=0.1.0   <99.0.0",
+                "dependencies":[],
+                "questions":{},
+                "answers":{},
+                "z-extra":{"compatibility":"literal"}
+            });
+            let bytes = encode_document(&document, format).unwrap();
+            let source = String::from_utf8(bytes.clone()).unwrap();
+            let loaded = parse_source(Path::new(format.filename()), format, source).unwrap();
+            assert_eq!(loaded.compatibility, ">=0.1.0   <99.0.0");
+            assert_eq!(loaded.document, document);
+            let candidate = edit::append_dependencies(&loaded, &["../shared"]).unwrap();
+            let updated = parse_source(Path::new(format.filename()), format, candidate).unwrap();
+            assert_eq!(updated.compatibility, loaded.compatibility);
+            assert_eq!(updated.document["hydragen"], document["hydragen"]);
+            assert_eq!(encode_document(&loaded.document, format).unwrap(), bytes);
+            if format != LayerManifestFormat::Toml {
+                let fields = [
+                    "$schema",
+                    "name",
+                    "author",
+                    "description",
+                    "hydragen",
+                    "dependencies",
+                    "questions",
+                    "answers",
+                    "z-extra",
+                ];
+                let positions: Vec<_> = fields
+                    .iter()
+                    .map(|field| loaded.source.find(field).unwrap())
+                    .collect();
+                assert!(
+                    positions.windows(2).all(|pair| pair[0] < pair[1]),
+                    "{}",
+                    loaded.source
+                );
+            } else {
+                assert!(
+                    loaded.source.find("hydragen").unwrap()
+                        < loaded.source.find("[author]").unwrap()
+                );
+                assert!(
+                    loaded.source.find("dependencies").unwrap()
+                        < loaded.source.find("[author]").unwrap()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn library_init_generates_complete_supported_document_in_every_format() {
+        let metadata = Metadata {
+            name: "example".into(),
+            author: None,
+            description: None,
+        };
+        for format in LayerManifestFormat::ALL {
+            let bytes = encode_metadata(&metadata, format).unwrap();
+            let loaded = parse_source(
+                Path::new(format.filename()),
+                format,
+                String::from_utf8(bytes).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(loaded.metadata, metadata);
+            assert_eq!(
+                loaded.compatibility,
+                compatibility::init_requirement().unwrap()
+            );
+            assert_eq!(loaded.document.as_object().unwrap().len(), 2);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -459,7 +917,7 @@ mod coverage_contracts {
             .offline()
             .build(&definition)
             .unwrap();
-        let document = json!({"name": "app"});
+        let document = json!({"name": "app", "hydragen": "=0.1.0"});
         let rejection = validator.validate(&document).unwrap_err();
         let violation = schema::Violation::standard(rejection);
         assert_eq!(
@@ -513,7 +971,7 @@ mod coverage_contracts {
     fn extractor_refuses_author_shapes_that_cannot_fit_the_typed_view() {
         // Extraction is defensive, not another content acceptance policy:
         // normal loading rejects this document through the maintained schema.
-        let document = json!({"name": "app", "author": 42});
+        let document = json!({"name": "app", "hydragen": "=0.1.0", "author": 42});
         assert!(validate_document(&document).is_err());
         let error = extract_metadata(&document).unwrap_err();
         let MetadataError::Schema(schema::Error::Setup { message, detail }) = &error else {
@@ -543,7 +1001,11 @@ mod coverage_contracts {
         };
         assert!(decode.source().is_none());
 
-        let error = encode_document(&json!({"name": ""}), LayerManifestFormat::Yaml).unwrap_err();
+        let error = encode_document(
+            &json!({"name": "", "hydragen": "=0.1.0"}),
+            LayerManifestFormat::Yaml,
+        )
+        .unwrap_err();
         assert_eq!(error.to_string(), error.source().unwrap().to_string());
         assert!(error.source().unwrap().is::<MetadataError>());
         assert!(matches!(error, EncodeError::Metadata(_)));

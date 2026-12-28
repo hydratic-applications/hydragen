@@ -10,6 +10,11 @@
 //! permitting replacement while it is open. Some platforms restrict replacement
 //! with open handles. This module does not enumerate hard links or update aliases,
 //! and does not fall back to in-place mutation.
+//!
+//! This is policy-free I/O for prepared bytes, not a layer operation. Its caller
+//! owns content validation, running-version compatibility, and relationship/answer
+//! checks before invoking replacement. Guarded init and verified add enforce these
+//! checks at their operational boundaries.
 
 use std::error::Error;
 use std::fmt;

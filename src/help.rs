@@ -75,6 +75,10 @@ const INIT: &[Block] = &[
     Prose(
         "Format defaults to yaml (layer.yaml). --format selects only the newly created layer manifest, not read-time priority.",
     ),
+    Heading("Compatibility:"),
+    Prose(
+        "Init generates the 'hydragen' declaration of supported CLI versions from this executable's version, without another question or flag. See docs/layer-compatibility.md for deliberate support changes.",
+    ),
 ];
 
 const ADD: &[Block] = &[

@@ -16,6 +16,7 @@ In the source layer's `layer.yaml`:
 
 ```yaml
 name: shared-buttons
+hydragen: =0.1.0
 questions:
   button_variant:
     prompt: Which button variant should this project use?
@@ -37,6 +38,7 @@ After `hydragen add ../shared-buttons`, the consumer might have:
 
 ```yaml
 name: my-project
+hydragen: =0.1.0
 dependencies:
   - ../shared-buttons
 answers:
@@ -73,7 +75,10 @@ In contrast, `const` requires the answer to equal its value; it does not supply
 that value either.
 
 YAML/YML, JSON, JSONC, and TOML layer manifests use the same decoded content
-rules. Init does not generate question or answer placeholders.
+rules. These examples use this checkout's development declaration, `=0.1.0`;
+every source and consumer needs its own
+[compatibility declaration](layer-compatibility.md). Init generates compatibility,
+not question or answer placeholders.
 
 ## Two readable aliases
 
@@ -83,8 +88,9 @@ spellings occur at the same schema object, equal decoded values are accepted and
 different values fail with both locations. Standard keyword validity is checked
 by the JSON Schema engine, not by custom title or choice rules.
 
-Aliases are normalised only in an in-memory copy. Loading or adding a dependency
-does not rewrite authored schemas or their spelling. External JSON Schema tools
+Aliases are normalised only in an in-memory copy, not in stored question keys or
+values. Loading remains read-only; successful add may reformat the destination
+layer manifest without changing those keys or values. External JSON Schema tools
 need the canonical form to enforce `choices`; the alias itself is not a standard
 validation keyword. Unknown extension keywords do not become extra Hydragen
 aliases or validation rules.
@@ -161,9 +167,11 @@ bundled schema machinery.
 
 ## Guided collection and saved values
 
-Add verifies the current layer, existing direct dependencies, and the whole
-requested batch before collecting anything. It freezes the loaded source schemas
-for that invocation. Sources are deduplicated in first-appearance argument order;
+Add checks each loaded layer's declared support for the running CLI before
+compiling its source questions. It verifies the current layer, existing direct
+dependencies, and the whole requested batch before collecting anything.
+It freezes the loaded source schemas for that invocation. Sources are deduplicated
+in first-appearance argument order;
 questions use lexical identifier order and enum choices retain authored order.
 Existing but unrequested dependencies are checked, not questioned. The current
 layer's own questions and transitive dependencies are not collected.
@@ -339,5 +347,8 @@ and [design decisions](../openspec/changes/collect-direct-layer-answers/design.m
 The [canonical formatting design](../openspec/changes/pretty-layer-manifest-updates/design.md)
 supersedes that earlier change's insertion-only/source-layout promises, without
 changing question or answer semantics.
+The [compatibility specification](../openspec/changes/establish-layer-compatibility/specs/layer-compatibility/spec.md)
+adds the required support declaration and early version check; earlier examples
+without compatibility are not complete current layer manifests.
 Transitive aggregation, application/rendering, automatic defaults, answer
 changes/reset, update migrations, and secret handling are separate future work.

@@ -5,6 +5,75 @@ use crate::diagnostic_body::Diagnostic;
 use hydragen::diagnostic_text::display;
 use hydragen::layer_manifest::{MetadataError, schema};
 
+/// `path` is escaped by the path-aware caller; declaration/name/version remain data.
+pub(super) fn compatibility_diagnostic(
+    source: &hydragen::compatibility::Error,
+    name: Option<&str>,
+    path: &str,
+) -> Diagnostic {
+    use hydragen::compatibility::Error;
+    let mut model = match source {
+        Error::Unsupported {
+            requirement,
+            running,
+        } => {
+            let subject = name.map_or_else(
+                || "The layer".to_owned(),
+                |name| format!("Layer '{}'", display(name)),
+            );
+            let mut model = Diagnostic::new(format!(
+                "{subject} does not declare support for Hydragen {}.",
+                display(running)
+            ));
+            model.details.push(format!(
+                "Supported Hydragen versions: {}",
+                display(requirement)
+            ));
+            model.correction = Some("Use a Hydragen release allowed by this declaration, or review and test the layer before changing its 'hydragen' declaration.".into());
+            model
+        }
+        Error::Schema(schema::Error::Content(violation)) if matches!(&violation.kind, schema::ViolationKind::Required { property } if property == "hydragen") =>
+        {
+            let mut model = Diagnostic::new("Missing required 'hydragen' declaration.");
+            model.correction = Some("Ask the layer author to review and test supported Hydragen versions, then declare them in 'hydragen'. Copying today's init default does not establish support.".into());
+            model
+        }
+        Error::Schema(schema::Error::Content(violation))
+            if violation.instance_path == "/hydragen" =>
+        {
+            let mut model = Diagnostic::new(match violation.kind {
+                schema::ViolationKind::Type => "The 'hydragen' declaration must be a string.",
+                schema::ViolationKind::CompatibilityBounds => {
+                    "The 'hydragen' range is empty or reversed."
+                }
+                _ => "Invalid 'hydragen' declaration.",
+            });
+            schema_details(&schema::Error::Content(violation.clone()), &mut model);
+            model.correction = Some(match violation.kind {
+                schema::ViolationKind::Type => "Declare supported Hydragen versions as a string; 'hydragen' is required.".into(),
+                schema::ViolationKind::CompatibilityBounds => "Set the inclusive lower release bound below the exclusive upper release bound after reviewing the layer's supported versions.".into(),
+                _ => "Use '=VERSION' or '>=LOWER <UPPER' with complete SemVer versions, release-only bounds and ASCII spaces between range clauses; do not add surrounding whitespace. Review and test the layer's supported versions.".into(),
+            });
+            model
+        }
+        Error::Schema(error) => metadata_diagnostic(&MetadataError::from(error.clone()), path),
+    };
+    // Setup/root failures already retain the file through metadata composition.
+    if matches!(source, Error::Unsupported { .. })
+        || matches!(source, Error::Schema(schema::Error::Content(violation))
+            if violation.instance_path == "/hydragen"
+                || matches!(&violation.kind, schema::ViolationKind::Required { property } if property == "hydragen"))
+    {
+        model.details.insert(0, format!("Layer manifest: {path}"));
+        if !matches!(source, Error::Unsupported { .. })
+            && let Some(name) = name
+        {
+            model.details.push(format!("Layer: {}", display(name)));
+        }
+    }
+    model
+}
+
 pub(super) const DECLARED_REFERENCE_CORRECTION: &str = "Use an explicit local path beginning with ./ or ../, an absolute path, or a published reference with an exact version, such as '@scope/shared-config@1.2.3'.";
 
 /// `path` is already escaped presentation text, supplied by the path-aware adapter.
@@ -136,6 +205,7 @@ pub(super) fn schema_details(source: &schema::Error, model: &mut Diagnostic) {
                 schema::ViolationKind::Format { format } => format!("Provide a value in the required {} format at the reported field.", display(format)),
                 schema::ViolationKind::Required { property } => format!("Add the required '{}' property at the reported location.", display(property)),
                 schema::ViolationKind::Other => "Correct the value at the reported location using the schema constraint above.".into(),
+                schema::ViolationKind::CompatibilityBounds => "Set the inclusive lower supported Hydragen version bound below the exclusive upper bound.".into(),
                 schema::ViolationKind::QuestionDefinition(_) => unreachable!("handled above"),
             });
         }

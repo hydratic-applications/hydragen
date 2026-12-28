@@ -211,6 +211,7 @@ fn needs_origin_context(
             LayerManifestError::Io { path, .. }
             | LayerManifestError::NotRegular { path }
             | LayerManifestError::Decode { path, .. }
+            | LayerManifestError::Compatibility { path, .. }
             | LayerManifestError::Metadata { path, .. } => !observed_selection(path, failure),
         },
         (_, DependencyError::Io { path, .. }) => !reference(origin).is_some_and(|reference| {
@@ -463,6 +464,13 @@ fn layer_manifest(
     single: bool,
 ) -> Diagnostic {
     match error {
+        LayerManifestError::Compatibility { path, name, source } => {
+            super::content::compatibility_diagnostic(
+                source,
+                name.as_deref(),
+                &selected_path(path, origin, failure),
+            )
+        }
         LayerManifestError::Missing { directory } => {
             let path = directory_text(directory, origin);
             let summary = if !single {
@@ -1451,7 +1459,7 @@ mod tests {
         use hydragen::layer_manifest::{parse_source, validate_document};
         use serde_json::json;
 
-        let omitted = validate_document(&json!({"name": "app"})).unwrap();
+        let omitted = validate_document(&json!({"name": "app", "hydragen": "=0.1.0"})).unwrap();
         assert_eq!(omitted.author, None);
         assert_eq!(omitted.description, None);
         for (literal, value) in [
@@ -1461,19 +1469,22 @@ mod tests {
             ("[]", json!([])),
             ("{}", json!({})),
         ] {
-            assert!(validate_document(&json!({"name": "app", "extra": value})).is_ok());
+            assert!(
+                validate_document(&json!({"name": "app", "hydragen": "=0.1.0", "extra": value}))
+                    .is_ok()
+            );
             for field in ["name", "author", "description", "$schema"] {
                 for format in LayerManifestFormat::ALL {
                     if format == LayerManifestFormat::Toml && value.is_null() {
                         continue; // TOML has no null value.
                     }
-                    let mut document = json!({"name": "app"});
+                    let mut document = json!({"name": "app", "hydragen": "=0.1.0"});
                     document[field] = value.clone();
                     let source = if format == LayerManifestFormat::Toml {
                         if field == "name" {
-                            format!("name = {literal}\n")
+                            format!("name = {literal}\nhydragen = '=0.1.0'\n")
                         } else {
-                            format!("name = 'app'\n'{field}' = {literal}\n")
+                            format!("name = 'app'\nhydragen = '=0.1.0'\n'{field}' = {literal}\n")
                         }
                     } else {
                         document.to_string()
@@ -1717,15 +1728,26 @@ mod tests {
         use std::fs;
         for (contents, expected) in [
             ("[", "Could not decode yaml layer manifest"),
-            ("name: Uppercase\n", "Invalid layer manifest"),
+            (
+                "name: Uppercase\nhydragen: '=0.1.0'\n",
+                "Invalid layer manifest",
+            ),
         ] {
             let root = tempfile::tempdir().unwrap();
             let app = root.path().join("app");
             fs::create_dir(&app).unwrap();
-            fs::write(root.path().join("layer.yaml"), "name: parent\n").unwrap();
+            fs::write(
+                root.path().join("layer.yaml"),
+                "name: parent\nhydragen: '=0.1.0'\n",
+            )
+            .unwrap();
             let selected = app.join("layer.yaml");
             fs::write(&selected, contents).unwrap();
-            fs::write(app.join("layer.json"), r#"{"name":"fallback"}"#).unwrap();
+            fs::write(
+                app.join("layer.json"),
+                r#"{"name":"fallback","hydragen":"=0.1.0"}"#,
+            )
+            .unwrap();
             let errors =
                 hydragen::dependencies::prepare_add(&app, &["../unused".into()]).unwrap_err();
             assert_eq!(errors.errors.len(), 1);
@@ -1751,7 +1773,7 @@ mod tests {
         use std::fs;
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("layer.yaml");
-        let original = "name: app\ndependencies: [bare-name]\n";
+        let original = "name: app\nhydragen: '=0.1.0'\ndependencies: [bare-name]\n";
         fs::write(&path, original).unwrap();
         let errors =
             hydragen::dependencies::prepare_add(root.path(), &["../unused".into()]).unwrap_err();
@@ -1794,7 +1816,8 @@ mod tests {
             "@scope/shared-config@1.2.3",
             "@scope/shared-config@1.2.3-beta.1+build.02",
         ] {
-            let original = format!("name: app\ndependencies: ['{reference}']\n");
+            let original =
+                format!("name: app\nhydragen: '=0.1.0'\ndependencies: ['{reference}']\n");
             fs::write(&path, &original).unwrap();
             let plan = hydragen::dependencies::prepare_add(root.path(), &[]).unwrap();
             assert!(plan.is_noop());
@@ -1915,8 +1938,9 @@ mod tests {
             let dep = root.path().join("dep");
             fs::create_dir(&app).unwrap();
             fs::create_dir(&dep).unwrap();
-            fs::write(dep.join("layer.yaml"), "name: shared\n").unwrap();
-            let original = format!("name: app\ndependencies: [../dep, {second}]\n");
+            fs::write(dep.join("layer.yaml"), "name: shared\nhydragen: '=0.1.0'\n").unwrap();
+            let original =
+                format!("name: app\nhydragen: '=0.1.0'\ndependencies: [../dep, {second}]\n");
             fs::write(app.join("layer.yaml"), &original).unwrap();
             let errors = hydragen::dependencies::prepare_add(&app, &[]).unwrap_err();
             assert_eq!(errors.errors.len(), 1);
@@ -1974,9 +1998,13 @@ mod tests {
         for name in ["dep", "other", "third"] {
             let directory = root.path().join(name);
             fs::create_dir(&directory).unwrap();
-            fs::write(directory.join("layer.yaml"), "name: shared\n").unwrap();
+            fs::write(
+                directory.join("layer.yaml"),
+                "name: shared\nhydragen: '=0.1.0'\n",
+            )
+            .unwrap();
         }
-        let original = "name: app\ndependencies: [../dep, ../dep, ../other]\n";
+        let original = "name: app\nhydragen: '=0.1.0'\ndependencies: [../dep, ../dep, ../other]\n";
         fs::write(app.join("layer.yaml"), original).unwrap();
         let errors =
             hydragen::dependencies::prepare_add(&app, &["../third".into(), "../missing".into()])
@@ -2069,7 +2097,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("layer.yaml");
         for reference in [".", "app@1.2.3"] {
-            let original = format!("name: app\ndependencies: ['{reference}']\n");
+            let original =
+                format!("name: app\nhydragen: '=0.1.0'\ndependencies: ['{reference}']\n");
             fs::write(&path, &original).unwrap();
             let errors = hydragen::dependencies::prepare_add(root.path(), &[]).unwrap_err();
             assert_eq!(errors.errors.len(), 1);
@@ -2231,9 +2260,13 @@ mod tests {
         let dependency = root.path().join("dependency");
         fs::create_dir(&app).unwrap();
         fs::create_dir(&dependency).unwrap();
-        let original = "name: app\ndependencies: [../dependency]\n";
+        let original = "name: app\nhydragen: '=0.1.0'\ndependencies: [../dependency]\n";
         fs::write(app.join("layer.yaml"), original).unwrap();
-        fs::write(root.path().join("shared.yaml"), "name: shared\n").unwrap();
+        fs::write(
+            root.path().join("shared.yaml"),
+            "name: shared\nhydragen: '=0.1.0'\n",
+        )
+        .unwrap();
         symlink(
             root.path().join("shared.yaml"),
             dependency.join("layer.yaml"),
@@ -2262,5 +2295,69 @@ mod tests {
             fs::read_to_string(app.join("layer.yaml")).unwrap(),
             original
         );
+    }
+
+    #[test]
+    fn compatibility_failure_family_preserves_type_bounds_support_context_and_no_change_state() {
+        use hydragen::layer_manifest::parse_source;
+        use serde_json::json;
+
+        for (value, expected, recovery) in [
+            (
+                None,
+                "Missing required 'hydragen'",
+                "review and test supported Hydragen versions",
+            ),
+            (
+                Some(json!(42)),
+                "must be a string",
+                "'hydragen' is required",
+            ),
+            (
+                Some(json!("^1.2.3")),
+                "Invalid 'hydragen'",
+                "Use '=VERSION'",
+            ),
+            (
+                Some(json!(">=2.0.0 <1.0.0")),
+                "range is empty or reversed",
+                "lower release bound below",
+            ),
+            (
+                Some(json!("=99.0.0")),
+                "does not declare support for Hydragen",
+                "Use a Hydragen release allowed",
+            ),
+        ] {
+            let mut document = json!({"name":"example"});
+            if let Some(value) = value {
+                document["hydragen"] = value;
+            }
+            let error = parse_source(
+                Path::new("/work/source/layer.json"),
+                LayerManifestFormat::Json,
+                document.to_string(),
+            )
+            .unwrap_err();
+            let errors = failure(vec![(
+                argument(0, "../source"),
+                DependencyError::LayerManifest(Arc::new(error)),
+            )]);
+            let model = diagnostic(&errors, Path::new("/work/app"));
+            assert_family(&model);
+            let text = model.body();
+            assert!(text.contains(expected), "{text}");
+            assert!(text.contains(recovery), "{text}");
+            assert!(text.contains("/work/source/layer.json"), "{text}");
+            assert_eq!(text.matches("No files were changed.").count(), 1);
+            assert!(!text.contains("hydragen init"));
+            assert!(!text.contains("proven incompatible"));
+            assert!(!text.contains("force"));
+            if document["hydragen"] == "=99.0.0" {
+                assert!(text.contains("Layer 'example'"));
+                assert!(text.contains(hydragen::compatibility::RUNNING_VERSION));
+                assert!(text.contains("Supported Hydragen versions: =99.0.0"));
+            }
+        }
     }
 }

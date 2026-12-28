@@ -5,8 +5,9 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+use hydragen::layer_manifest::schema;
 use hydragen::{
-    LayerManifestError, LayerManifestFormat, LoadedLayerManifest, MetadataError, discover,
+    LayerManifestError, LayerManifestFormat, LoadedLayerManifest, compatibility, discover,
 };
 use serde_json::Value;
 
@@ -53,7 +54,8 @@ fn nested_source(kinds: &[Container], empty: bool) -> (String, Vec<usize>) {
 }
 
 fn manifest_source(kinds: &[Container], empty: bool) -> (String, usize) {
-    let prefix = "// containers include the root\n{\"name\":\"depth\",\n\"extra\":";
+    let prefix =
+        "// containers include the root\n{\"name\":\"depth\",\"hydragen\":\"=0.1.0\",\n\"extra\":";
     let (nested, openings) = nested_source(kinds, empty);
     let last_opening = prefix.len() + openings.last().unwrap();
     (format!("{prefix}{nested}}}\n"), last_opening)
@@ -202,14 +204,20 @@ fn jsonc_depth_invalid_roots_remain_rejected_with_stage_specific_attribution() {
     on_loader_stack(|| {
         for empty in [false, true] {
             let (text, _) = nested_source(&containers(512, 0), empty);
-            let LayerManifestError::Metadata {
+            let LayerManifestError::Compatibility {
                 path,
-                source: MetadataError::NotObject,
+                source: compatibility::Error::Schema(schema::Error::Content(violation)),
+                ..
             } = rejected(&text)
             else {
-                panic!("an in-budget array root must reach content validation");
+                panic!(
+                    "an in-budget array root must fail the early compatibility-envelope type check"
+                );
             };
             assert_eq!(path.file_name().unwrap(), "layer.jsonc");
+            assert_eq!(violation.instance_path, "");
+            assert_eq!(violation.keyword, "type");
+            assert_eq!(violation.kind, schema::ViolationKind::Type);
             let (text, openings) = nested_source(&containers(513, 0), empty);
             assert_depth_error(&text, *openings.last().unwrap());
         }
@@ -275,7 +283,7 @@ fn jsonc_depth_real_cli_add_uses_the_default_stack_at_512_and_rejects_513_withou
             fs::create_dir(&destination).unwrap();
             fs::create_dir(&source).unwrap();
             let destination_path = destination.join("layer.json");
-            let original_destination = b"{\"name\":\"app\"}\n";
+            let original_destination = b"{\"name\":\"app\",\"hydragen\":\"=0.1.0\"}\n";
             fs::write(&destination_path, original_destination).unwrap();
             let (text, _) = manifest_source(&containers(depth - 1, shape), empty);
             let source_path = source.join("layer.jsonc");
@@ -303,7 +311,7 @@ fn jsonc_depth_real_cli_add_uses_the_default_stack_at_512_and_rejects_513_withou
                     serde_json::from_slice(&fs::read(&destination_path).unwrap()).unwrap();
                 assert_eq!(
                     document,
-                    serde_json::json!({"name":"app","dependencies":["../source"]})
+                    serde_json::json!({"name":"app","hydragen":"=0.1.0","dependencies":["../source"]})
                 );
             } else {
                 // A normal usage failure is required, not a signal/abort or
@@ -357,7 +365,7 @@ fn jsonc_depth_real_cli_add_canonicalizes_deep_destinations_on_the_default_stack
             let (original_destination, _) = manifest_source(&kinds, empty);
             fs::write(&destination_path, &original_destination).unwrap();
             let source_path = source.join("layer.json");
-            let original_source = b"{\"name\":\"dependency\"}\n";
+            let original_source = b"{\"name\":\"dependency\",\"hydragen\":\"=0.1.0\"}\n";
             fs::write(&source_path, original_source).unwrap();
             let original_destination_entries = directory_entries(&destination);
             let original_source_entries = directory_entries(&source);

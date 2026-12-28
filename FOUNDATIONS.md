@@ -180,6 +180,19 @@ useful choice over existing approaches.
    dependency versions their layer uses and choose when to adopt improvements.
    Adopting an incompatible change may still require work in the dependent layer.
 
+   A layer must also make its supported Hydragen versions explicit. Unsupported
+   processing should stop before interpreting version-sensitive content or making
+   changes, rather than warn and continue. That declaration is a support commitment,
+   not proof that every layer composition is correct, and it cannot make older
+   binaries enforce a rule they never implemented.
+
+   Before final 1.0.0, Hydragen can change intentionally without preserving or
+   migrating historical development formats and behaviour. From final 1.0.0,
+   patch and minor releases must preserve supported public contracts, including
+   layer interpretation, persisted data, implemented behaviour, and documented
+   CLI automation. Breaking those contracts requires a deliberate major release;
+   a new major need not break existing layers or support every older major forever.
+
 5. **Efficiency — Save time and mental effort.** Where projects share needs, make
    consistent technology choices, configuration, and code easy to reuse. Familiar
    approaches should reduce relearning when switching projects or returning after
@@ -237,6 +250,17 @@ source of inherited content. The layer manifest uses one of five fixed filenames
 `layer.yaml`, `layer.yml`, `layer.toml`, `layer.json`, or `layer.jsonc`. Both root
 and dependent layers can serve as dependencies, and dependency chains have no
 fixed maximum depth.
+
+Every layer manifest also requires a
+**[compatibility declaration](GLOSSARY.md#layer-compatibility)** in the `hydragen`
+field, stating which Hydragen CLI versions the layer supports. This is separate
+from the layer's own release version or its dependency versions. Init supplies a
+conservative default from the running CLI version: exact for development or
+prerelease builds, or from a final stable release to the next major, exclusive.
+Authors can deliberately
+review and test broader support. Later compatible use keeps the declaration
+unchanged; simply using a newer CLI does not mean the layer needs its features.
+See [layer compatibility](docs/layer-compatibility.md) for syntax and maintenance.
 
 Hydragen uses layers both for content maintained primarily for reuse and for
 functioning projects. These are not separate kinds of layer: any layer can serve
@@ -734,6 +758,22 @@ consider whether it belongs in a layer reused as a dependency by several project
 or only in the current layer's contributions. Improvements made in the dependency
 can benefit the others. Project-specific needs must remain clear and supported;
 consistency should make work easier rather than impose unnecessary uniformity.
+
+Returning to a project may also mean using a different Hydragen version. In a
+hypothetical stable example, a layer created with 1.4.2 declares
+`>=1.4.2 <2.0.0`. Using 1.7.0 should not require editing that declaration or raise
+the minimum automatically. If the layer adopts a capability introduced in 1.7.0,
+its author should review and raise the minimum deliberately. A 2.0.0 CLI must
+refuse processing until the developer uses a supported version or reviews and
+tests a broader declaration; accepting extra fields is not enough to establish
+that their meaning is understood.
+
+During development, a layer created with 0.1.0 instead declares `=0.1.0` and may
+need manual review for a later development release. This avoids carrying abandoned
+development behaviour solely to keep old layers working. A declaration cannot
+retroactively protect use with an older binary that ignores it—for example, one
+that knows string authors but not newer object authors. Declared support and
+tested behaviour remain distinct.
 
 ### Supported variation without rewriting a layer
 
