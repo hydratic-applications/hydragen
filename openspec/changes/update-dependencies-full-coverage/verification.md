@@ -77,6 +77,34 @@ Local validation passed formatting, all 35 `add` integration tests on both
 compilers, all 58 coverage/workflow helper tests (including real diff-cover),
 and actionlint.
 
+### Complete Windows target inventory at `55f083e`
+
+The [full stable Windows run](https://github.com/hydratic-applications/hydragen/actions/runs/52209569036/job/161450057213)
+now reached every test target. Its remaining failures were in six targets:
+diagnostic fixture paths/base context, name-suggestion fixture setup with
+Windows-unrepresentable names, an inspection-error fixture assuming Unix's
+non-directory error, and two real-CLI JSONC depth tests.
+
+The JSONC failures are real CLI stack overflows at depth 512, not incorrect test
+expectations. `build.rs` now reserves an 8 MiB main stack for Windows CLI builds
+with MSVC/GNU, retaining the approved 512-container boundary and unchanged
+default-process tests. The reserve is not an eager physical-memory allocation.
+No parser or schema limit is relaxed and library consumers are not given a
+hidden worker thread.
+
+Diagnostic fixtures now construct native appended paths and explicitly account
+for conservative base context when Windows invocation/canonical spellings differ.
+Windows filesystem-name matrices use representable cases of the same failure
+families; Unix keeps its trailing-space, all-space and control-name cases, and
+pure input tests continue to cover those values. The inspection-error fixture
+uses an embedded NUL, rejected by both platforms, instead of assuming that
+inspection through a regular file must yield a non-NotFound error on Windows.
+
+Local validation passed all six affected integration targets on both compilers
+(115 tests per compiler), formatting, Windows-GNU all-targets checks on both
+compilers, and strict OpenSpec validation. Native linking and execution of the
+new Windows stack reservation still require the next hosted run.
+
 ## Pre-publication PR closeout status — 2026-12-28
 
 The implementation scope was frozen for handoff at this point. The dated sections

@@ -146,6 +146,16 @@ valid. Add boundary regressions for scalar/empty leaves, mixed object/array
 containers, expanded object nesting, and invalid roots, without increasing limits
 to make a fixture pass.
 
+Native Windows CI subsequently exposed stack exhaustion in the real CLI at
+the approved boundary. Reserve an 8 MiB main stack for the Windows CLI through
+target-specific linker options in `build.rs` (MSVC and GNU). This is a fixed
+virtual-address reservation; it does not eagerly allocate 8 MiB of physical
+memory, increase accepted nesting, or replace the CLI with a larger-stack test
+worker. The default Windows reservation is only 1 MiB; see Microsoft's
+[stack-allocation reference](https://learn.microsoft.com/en-us/cpp/build/reference/stack-stack-allocations).
+Keep the real CLI tests at 512/513 with no test-supplied stack override.
+Library consumers retain their own thread-stack policy.
+
 ### Replace exact-100% acceptance with meaningful tests and reviewed residuals
 
 The original one-time criterion required `C == N` with `N > 0`. After the first
