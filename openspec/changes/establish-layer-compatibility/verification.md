@@ -3,7 +3,7 @@
 This record is updated as checks complete. It is not release approval or evidence
 that a protected publishing workflow exists.
 
-## Latest-main integration: local validation passed
+## Latest-main integration: validated and published for review
 
 The user requested merging latest remote main into this branch before opening
 the PR. The independently validated local checkpoint is
@@ -95,9 +95,15 @@ are explicitly carried from the unchanged-input successful prefix above, not
 claimed as rerun in this final batch.
 
 Independent final evidence review approved the integrated result with no blocking
-findings and cleared the integration commit, push and PR creation. Earlier
-validation below establishes the pre-merge checkpoint only. Publication is the
-remaining step. Native Windows/Linux
+findings and cleared the integration commit, push and PR creation. The ordinary
+integration merge commit is `ea583b2`; unrelated `.DS_Store` and disposable files
+were excluded. The branch was pushed without force and
+[PR #27](https://github.com/hydratic-applications/hydragen/pull/27) was opened
+against main. The initial hosted snapshot on `ea583b2` shows stable, MSRV,
+native Windows and coverage jobs all in progress, with no conclusions yet.
+Results for later pushed heads must be checked separately; local completion
+does not assert hosted success. Earlier validation below
+establishes the pre-merge checkpoint only. Native Windows/Linux
 execution and actual coverage percentages require hosted evidence; local
 cross-compilation and policy tests do not establish those results.
 
