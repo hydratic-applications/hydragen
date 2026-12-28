@@ -86,6 +86,26 @@ design everything upfront.
       and [regression decision](changes/amend-local-add-review-findings/design.md#test-permitted-source-changes-independently).
       Canonical formatting replaces insertion editing, but still requires exact
       configuration-value checks and no writes on failed or lossy preparation.
+    - **Implemented direct-removal decision:** Add a prompt-free
+      `hydragen remove` batch command selecting declared names or exact stored
+      references. Remove declarations and their complete declaration-derived
+      answer groups together. Exact-reference selection needs no source access;
+      name lookup requires all direct local identities, including for
+      published-name requests, and rejects unavailable or ambiguous identities
+      with exact-reference recovery. The answer-key prerequisite and removal are
+      implemented and verified together in one branch, for one PR. Content
+      deletion and contribution reconciliation remain deferred. See the
+      [removal design](changes/remove-layer-dependencies/design.md#verify-only-what-selection-and-cleanup-require),
+      [cleanup decision](changes/remove-layer-dependencies/design.md#delete-declarations-and-complete-answer-groups-in-one-plan),
+      and [verification evidence and limits](changes/remove-layer-dependencies/verification.md).
+    - **Proposed guided-removal follow-up:** An eligible argument-free
+      `hydragen remove` would offer a native multi-select of direct stored
+      references, with nothing preselected, no source reads, and whole-group
+      answer cleanup. Explicit arguments remain prompt-free; bare automation
+      retains its pre-project-access usage failure. This deliberately changes the
+      initial always-prompt-free rule and is not implemented. See the
+      [route decision](changes/guide-dependency-removal/design.md#select-the-route-before-project-access)
+      and [selection design](changes/guide-dependency-removal/design.md#make-selection-deliberate-and-native).
 3. **Files and tool dependency.** Are shared files committed into a consumer's
    repository, or created or linked by Hydragen when needed? What project layout
    does this require? Can collaborators and continuous integration (CI) build,
@@ -154,8 +174,10 @@ design everything upfront.
      edits in its contributions rather than requiring users to author patches or
      deletion markers during ordinary editing. See
      [the layer model](../FOUNDATIONS.md#the-layer-model).
-     Commands and translation timing, handling shared-source improvements, stopping
-     sharing, and update behaviour remain open.
+      Commands and translation timing, handling shared-source improvements,
+      reconciling content and contributions after stopping a declared relationship,
+      and update behaviour remain open. The bounded declaration-and-answer removal
+      decision above does not resolve those content consequences.
 5. **Partially shared files.** How are shared dependencies, scripts, or settings
    combined with consumer-owned content in one file? How are conflicting choices
    resolved while preserving one [authoritative source](../GLOSSARY.md#authoritative-source)
@@ -552,9 +574,35 @@ design everything upfront.
       and secret handling remain future design work.
     - **Proposed single-layer answer shorthand:** When one verified, deduplicated
       layer is explicitly requested, accept its direct question/value object
-      alongside the existing layer-name-grouped input, for both inline JSON and
-      answer files. Multiple requests still require layer-name groups. Matching
-      layer keys keep grouped precedence, and stored answers remain grouped.
+      alongside grouped input, for both inline JSON and answer files. The proposal
+      predates declaration-derived answer keys: its name-keyed examples need
+      reconciliation with the answer-key decision below before implementation.
+      Its grouped-versus-unwrapped precedence remains part of that separate design;
+      this merge does not introduce shorthand at runtime.
       This follow-up is separate from help presentation and is not implemented.
       See the [request-count decision](changes/allow-unwrapped-single-layer-answers/design.md#count-effective-explicit-requests-after-verification)
       and [unambiguous layout rule](changes/allow-unwrapped-single-layer-answers/design.md#preserve-grouped-input-precedence-without-validation-retries).
+    - **Implemented answer-removal boundary:** Explicit removal
+      of a direct dependency deletes its complete saved answer group atomically
+      with its declaration. Re-adding does not recover those answers. Unrelated
+      groups are preserved; this is not an orphan-answer sweep or a general
+      answer-reset command. See the
+      [removal cleanup decision](changes/remove-layer-dependencies/design.md#delete-declarations-and-complete-answer-groups-in-one-plan).
+    - **Implemented answer-key decision:** Derive local answer keys from exact
+      stored paths and published keys from versionless names, including scopes.
+      Require saved groups to associate with declarations and reject duplicate
+      derived keys through offline document-local checks. Use the same keys on
+      all answer routes, preserving the original stored key on alias re-add.
+      This supersedes the implemented local-name-keyed storage direction above;
+      published upgrades still need their own answer-compatibility policy.
+      This is a breaking change requiring manual outer-key conversion in saved
+      and supplied maps, without automatic migration, fallback, merging, or
+      discarding values. A legacy local name that matches a published declaration
+      associates with that published dependency; its earlier intent cannot be
+      detected from the document. Extra saved question IDs within associated
+      groups remain preserved unless their dependency is explicitly removed.
+      Both the prerequisite and removal are verified as separate changes in the
+      same branch, for one PR. See the
+      [answer-key design](changes/associate-answers-with-dependency-references/design.md)
+      and [compatibility decision](changes/associate-answers-with-dependency-references/design.md#make-compatibility-explicit-rather-than-guessing-migration),
+      with [verification evidence and limits](changes/associate-answers-with-dependency-references/verification.md).
