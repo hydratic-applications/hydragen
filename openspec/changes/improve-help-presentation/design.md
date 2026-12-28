@@ -34,8 +34,9 @@ help/usage metadata, so changing global clap styles without protecting that
 boundary is unsafe.
 
 The relevant shared design questions are question 9's CLI/automation boundary and
-question 10's experience criteria. Resolve only help's presentation and review
-policy; agent interfaces and broader product success criteria remain open.
+question 10's experience criteria. Resolve help, shared output separation and
+trusted syntax presentation; agent interfaces and broader success criteria remain
+open.
 
 ## Goals / Non-Goals
 
@@ -56,13 +57,15 @@ policy; agent interfaces and broader product success criteria remain open.
 **Non-Goals:**
 
 - No logos, product/version banners, cliclack frames, status icons, prompts,
-  spinner, pager, extra blank opening line, or animated help.
-- No changes to flags, short-versus-long help semantics, version output,
-  shared diagnostic handling, input routes, filesystem operations, or schema
+  spinner, pager or animated help. Opening separation follows the shared
+  once-per-invocation terminal rule below, not a help-local prefix.
+- No changes to flags, short-versus-long help semantics, version text/classification,
+  diagnostic classification, input routes, filesystem operations, or schema
   validation. Removing the separate help subcommand is the deliberate
   compatibility change; its usage failures follow the existing error policy.
   A targeted user-facing `subcommand` → `command` wording correction is in scope,
-  without changing diagnostic classification or composition.
+  without changing diagnostic classification. Shared usage composition and
+  invocation spacing are deliberately refined below.
 - No new colour controls, user themes, new runtime dependency, or broad rewrite
   of unrelated CLI text. The selected root introduction, command summaries,
   concise supporting explanations, and documentation footer are in scope.
@@ -100,7 +103,7 @@ documentation with an operation.
 
 Replace only the root help description with:
 
-> A development system for shared code, configuration and project files
+> A development system for shared code, configuration and project files.
 
 Keep it as a short sentence in normal foreground before Usage, wrapping normally
 at narrow widths. This follows the foundations' product definition without
@@ -196,16 +199,20 @@ Preserve native per-command usage and requirements. For example, add still shows
 source. Init remains usable without input arguments. Root and command-specific
 help remain available through `-h` and `--help`.
 
-This is an explicit root-help layout refinement, not an argument-parser change.
+This is a displayed-usage refinement, not an argument-parser change. Root-level
+parser diagnostics use the same overview without acquiring the full help page
+or its documentation footer. Command-specific diagnostics retain their precise
+clap-derived inputs.
 Compose the suffix and hint through a root-only supported help template or
 native help presentation hook, retaining clap's generated usage component and
 command/option sections. Apply it to root `-h` and `--help` in both styled and
-plain output. Render `[ARGS]` with the other dimmed placeholders; keep the hint
+plain output. Share the root synopsis presentation with diagnostics. Render
+`[ARGS]` with the other dimmed placeholders; keep the help-page hint
 normal foreground and wrap it as prose.
 
 Do not declare a catch-all argument, insert `[ARGS]` into the command name or
 canonical parser usage, hand-maintain command-specific syntax, or append text by
-matching a finished help string. Keep parser-error usage and command-context
+matching a finished help string. Keep canonical parser usage and command-context
 recovery unchanged. If root help templates participate in trusted complete-help
 matching, use the same template in the plain help definition and styled variant
 so explicit-help and help-on-missing-input recognition remain consistent.
@@ -361,12 +368,13 @@ same words, whitespace, and layout at the same width after styling is removed.
 some CLIs but would create a new policy unlike Hydragen's other output. It is
 outside this increment; retain the conservative three-stream rule.
 
-### Keep clap's command definition authoritative and diagnostics plain
+### Keep clap's command definition authoritative and diagnostic evidence plain
 
-Keep the baseline command graph and error path plain. Apply help-specific styles
-only after clap classifies a request as `DisplayHelp`; do not recolour diagnostic
-strings or let help styles enter the usage-error catalog. Version and every
-other parser outcome continue through their existing branches.
+Keep the baseline command graph and context-recovery evidence plain. Apply styles
+only to trusted presentation data, not opaque diagnostic strings or user values.
+Help and parser diagnostics share neutral usage syntax presentation; version text
+remains unstyled. This supersedes the original help-only syntax-style boundary,
+not the canonical plain evidence or parser-outcome classifications.
 
 Build presentation-aware help from the same command definition, using clap's
 supported `Styles`, `StyledStr`, and native help rendering/wrapping APIs. A small
@@ -429,6 +437,42 @@ with external links. Deliberate content changes are the root usage overview and
 help hint, root description, action-focused command summaries, and concise
 supporting explanations; the documentation footer is additive.
 
+### Begin terminal output consistently across commands and outcomes
+
+Start an invocation's first visible output with exactly one blank line when all
+three standard streams are terminals and CI is disabled. Apply this equally to
+help, version, compact success/info/warnings/errors and guided flows, including
+`NO_COLOR`, `CLICOLOR=0`, `TERM=dumb` and `--non-interactive`. This is spacing,
+not decorative styling or permission to ask questions. Any redirected stream or
+enabled CI preserves existing output without a new leading line.
+
+One shared invocation-scoped delivery owner tracks whether output has begun.
+Emit the gap on the actual first output's channel; do not write a speculative
+stderr line before a stdout-only result. Warnings before a guided introduction,
+warning/result combinations and later errors must not restart the invocation's
+gap, including when output switches streams. Remove guided init/add's special
+leading-newline write rather than adding a second prefix. Do not add gaps between
+prompts, before every log, or inside stored values. A silent invocation remains
+silent. Keep write/reporting failure semantics and cleanup intact.
+
+### Reuse trusted usage syntax across help and diagnostics
+
+Create one maintained presentation from native command metadata. Help and
+root-level parser errors show `Usage: hydragen [OPTIONS] <COMMAND> [ARGS]`;
+command-specific errors retain their own required inputs. Use bold cyan Usage
+labels, bold command syntax and dim placeholders in eligible styled terminals,
+with the same neutral roles as help. Only the error headline is severity-red;
+ordinary supporting prose, paths, values and recovery remain normal foreground.
+
+Keep canonical clap usage separately for typed-origin and whole-document
+recognition. Do not substitute the display synopsis into that evidence, parse
+finished English, infer syntax from arbitrary strings, or inject user-authored
+ANSI. Unknown/opaque errors retain safe fallback; never invent a scoped command.
+Use native word-boundary wrapping with diagnostic indentation accounted for,
+intact long tokens, equivalent styled/plain layout, and no full-help/footer dump.
+These shared rules apply to future command definitions, not a special handler
+for `notreal` or a duplicated hard-coded root usage string.
+
 ### Verify visual quality separately from behavioural correctness
 
 Extend current help and parser tests, and reuse bounded pseudo-terminal support
@@ -464,10 +508,13 @@ internal parser terminology.
 
 The delta specs replace always-plain-help wording in three `cli-interaction`
 requirements and the `layer-initialization` help requirement. All unchanged
-clauses and scenarios are retained, including plain version output.
+clauses and scenarios are retained, including unstyled version text. Its terminal
+opening gap now follows the shared invocation rule; unchanged output bytes are
+not promised for all-terminal execution.
 
 During implementation, update both help/version references in `AGENTS.md` so they
-distinguish styled-when-eligible help from always-plain version output. Leave
+distinguish styled-when-eligible help from unstyled version text, with shared
+terminal opening separation for both. Leave
 historical archived artifacts unchanged. Record this as a proposed decision in
 the shared question list now; mark it implemented only after verification.
 
@@ -486,8 +533,9 @@ introduced.
 
 - **Dim text can become too faint** → Reserve dimming for secondary syntax;
   keep descriptions and safety guidance normal, and review terminal backgrounds.
-- **Help styling leaks into parser diagnostics** → Keep the plain parsing graph
-  and explicit-help rendering boundary separate; run diagnostic family regressions.
+- **Presentation corrupts diagnostic context** → Keep the plain parsing graph
+  and canonical recovery evidence separate from displayed usage; run diagnostic
+  family and escaping regressions.
 - **ANSI changes wrapping or example commands** → Render through native styled
   strings and compare stripped output at identical widths, including exact examples.
 - **Authored and generated sections drift apart visually** → Assign both the

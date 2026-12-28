@@ -1,7 +1,8 @@
 # Help presentation verification
 
-**Status:** Complete. Core and integrated reviews passed, all review findings
-are resolved, and post-hardening full-suite verification passed.
+**Status:** Complete, including the global terminal-spacing/shared-diagnostic-
+syntax refinement. The final current full suite passed 836 tests, 0 failed,
+1 existing ignored. Initial-implementation evidence is labelled separately.
 
 ## Environment and scope
 
@@ -15,7 +16,7 @@ are resolved, and post-hardening full-suite verification passed.
 - Answer parsing and layer-manifest operations are unchanged. Optional unwrapped
   single-layer answers are a separate proposal, not an implemented capability.
 
-## Core checks completed
+## Initial-implementation core evidence
 
 The core lane ran:
 
@@ -52,7 +53,7 @@ fallback, not newly enabled typed-conflict adaptation.
 Two author-discovery startup tests failed during an ordinary concurrent binary
 run, then passed in the complete serial rerun. Parallel stability is not claimed.
 
-## Integration and terminal checks
+## Initial-implementation integration and terminal evidence
 
 The integration lane completed the following admitted serial checks using
 `cargo +stable test --locked`:
@@ -132,7 +133,7 @@ Admitted post-hardening checks passed: 2 focused helper tests, all 13
 the owned shell; current scripts and timeout fixtures use shell builtins without
 descendants, not arbitrary process-tree supervision.
 
-### Full regression run
+### Initial-implementation full regression run
 
 Heavy-job ticket `4e4afdf0-32eb-468f-b658-e3473fdd4681` ran:
 
@@ -159,12 +160,91 @@ Final additional checks passed:
 No review blockers remain. All 26 help-change implementation/verification tasks
 are complete. The change remains unarchived.
 
+### Subsequent global presentation refinement
+
+The user approved shared opening separation across all terminal outcomes and
+shared usage syntax between help and parser errors. This deliberately replaces
+the earlier guided-only gap and help-only syntax-style boundaries. Six new tasks
+in section 5 track the refinement; all six are now complete.
+The reviewed plan keeps explicit invocation-scoped delivery state, first actual
+output channels and prefix-failure policies separate from colour eligibility.
+Canonical clap usage/context evidence remains plain and unchanged; only trusted
+displayed syntax is shared.
+
+Implementation review passed with no source blockers. The reviewer confirmed
+explicit shared state, claim-before-prefix failure handling, first actual
+channels, once-only warning combinations, independent spacing eligibility,
+canonical/displayed usage separation, native wrapping and safe opaque fallback.
+The bounded documentation findings about version text and displayed-syntax
+scope have been reconciled.
+
+Focused admitted serial results: **454 passed, 0 failed, 1 existing ignored**:
+325 binary tests, 14 interactive add, 72 interactive init, 2 interactive operation
+diagnostic, 13 interactive question, 13 interactive usage and 15 captured usage
+tests. The final redirected-help no-gap assertion was rerun and passed separately.
+The full serial suite passed under ticket
+`bf52a640-4d37-4de4-812b-50a04a4e6f8e` using:
+
+```sh
+env RUSTUP_TOOLCHAIN=stable cargo +stable test --locked -- --test-threads=1
+```
+
+Final result: **836 passed, 0 failed, 1 existing ignored**, across 33 successful
+result groups. The ignored test remains the existing child-only controlled
+terminal driver. This serial run verifies the new refinement and supersedes the
+earlier initial-implementation totals as the current full-suite evidence.
+
+Current-refinement evidence is under:
+
+```text
+/private/var/folders/p9/02qtjw2138dd0jbmmjb0k45r0000gp/T/opencode/hydragen-global-presentation-review
+```
+
+Reviewed split streams, ANSI/plain captures and guided frames at 40/80 columns
+for `opening-root-help`, `opening-root-error`, `opening-compact-success` and
+`opening-warning-{result,error,guided}` in styled and colour-disabled forms.
+Help/version/success first output is on stdout with stderr empty. Root/parser and
+operational errors start on stderr. A duplicate-layer warning starts on stderr;
+a later stdout result has no added prefix. A warning followed by guided add has
+no second opening gap. Root errors now display `[ARGS]` in both plain and styled
+forms; at 40 columns, the usage wraps natively with two-space supporting indent.
+Canonical clap usage/context evidence and command-specific source requirements
+are independently protected by unit and captured tests.
+
+Visual review used the actual captures and supplementary representative-palette
+HTML replays, not physical terminal profiles. The neutral cyan Usage label,
+bold command and dim placeholders match help and remain readable on representative
+dark/light backgrounds; ordinary recovery remains normal and only the error
+headline is red. One opening gap supplies consistent breathing room without
+extra introductions, banners or repeated gaps. Existing warning prose and
+recovery layout were not redesigned; native width-aware changes here concern
+trusted usage syntax. This improves beauty and scanability, a calmer experience,
+functional syntax accuracy and ease of moving between help and errors without
+changing parser behaviour or automation output.
+
+Formatting, explicit `cargo +stable build --locked` debug rebuild and final replay
+generation passed under ticket `765912fb-4dae-4979-8c01-3813c728493d`. Final
+images preserve the initial blank row (rather than HTML's default first-newline
+suppression), and the root-error/success visual checks were repeated. Strict
+validation of both changes and `git diff --check` passed.
+No review blockers or verification steps remain. All 32 tasks are complete and
+the local debug binary is rebuilt. Prior captures below describe the original
+help implementation.
+
+Subsequent punctuation refinement adds a full stop to the root introduction;
+command summaries and option descriptions remain unchanged. The debug binary
+was rebuilt and the focused binary/terminal help checks passed: 16 binary tests
+and 6 terminal/helper tests, 22 total, under heavy-job ticket
+`a727826c-160c-48db-bf86-50b045860a9a`. Strict OpenSpec validation and
+`git diff --check` passed. The full-suite totals above precede this punctuation-only
+refinement; a further full-suite run is not claimed.
+
 The ignored test is `interaction::author_tests::terminal_driver`, an existing
 child-only controlled author terminal driver, not a newly suppressed failure.
 Serial success does not claim resolution of the earlier concurrent
 author-discovery timing failures.
 
-## Wording and experience review
+## Initial-implementation wording and experience review
 
 ### First-time-reader wording review
 
@@ -172,7 +252,7 @@ The review compares the command list with both command pages, not only string
 assertions. Source and actual rendered-output reviews are complete.
 
 - Root previously said `Build projects from shared layers`. The new
-  `A development system for shared code, configuration and project files`
+  `A development system for shared code, configuration and project files.`
   introduces the product without promising that the prototype already builds
   projects. The README link offers more context without replacing offline help.
 - Init previously said `Initialise a layer in the current directory`. The new

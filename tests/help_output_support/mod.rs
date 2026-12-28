@@ -2,7 +2,7 @@
 
 pub const URL: &str = "https://github.com/hydratic-applications/hydragen#readme";
 pub const INTRODUCTION: &str =
-    "A development system for shared code, configuration and project files";
+    "A development system for shared code, configuration and project files.";
 pub const HINT: &str = "Run hydragen <COMMAND> --help for command-specific options and arguments.";
 
 pub fn words(text: &str) -> String {
@@ -11,6 +11,9 @@ pub fn words(text: &str) -> String {
 
 pub fn assert_help(text: &str, target: &str, width: u16) {
     assert!(!text.contains('\x1b'), "{text:?}");
+    // Terminal delivery may supply exactly one invocation opening; captured
+    // output supplies none. Payload/layout assertions cover the same help body.
+    let text = text.strip_prefix('\n').unwrap_or(text);
     assert!(!text.starts_with('\n'));
     assert!(text.ends_with(&format!("Documentation:\n  {URL}\n")));
     assert_eq!(text.matches("Documentation:").count(), 1);

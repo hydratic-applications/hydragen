@@ -233,6 +233,12 @@ impl<'a> Catalog<'a> {
     }
 }
 
+impl Entry<'_> {
+    pub fn syntax(&self) -> crate::help::UsageSyntax {
+        crate::help::UsageSyntax::new(self.command, self.path == "hydragen")
+    }
+}
+
 fn usage_tail<'a>(usage: &'a str, path: &str) -> Option<&'a str> {
     let rest = usage.strip_prefix("Usage: ")?.strip_prefix(path)?;
     // Current supported synopses are single-line, plain, ordinary command paths

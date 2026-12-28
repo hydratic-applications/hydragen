@@ -93,6 +93,146 @@ fn field(layer: &str, id: &str, title: Option<&str>) -> String {
     question_field(layer, id, title, "", false)
 }
 
+#[test]
+fn invocation_opening_uses_only_the_first_actual_channel_in_split_terminal_streams() {
+    for narrow in [false, true] {
+        for no_color in [false, true] {
+            for (label, arguments, success, stdout_first) in [
+                ("root-help", vec!["--help"], true, true),
+                ("init-help", vec!["init", "--help"], true, true),
+                ("add-help", vec!["add", "--help"], true, true),
+                ("version", vec!["--version"], true, true),
+                ("root-error", vec!["notreal"], false, false),
+                (
+                    "operation-error",
+                    vec!["init", "--name", "UPPER"],
+                    false,
+                    false,
+                ),
+                (
+                    "compact-success",
+                    vec!["add", "../rules", "--non-interactive"],
+                    true,
+                    true,
+                ),
+            ] {
+                let mut fixture = Fixture::new();
+                fixture.source("rules", json!({}));
+                let mut terminal = Session::spawn(
+                    &fixture.app,
+                    &arguments,
+                    Settings {
+                        narrow,
+                        no_color,
+                        require_terminals: true,
+                        ..Default::default()
+                    },
+                );
+                assert_eq!(terminal.finish().success(), success, "{label}");
+                let stdout = plain(&terminal.stdout);
+                let stderr = plain(&terminal.stderr);
+                let (first, unused) = if stdout_first {
+                    (&stdout, &stderr)
+                } else {
+                    (&stderr, &stdout)
+                };
+                assert!(
+                    first.starts_with('\n') && !first.starts_with("\n\n"),
+                    "{label}: {first:?}"
+                );
+                assert!(
+                    unused.is_empty(),
+                    "{label} leaked to unused stream: {unused:?}"
+                );
+                terminal.evidence(&format!(
+                    "opening-{label}-{}-{}",
+                    if narrow { 40 } else { 80 },
+                    if no_color { "plain" } else { "styled" }
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn warning_before_result_error_or_guided_intro_claims_the_only_invocation_gap() {
+    for narrow in [false, true] {
+        for no_color in [false, true] {
+            for outcome in ["result", "error", "guided"] {
+                let mut fixture = Fixture::new();
+                fixture.source(
+                    "rules",
+                    if outcome == "guided" {
+                        json!({"q": {"type":"string"}})
+                    } else {
+                        json!({})
+                    },
+                );
+                let source = fixture.root.path().join("rules");
+                let contents = fs::read(source.join("layer.json")).unwrap();
+                fs::write(
+                    source.join("layer.yaml"),
+                    if outcome == "error" {
+                        b"[".as_slice()
+                    } else {
+                        &contents
+                    },
+                )
+                .unwrap();
+                let mut terminal = Session::spawn(
+                    &fixture.app,
+                    &["add", "../rules"],
+                    Settings {
+                        narrow,
+                        no_color,
+                        require_terminals: true,
+                        ..Default::default()
+                    },
+                );
+                if outcome == "guided" {
+                    let question = field("rules", "q", None);
+                    terminal.frame(0, "◆", &question);
+                    terminal.edit(&question, "answer");
+                    terminal.send(b"\r");
+                }
+                assert_eq!(terminal.finish().success(), outcome != "error");
+                let stderr = plain(&terminal.stderr);
+                let stdout = plain(&terminal.stdout);
+                assert!(
+                    stderr.starts_with(if no_color {
+                        "\nWarning:"
+                    } else {
+                        "\n▲ Warning:"
+                    }),
+                    "{stderr:?}"
+                );
+                assert!(!stderr.starts_with("\n\n"));
+                assert!(
+                    !stdout.starts_with('\n'),
+                    "warning already claimed opening: {stdout:?}"
+                );
+                if outcome == "result" {
+                    assert!(stdout.contains("Added rules to app."));
+                } else {
+                    assert!(stdout.is_empty());
+                }
+                if outcome == "guided" {
+                    assert!(stderr.contains("Add rules to app"));
+                    assert!(!stderr.contains("\n\n●  Add"));
+                    assert!(!stderr.contains("\n\n•  Add"));
+                } else if outcome == "error" {
+                    assert!(stderr.contains("Error:"));
+                }
+                terminal.evidence(&format!(
+                    "opening-warning-{outcome}-{}-{}",
+                    if narrow { 40 } else { 80 },
+                    if no_color { "plain" } else { "styled" }
+                ));
+            }
+        }
+    }
+}
+
 fn question_field(
     layer: &str,
     id: &str,
@@ -208,7 +348,7 @@ fn eligible_terminal_answer_files_never_open_sessions_for_complete_or_rejected_i
                 assert!(terminal.stderr.is_empty());
                 assert_eq!(
                     plain(&terminal.stdout),
-                    "✓ Added rules to app.\n\nAnswers saved (1)\n  rules\n"
+                    "\n✓ Added rules to app.\n\nAnswers saved (1)\n  rules\n"
                 );
                 assert_eq!(
                     fixture.stored()["answers"]["rules"],
@@ -402,7 +542,7 @@ fn native_controls_preserve_typed_values_retry_constraints_and_follow_frozen_req
     assert!(terminal.finish().success());
     terminal.assert_compact();
     assert!(terminal.stderr.is_empty());
-    assert!(plain(&terminal.stdout).starts_with("ℹ No changes needed"));
+    assert!(plain(&terminal.stdout).starts_with("\nℹ No changes needed"));
     terminal.evidence("native-rerun-noop");
 }
 

@@ -1,7 +1,7 @@
 //! Compact CLI composition, after adapters have escaped every untrusted leaf.
 //!
 //! Strings here are presentation text, not raw errors or paths. Do not escape a
-//! completed body: its line breaks are intentional. This module does no I/O.
+//! completed body: its line breaks are intentional. This module does no delivery.
 
 use crate::presentation::{Presentation, Severity};
 
@@ -12,6 +12,7 @@ pub(crate) struct Diagnostic {
     pub correction: Option<String>,
     pub groups: Vec<SourceGroup>,
     pub usage: Option<String>,
+    pub syntax: Option<crate::help::UsageSyntax>,
     pub example: Option<&'static str>,
     pub help: Option<String>,
     /// Supplied by the operation's control flow, never inferred from its cause.
@@ -44,6 +45,10 @@ impl Diagnostic {
     /// No status prefix, base indentation, or trailing newline. Existing compact
     /// delivery can pass this to Presentation just as it passes other bodies.
     pub fn body(&self) -> String {
+        self.compose(None)
+    }
+
+    fn compose(&self, presentation: Option<Presentation>) -> String {
         let mut blocks = vec![self.summary.clone()];
         let lines = supporting_lines(&self.details, self.correction.as_deref());
         if !lines.is_empty() {
@@ -59,7 +64,12 @@ impl Diagnostic {
             blocks.push(lines.join("\n"));
         }
         if let Some(usage) = &self.usage {
-            let mut block = usage.clone();
+            let mut block = match (presentation, &self.syntax) {
+                (Some(presentation), Some(syntax)) => {
+                    syntax.render(presentation.decorated, crate::help::diagnostic_width())
+                }
+                _ => usage.clone(),
+            };
             if let Some(example) = self.example {
                 block.push_str(&format!("\nExample: {example}"));
             }
@@ -77,7 +87,7 @@ impl Diagnostic {
     pub fn render(&self, presentation: Presentation) -> String {
         format!(
             "{}\n",
-            presentation.diagnostic(Severity::Error, &self.body())
+            presentation.diagnostic(Severity::Error, &self.compose(Some(presentation)))
         )
     }
 }

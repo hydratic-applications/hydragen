@@ -28,18 +28,33 @@ fn assert_no_session(text: &str) {
 fn assert_styled_failure(output: &Output) {
     assert_eq!(output.status.exit_code(), 2, "{}", output.plain());
     let plain = output.plain();
-    assert!(plain.starts_with("✕ Error:"), "{plain:?}");
+    assert!(plain.starts_with("\n✕ Error:"), "{plain:?}");
     assert_eq!(plain.matches("✕ Error:").count(), 1);
     assert!(
-        output.raw.lines().next().unwrap().contains("\x1b[31m"),
+        output.raw.lines().nth(1).unwrap().contains("\x1b[31m"),
         "{:?}",
         output.raw
     );
-    for line in output.raw.lines().skip(1) {
-        assert!(
-            !line.contains('\x1b'),
-            "supporting text is styled: {line:?}"
-        );
+    let mut usage = false;
+    for line in output.raw.lines().skip(2) {
+        let plain = console::strip_ansi_codes(line);
+        if plain.trim_start().starts_with("Usage:") {
+            usage = true;
+        }
+        if plain.trim().is_empty() || plain.trim_start().starts_with("Example:") {
+            usage = false;
+        }
+        if usage {
+            assert!(
+                !line.contains("\x1b[31m"),
+                "severity leaked into syntax: {line:?}"
+            );
+        } else {
+            assert!(
+                !line.contains('\x1b'),
+                "ordinary supporting text is styled: {line:?}"
+            );
+        }
     }
     assert_no_session(&plain);
     assert_body(&plain, None);
@@ -73,9 +88,23 @@ fn parser_error_families_share_body_policy_and_plain_styled_content_at_review_wi
             plain.evidence(&format!("usage-{}-{width}-plain", case.label));
             assert_eq!(plain.status.exit_code(), 2);
             assert!(!plain.raw.contains('\x1b'));
+            let body = plain.plain();
+            let usage = body
+                .split("\n\n")
+                .find(|block| block.trim_start().starts_with("Usage:"))
+                .unwrap();
+            for line in usage
+                .lines()
+                .take_while(|line| !line.trim_start().starts_with("Example:"))
+            {
+                assert!(
+                    console::measure_text_width(line) <= usize::from(width.min(100)),
+                    "usage must include its diagnostic indent in wrapping: {line:?}"
+                );
+            }
             assert_case(&plain.plain(), case);
             assert_eq!(
-                output.plain().strip_prefix("✕ ").unwrap(),
+                output.plain().replacen("\n✕ ", "\n", 1),
                 plain.plain(),
                 "decoration changed body content: {}",
                 case.label
@@ -129,7 +158,11 @@ fn shared_colour_gates_win_over_both_force_variables_for_every_command() {
             output.evidence(&format!("usage-{label}-beats-force-{command}"));
             assert_eq!(output.status.exit_code(), 2);
             assert!(!output.raw.contains('\x1b'), "{label}: {:?}", output.raw);
-            assert!(output.plain().starts_with("Error:"));
+            assert!(
+                output
+                    .plain()
+                    .starts_with(if label == "ci" { "Error:" } else { "\nError:" })
+            );
             assert!(!output.plain().contains('✕'));
             assert_no_session(&output.plain());
             assert_body(&output.plain(), None);
@@ -259,7 +292,7 @@ fn explicit_help_and_version_keep_streams_and_widths_in_hostile_layer_state() {
             eligible.evidence(&format!("help-{target}-{form}-{width}-styled"));
             assert!(eligible.status.success());
             assert_styled(&eligible.raw, target);
-            assert_eq!(eligible.plain(), plain);
+            assert_eq!(eligible.plain(), format!("\n{plain}"));
             let disabled = run(
                 directory.path(),
                 &arguments,
@@ -272,7 +305,7 @@ fn explicit_help_and_version_keep_streams_and_widths_in_hostile_layer_state() {
             disabled.evidence(&format!("help-{target}-{form}-{width}-plain"));
             assert!(disabled.status.success());
             assert!(!disabled.raw.contains('\x1b'));
-            assert_eq!(disabled.plain(), plain);
+            assert_eq!(disabled.plain(), format!("\n{plain}"));
             assert_eq!(state(directory.path()), before);
         }
         for arguments in [
@@ -289,7 +322,7 @@ fn explicit_help_and_version_keep_streams_and_widths_in_hostile_layer_state() {
                 },
             );
             assert!(output.status.success());
-            assert_eq!(output.plain(), format!("{}\n", env!("CARGO_PKG_VERSION")));
+            assert_eq!(output.plain(), format!("\n{}\n", env!("CARGO_PKG_VERSION")));
             assert!(!output.raw.contains('\x1b'));
             assert_eq!(state(directory.path()), before);
         }
@@ -363,7 +396,7 @@ fn help_caps_at_100_and_unknown_width_matches_the_same_native_layout() {
             // unavailable, not mocked by a width environment variable.
             assert_eq!(
                 unknown_width_help(directory.path(), &arguments),
-                reference.plain()
+                reference.plain().strip_prefix('\n').unwrap()
             );
             assert_help(&reference.plain(), target, 100);
         }
@@ -443,6 +476,12 @@ fn help_obeys_every_shared_colour_gate_and_force_precedence() {
                 );
                 assert!(output.status.success());
                 assert!(!output.raw.contains('\x1b'), "{label}: {:?}", output.raw);
+                assert_eq!(
+                    output.plain().starts_with('\n'),
+                    !label.starts_with("ci-"),
+                    "{label}: {:?}",
+                    output.plain()
+                );
                 assert_help(&output.plain(), target, 80);
                 output.evidence(&format!(
                     "help-{target}-{}-80-gate-{label}-plain",
@@ -528,6 +567,10 @@ fn help_is_plain_stdout_with_every_mixed_redirected_stream_mask() {
                 assert!(output.status.success());
                 let file = fs::read_to_string(&capture).unwrap_or_default();
                 let combined = format!("{}{file}", output.raw).replace('\r', "");
+                assert!(
+                    !combined.starts_with('\n'),
+                    "redirected invocation added an opening gap: {streams}: {combined:?}"
+                );
                 // Help measures stdout. Redirecting it removes detectable width
                 // even while another standard stream still has an 80-column PTY.
                 let stdout_redirected = streams.split(',').any(|stream| stream == "stdout");

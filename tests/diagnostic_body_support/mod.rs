@@ -11,6 +11,8 @@ pub fn assert_warning(text: &str) -> Vec<Vec<&str>> {
 }
 
 fn assert_status<'a>(text: &'a str, icon: &str, label: &str) -> Vec<Vec<&'a str>> {
+    let text = text.strip_prefix('\n').unwrap_or(text);
+    assert!(!text.starts_with('\n'), "repeated invocation gap: {text:?}");
     assert!(text.ends_with('\n'), "missing final newline: {text:?}");
     assert!(
         text.chars().all(|ch| !ch.is_control() || ch == '\n'),
@@ -90,6 +92,7 @@ fn assert_status<'a>(text: &'a str, icon: &str, label: &str) -> Vec<Vec<&'a str>
 
 #[allow(dead_code)]
 pub fn assert_verification(text: &str, failures: usize, labels: &[&str]) {
+    let text = text.strip_prefix('\n').unwrap_or(text);
     let blocks = assert_compact(text);
     assert_eq!(text.matches("No files were changed.").count(), 1, "{text}");
     assert_eq!(

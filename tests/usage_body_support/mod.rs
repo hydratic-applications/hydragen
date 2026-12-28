@@ -21,7 +21,7 @@ impl Scope {
 
     pub fn usage(self) -> &'static str {
         match self {
-            Self::Root => "Usage: hydragen [OPTIONS] <COMMAND>",
+            Self::Root => "Usage: hydragen [OPTIONS] <COMMAND> [ARGS]",
             Self::Init => "Usage: hydragen init [OPTIONS]",
             Self::Add => "Usage: hydragen add [OPTIONS] <SOURCE>...",
         }
@@ -187,6 +187,7 @@ pub const CASES: &[Case] = &[
 /// Accept a normalised LF transcript, with or without the decorative cross.
 /// This checks the grammar itself, not a separate snapshot for every error kind.
 pub fn assert_body(text: &str, expected_scope: Option<Scope>) {
+    let text = text.strip_prefix('\n').unwrap_or(text);
     let blocks = diagnostic_body_support::assert_compact(text);
     let lines = text.lines().collect::<Vec<_>>();
     for line in &lines[1..] {
@@ -216,16 +217,13 @@ pub fn assert_body(text: &str, expected_scope: Option<Scope>) {
         usage_block[0].starts_with("  Usage: "),
         "usage is not the penultimate block: {text:?}"
     );
-    assert!(
-        matches!(usage_block.len(), 1 | 2),
-        "usage/example grouping: {text:?}"
-    );
-    if usage_block.len() == 2 {
-        assert!(
-            usage_block[1].starts_with("  Example: hydragen "),
-            "example must directly follow usage: {text:?}"
-        );
-    }
+    let usage_lines = usage_block
+        .iter()
+        .take_while(|line| !line.starts_with("  Example:"))
+        .copied()
+        .collect::<Vec<_>>();
+    let example_lines = &usage_block[usage_lines.len()..];
+    assert!(example_lines.len() <= 1, "usage/example grouping: {text:?}");
     assert_eq!(
         lines
             .iter()
@@ -272,18 +270,22 @@ pub fn assert_body(text: &str, expected_scope: Option<Scope>) {
         assert_eq!(scope, expected_scope, "wrong help command: {text:?}");
     }
     assert_eq!(
-        usage_block[0],
-        format!("  {}", scope.usage()),
+        usage_lines
+            .join(" ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+        scope.usage(),
         "usage and help must share canonical command context: {text:?}"
     );
-    if usage_block.len() == 2 {
+    if let Some(example) = example_lines.first() {
         assert_ne!(
             scope,
             Scope::Root,
             "root errors have no verified scoped example: {text:?}"
         );
         assert!(
-            usage_block[1].starts_with(&format!("  Example: {} ", scope.command())),
+            example.starts_with(&format!("  Example: {} ", scope.command())),
             "example belongs to a different command: {text:?}"
         );
     }
@@ -295,7 +297,6 @@ pub fn assert_body(text: &str, expected_scope: Option<Scope>) {
         "A development system for shared code",
         "Documentation:",
         "https://github.com/hydratic-applications/hydragen#readme",
-        "[ARGS]",
         "Context: InvalidArg",
         "Context: Usage",
     ] {
@@ -307,6 +308,7 @@ pub fn assert_body(text: &str, expected_scope: Option<Scope>) {
 }
 
 pub fn assert_case(text: &str, case: &Case) {
+    let text = text.strip_prefix('\n').unwrap_or(text);
     assert_body(text, Some(case.scope));
     for fact in case.facts {
         assert!(

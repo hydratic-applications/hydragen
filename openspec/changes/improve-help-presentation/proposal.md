@@ -19,8 +19,14 @@ concepts before learning that `add` adds layers to the current layer.
   normal-foreground explanations, and dimmed secondary syntax annotations.
 - Apply that hierarchy to the authored example and guidance sections as well as
   clap-generated usage, commands, arguments, and options.
+- Begin every invocation's human terminal output with one blank line, shared
+  across commands, outcomes and output streams. Keep captured/redirected and CI
+  output unchanged; spacing is independent of colour and basic-terminal settings.
+- Reuse the same usage presentation in help and parser errors: include `[ARGS]`
+  in root-level usage, retain precise command-specific inputs, and share neutral
+  syntax styling and native wrapping without altering canonical parser metadata.
 - Replace the root introduction with “A development system for shared code,
-  configuration and project files”.
+  configuration and project files.”
 - Show `Usage: hydragen [OPTIONS] <COMMAND> [ARGS]` in root help, followed by
   `Run hydragen <COMMAND> --help for command-specific options and arguments.`
   Keep each command's precise usage generated from clap's argument definitions.
@@ -55,7 +61,7 @@ concepts before learning that `add` adds layers to the current layer.
   Keep all help content available in plain output, with the same useful spacing,
   indentation, and width-aware wrapping.
 - Explicitly replace the existing always-plain-help policy, while preserving
-  plain version output, successful help on stdout, parser-error presentation,
+  unstyled version text, successful help on stdout, parser-error classification,
   parse-before-operation safety, and the absence of logos or session frames.
 - Verify supported help forms, plain/styled equivalence, representative widths,
   and visual consistency through tests and actual terminal review.
@@ -72,8 +78,8 @@ None.
   discoverable command arguments, clear command and option explanations,
   future-authoring guidance, documentation footers, plain fallbacks, and
   visual/wording review. Remove the redundant help subcommand and revise the
-  always-plain-help policy without changing version, shared parser-error handling,
-  or operational interaction behaviour.
+  always-plain-help policy. Extend shared first-output spacing and syntax
+  presentation without changing parsing, streams, statuses or input behaviour.
 - `layer-initialization`: Replace the always-plain clause in the help contract
   with the shared help presentation policy while preserving content, wrapping,
   outcomes, and filesystem safety.

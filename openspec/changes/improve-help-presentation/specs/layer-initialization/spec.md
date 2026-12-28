@@ -13,8 +13,9 @@ or prompt frame. Prompts, warnings, and errors MUST use standard error.
 Operational terminal feedback MUST use a green checkmark (`✓`) for success,
 a yellow triangle (`▲`) with `Warning:` for warnings, and a red cross (`✕`) with
 `Error:` for failures where styling is enabled. The success filename MUST be bold.
-Only diagnostic headlines MUST receive severity colouring; supporting details
-and recovery guidance MUST remain readable in the normal foreground.
+Only diagnostic headlines MUST receive severity colouring; trusted syntax may
+use the shared neutral syntax palette. Supporting prose, details and recovery
+guidance MUST remain readable in the normal foreground.
 
 Output styling MUST be independent of input mode. Flag-only output to an eligible
 terminal MUST use compact styled feedback without starting guided input.
@@ -34,6 +35,12 @@ exit with a nonzero status and actionable diagnostics on standard error, without
 claiming success. A duplicate warning alone MUST NOT cause failure. Top-level and
 init help and version output MUST remain available without writing project files,
 requiring metadata, discovering layer manifests, or opening a prompt session.
+
+All init output MUST follow the shared invocation-opening rule: one blank before
+the first actual output when all streams are terminals and CI is disabled,
+independent of styling, and no added gap for captured/redirected or CI output.
+Warnings, completion and guided introductions MUST share the same invocation
+state without duplicate opening gaps or changed output channels.
 
 Root and init help MUST adapt ordinary explanatory prose and option descriptions
 to the detected terminal width, using word-boundary wrapping and readable

@@ -250,6 +250,7 @@ impl Default for TerminalSettings {
 // Keep stdout and stderr on distinct terminals so stream assertions exercise
 // actual cliclack output rather than relying on a combined terminal transcript.
 struct Session {
+    opening_gap: bool,
     identity: IdentityFixture,
     _terminal_session: MutexGuard<'static, ()>,
     child: Box<dyn Child + Send + Sync>,
@@ -418,6 +419,10 @@ esac",
         let child = terminal.slave.spawn_command(command).unwrap();
         drop(terminal.slave);
         Self {
+            opening_gap: redirect.is_none()
+                && ci.is_none_or(|value| {
+                    value.is_empty() || value == "0" || value.eq_ignore_ascii_case("false")
+                }),
             identity,
             _terminal_session: terminal_session,
             child,
@@ -952,13 +957,14 @@ esac",
             format.filename()
         );
         let text = visible_text(&self.stdout);
+        let expected = if styled {
+            format!("✓ {expected}")
+        } else {
+            expected
+        };
         assert_eq!(
             text,
-            if styled {
-                format!("✓ {expected}")
-            } else {
-                expected
-            }
+            format!("{}{expected}", if self.opening_gap { "\r\n" } else { "" })
         );
         if styled {
             assert_style(&self.stdout, "✓", |style| style.foreground == Some(32));
@@ -2809,16 +2815,28 @@ fn terminal_version_stays_plain_and_argument_errors_use_shared_style_without_wri
                 assert!(session.stderr.is_empty());
                 assert_eq!(
                     visible_text(&session.stdout),
-                    format!("{}\r\n", env!("CARGO_PKG_VERSION"))
+                    format!("\r\n{}\r\n", env!("CARGO_PKG_VERSION"))
                 );
             } else {
                 assert_eq!(status.exit_code(), 2);
                 assert!(session.stdout.is_empty());
                 let stderr = String::from_utf8_lossy(&session.stderr);
                 assert!(stderr.contains("\x1b[31m"), "{stderr:?}");
-                assert!(visible_text(&session.stderr).starts_with("✕ Error:"));
-                for line in stderr.lines().skip(1) {
-                    assert!(!line.contains('\x1b'), "{line:?}");
+                assert!(visible_text(&session.stderr).starts_with("\r\n✕ Error:"));
+                let mut syntax = false;
+                for line in stderr.lines().skip(2) {
+                    let plain = console::strip_ansi_codes(line);
+                    if plain.trim_start().starts_with("Usage:") {
+                        syntax = true;
+                    }
+                    if plain.trim().is_empty() || plain.trim_start().starts_with("Example:") {
+                        syntax = false;
+                    }
+                    if syntax {
+                        assert!(!line.contains("\x1b[31m"), "{line:?}");
+                    } else {
+                        assert!(!line.contains('\x1b'), "{line:?}");
+                    }
                 }
                 assert!(visible_text(&session.stderr).contains("help"));
             }

@@ -654,6 +654,14 @@ The general usage overview should also make command-specific options and
 arguments discoverable and show how to find their details, rather than leave
 readers to assume that selecting a command is the whole invocation.
 
+That understanding should carry between help and errors. A developer seeing
+`hydragen --help` advertise command-specific arguments should not get a different
+root overview after `hydragen notreal`. Likewise, switching from a guided command
+to help or an error should not make output crowd the shell command when the
+guided flow provides breathing room. Shared syntax and consistent opening
+separation reduce these small surprises without adding decoration or changing
+machine-readable output.
+
 One developer changes a shared configuration without AI tools. Another uses their
 own AI assistant for help and later delegates an update to an agent. Both need to
 find the same dependency and selected version, understand local contributions,

@@ -35,6 +35,34 @@ apply to every style.
 
 ## Shared body structure
 
+### Opening separation and syntax
+
+In an invocation with all three standard streams connected to terminals and CI
+disabled, start the first actual output with one blank line. This is shared
+across help, version, results, warnings, errors and guided flows, independent of
+colour or basic-terminal settings. Any redirected stream or enabled CI keeps
+output unchanged without the new opening line.
+
+Emit the opening gap on the first output's existing channel, once for the whole
+invocation. A warning followed by a result, another error or a guided session
+must not start another gap. Stdout-only outcomes must leave stderr empty.
+Preserve completion flushing and truthful write-state reporting if prefix or
+message delivery fails; a failed first attempt must not trigger another prefix.
+
+Use the same trusted syntax presentation as help. Root-level parser errors show
+`Usage: hydragen [OPTIONS] <COMMAND> [ARGS]`; command-specific errors retain their
+precise inputs. In styled output, Usage labels are bold cyan, commands bold and
+placeholders dim. Only the error headline is severity-red. Ordinary details,
+paths, values and recovery prose stay in the normal foreground.
+
+Derive displayed syntax from native command metadata, separately from the plain
+canonical usage used to recognize command context. Never reconstruct syntax by
+interpreting finished English or arbitrary ANSI. Preserve safe unknown/opaque
+fallback and keep errors concise, without a full help page or documentation
+footer. Wrap natively with the supporting indentation accounted for.
+
+### Relevant blocks
+
 For compact errors, compose useful blocks in this order, omitting those the
 failure does not need. Neutral one-shot messages may need only a headline:
 
@@ -68,10 +96,12 @@ use command choices, not a full-help body.
 
 ## Examples
 
-These terminal transcripts show the approved structure without embedding colour
-codes (ANSI sequences). In eligible terminals, only the `✕ Error:` headline is red;
-supporting text stays in the normal foreground. Plain output omits the icon and
-colour, preserving `Error:`, wording, indentation, block order and spacing.
+These excerpts show the approved body structure without embedding colour codes
+(ANSI sequences) or the invocation-opening gap. In eligible terminals, only the
+`✕ Error:` headline is red; trusted syntax uses the neutral help palette and
+ordinary supporting prose stays in the normal foreground. Colour-disabled
+terminal output retains the opening gap but omits icons and ANSI. Captured output
+has no added opening gap. Wording, indentation and block order remain equivalent.
 
 ### Missing add source
 
@@ -241,8 +271,10 @@ fallbacks use shared composition, not framework debug field names as the interfa
   cannot override these gates; `--non-interactive` controls questions, not eligible
   styling. Do not add branding or guided-session frames to compact failures.
 - Keep warnings/errors on stderr and existing exit statuses, including clap's
-  usage-error status (ordinarily 2). Explicit help/version stay plain stdout with
-  status 0 and no error headline; help retains its separate width-aware layout.
+  usage-error status (ordinarily 2). Explicit help/version stay on stdout with
+  status 0 and no error headline. Help uses shared eligible styling and its
+  documentation layout; version text remains unstyled. Both follow shared
+  invocation opening separation.
 - Handle rejected invocations, help, and version before operational dispatch,
   current-directory resolution, layer manifest discovery or loading, schema
   preparation, prompts, or writes. Do not inspect project state to decide which

@@ -1,5 +1,83 @@
 ## ADDED Requirements
 
+### Requirement: Begin terminal output once per invocation
+
+Every invocation MUST begin its first actual output with one blank line when
+stdin, stdout and stderr are all terminals and CI is disabled. This MUST apply
+to help, version, parser and operational errors, warnings, informational and
+success results, and guided flows. Spacing MUST be independent of colour,
+`NO_COLOR`, `CLICOLOR`, `TERM=dumb` and `--non-interactive`. Any non-terminal
+standard stream or enabled CI MUST suppress this added gap on both output streams.
+
+A shared invocation-scoped delivery boundary MUST emit the gap on the first
+actual output's existing channel, not speculatively on stderr. It MUST NOT emit
+another opening gap for later messages, output-channel changes or guided
+introductions. Guided init/add MUST no longer own a separate leading newline.
+Silent invocations MUST remain silent. First-output attempts MUST be claimed
+before writing the prefix so partial or failed writes cannot repeat it during
+fallback reporting. Existing warning best-effort, completion flush, committed
+filesystem-state reporting and parse-output failure policies MUST remain intact.
+
+#### Scenario: Terminal outcomes share opening separation
+
+- **WHEN** help, version, success, info or an error is the first output in an all-terminal CI-disabled invocation
+- **THEN** exactly one blank line precedes it on its own output channel, including with colour disabled or a basic terminal
+- **AND** stdout-only outcomes do not create stderr output
+
+#### Scenario: Warnings do not restart spacing
+
+- **WHEN** a warning precedes another warning, a result, an error or a guided introduction, including a switch between stderr and stdout
+- **THEN** only the invocation's first output has an opening gap
+- **AND** guided interaction retains native session spacing without a second invocation prefix
+
+#### Scenario: Automation remains unchanged
+
+- **WHEN** any standard stream is redirected or CI is enabled, even with forced colour or non-interactive controls
+- **THEN** no new invocation gap is emitted on either stream
+- **AND** existing output channels, statuses and prompt eligibility remain unchanged
+
+#### Scenario: Prefix delivery fails
+
+- **WHEN** the first prefix or output write fails before or after a completed filesystem operation
+- **THEN** existing exit-status and truthful write-state reporting apply
+- **AND** fallback delivery does not attempt another opening prefix
+
+### Requirement: Share displayed usage syntax across help and diagnostics
+
+Trusted displayed usage MUST come from one shared native-metadata-derived
+presentation for help and parser diagnostics. Root usage MUST display
+`Usage: hydragen [OPTIONS] <COMMAND> [ARGS]` everywhere root syntax is relevant,
+including unknown-command and missing-command errors. Command-specific usage
+MUST retain precise required and optional inputs from the command graph.
+
+Styled usage MUST use the help palette: bold cyan Usage labels, bold command
+syntax and dim placeholders. Trusted example syntax and help-command references
+MAY use those same neutral roles. Only the error headline MUST use severity-red;
+ordinary details, recovery prose, causes, paths and values MUST remain normal
+foreground. Plain output MUST retain equivalent content and layout. Native
+word-boundary wrapping MUST account for diagnostic indentation at narrow widths,
+preserving intact long tokens without blanket usage-line exceptions.
+
+Canonical plain clap usage and complete-document context evidence MUST remain
+separate and unchanged. Displayed `[ARGS]` MUST NOT become a parser argument,
+canonical-usage override or alternative grammar. Syntax roles MUST be assigned
+to trusted typed presentation facts, not recovered by matching finished English
+or arbitrary ANSI. Opaque/unknown errors MUST retain safely escaped data and
+conservative context without fabricated command ownership. Diagnostics MUST NOT
+acquire full help documents, documentation footers or unrelated syntax guidance.
+
+#### Scenario: Root help and an unknown command agree on syntax
+
+- **WHEN** a developer compares root help with `hydragen notreal`
+- **THEN** both present the same root synopsis including [ARGS] and the same neutral syntax hierarchy
+- **AND** the error keeps its concise diagnostic body, stderr, usage status and actual escaped rejected token
+
+#### Scenario: Precise syntax survives in current and future commands
+
+- **WHEN** init, add or another metadata-defined command produces an attributed parser diagnostic
+- **THEN** displayed usage retains that command's native requirements, including add's required source
+- **AND** canonical context recognition and unsupported-graph fallback remain independent of displayed syntax
+
 ### Requirement: Present explicit help with a shared readable hierarchy
 
 Supported explicit root and subcommand help MUST use one shared presentation
@@ -23,7 +101,8 @@ substitute decoration. At the same width, removing styling from styled help MUST
 yield the same words, whitespace, and layout as plain help. Both routes MUST
 retain useful section spacing, indentation, content, defaults, choices, and
 copyable shell examples, without a logo, product/version banner, status icon,
-guided-session frame, spinner, prompt, or extra opening gap.
+guided-session frame, spinner or prompt. Opening separation MUST follow the
+shared once-per-invocation terminal-output rule.
 
 Clap MUST remain authoritative for arguments, usage, supported help forms, and
 native wrapping. Help styling MUST NOT introduce an argv scanner, a second
@@ -31,8 +110,9 @@ argument grammar, or semantic matching of finished help prose. Presentation-only
 target recovery MUST use structured metadata or complete trusted native help
 documents; unresolved or ambiguous recovery MUST preserve original plain help
 rather than guess a command. Supported current help forms MUST resolve correctly.
-Help-specific styling MUST NOT change parser diagnostics, their trusted plain
-metadata, help-on-missing-input failure classification, or version output.
+Shared syntax styling MUST NOT change trusted plain parser metadata,
+help-on-missing-input failure classification or version text. Usage in parser
+diagnostics MUST follow the shared displayed-syntax requirement.
 
 Root and subcommand help MUST wrap ordinary prose at word boundaries, respecting
 narrower detected widths and a 100-column maximum/fallback. Init and add option
@@ -84,16 +164,16 @@ MUST retain their argument boundaries, quoting, and deliberate continuations.
 - **AND** stripping styles at a given width yields the same plain layout
 - **AND** examples retain valid shell syntax, and unbreakable tokens remain intact without exempting surrounding prose from wrapping
 
-#### Scenario: Help does not affect diagnostics or version
+#### Scenario: Shared presentation preserves diagnostic and version outcomes
 
 - **WHEN** an invocation produces a parser failure, including help-on-missing-input, or requests version instead of explicit help
-- **THEN** it retains its established diagnostic or plain-version route, stream, status, and content
-- **AND** help-specific headings, bold syntax, and dimmed annotations do not leak into diagnostic supporting text
+- **THEN** it retains its established diagnostic or unstyled-version route, stream and status, with shared opening separation and displayed syntax where relevant
+- **AND** ordinary diagnostic supporting prose remains normal foreground and opaque data remains safely escaped
 
 ### Requirement: Orient help readers and link to full documentation
 
 Root help MUST replace `Build projects from shared layers` with
-`A development system for shared code, configuration and project files` in root
+`A development system for shared code, configuration and project files.` in root
 `-h` and `--help` output. The description MUST appear before Usage in normal
 foreground and wrap as ordinary prose. It MUST NOT become a logo, product/version
 banner, or assertion that the
@@ -172,9 +252,12 @@ before discovery, schema preparation, prompts, or writes.
 
 ### Requirement: Discover command-specific options and arguments from root help
 
-Root `-h` and `--help` output MUST show
-`Usage: hydragen [OPTIONS] <COMMAND> [ARGS]`, followed directly beneath by
+Root `-h` and `--help` output and root-level parser diagnostics MUST show
+`Usage: hydragen [OPTIONS] <COMMAND> [ARGS]`. In help, this MUST be followed
+directly beneath by
 `Run hydragen <COMMAND> --help for command-specific options and arguments.`
+Diagnostics MUST retain their concise command-help recovery instead of
+inserting this help-page hint.
 The hint MUST precede the command list and options, remain normal-foreground
 guidance, and wrap as ordinary prose. The `[ARGS]` placeholder MUST follow shared
 secondary-syntax styling, with identical content in plain output.
@@ -185,10 +268,11 @@ change any command's required or optional inputs or imply that required inputs
 can be omitted. Precise command usage MUST remain generated from clap's argument
 definitions; add MUST still show its required `<SOURCE>...` input.
 
-This refinement MUST be confined to help presentation. It MUST NOT add a
+This refinement MUST be confined to displayed syntax presentation. It MUST NOT add a
 catch-all root argument, alter command names or canonical parser usage, duplicate
-command-specific argument grammars, or change parser-error usage and command
-context recovery. Trusted native-help recognition MUST remain consistent with
+command-specific argument grammars, or change canonical usage and command
+context recovery. Displayed error usage MUST follow the shared syntax policy.
+Trusted native-help recognition MUST remain consistent with
 the revised root help in both plain and styled modes.
 
 #### Scenario: Find out how to pass command-specific input
@@ -206,7 +290,7 @@ the revised root help in both plain and styled modes.
 #### Scenario: Preserve parser handling while refining help usage
 
 - **WHEN** a parser failure or help-on-missing-input outcome occurs after the root help refinement
-- **THEN** existing diagnostic streams, statuses, usage, and command-context recovery remain intact
+- **THEN** existing diagnostic streams, statuses, canonical usage evidence and command-context recovery remain intact while displayed syntax follows the shared policy
 - **AND** no catch-all argument accepts input that the original parser would reject
 
 ### Requirement: Explain commands in concise user-focused language

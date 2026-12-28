@@ -457,6 +457,7 @@ impl InitTheme {
 }
 
 pub struct GuidedSession {
+    invocation: crate::presentation::InvocationOutput,
     presentation: Presentation,
     cancelled: Arc<AtomicBool>,
     author: AuthorThemeState,
@@ -464,15 +465,33 @@ pub struct GuidedSession {
 }
 
 impl GuidedSession {
+    #[cfg(test)]
     pub fn install(presentation: Presentation) -> Self {
-        Self::install_for(presentation, false)
+        Self::install_with(
+            presentation,
+            &crate::presentation::InvocationOutput::new(false),
+        )
     }
 
-    pub fn install_answers(presentation: Presentation) -> Self {
-        Self::install_for(presentation, true)
+    pub fn install_with(
+        presentation: Presentation,
+        invocation: &crate::presentation::InvocationOutput,
+    ) -> Self {
+        Self::install_for(presentation, false, invocation)
     }
 
-    fn install_for(presentation: Presentation, answers: bool) -> Self {
+    pub fn install_answers_with(
+        presentation: Presentation,
+        invocation: &crate::presentation::InvocationOutput,
+    ) -> Self {
+        Self::install_for(presentation, true, invocation)
+    }
+
+    fn install_for(
+        presentation: Presentation,
+        answers: bool,
+        invocation: &crate::presentation::InvocationOutput,
+    ) -> Self {
         let cancelled = Arc::new(AtomicBool::new(false));
         let author = Arc::new(Mutex::new(None));
         let question = Arc::new(Mutex::new(None));
@@ -484,6 +503,7 @@ impl GuidedSession {
             question: question.clone(),
         });
         Self {
+            invocation: invocation.clone(),
             presentation,
             cancelled,
             author,
@@ -513,7 +533,7 @@ impl GuidedSession {
     }
 
     pub fn open_add(&self, plan: &hydragen::dependencies::AddPlan) -> io::Result<()> {
-        open_guided(&self.presentation.add_introduction(plan))
+        open_guided(&self.presentation.add_introduction(plan), &self.invocation)
     }
 
     pub fn finish_add_input<T>(&self, result: io::Result<T>) -> io::Result<T> {
@@ -697,10 +717,12 @@ fn collect_init_input_ready(
     collect()
 }
 
-/// Separate a guided session from the shell command without changing native
-/// prompt/log layout or adding spacing to compact command output.
-fn open_guided(introduction: &str) -> io::Result<()> {
-    io::stderr().write_all(b"\n")?;
+/// Claim the invocation opening only when the introduction is ready to print.
+fn open_guided(
+    introduction: &str,
+    invocation: &crate::presentation::InvocationOutput,
+) -> io::Result<()> {
+    invocation.begin(&mut io::stderr().lock())?;
     cliclack::log::info(introduction)
 }
 
@@ -710,7 +732,7 @@ fn collect_ready_input(
     preparation: &Preparation,
 ) -> io::Result<InitInput> {
     let result = (|| {
-        open_guided("Initialise a layer")?;
+        open_guided("Initialise a layer", &session.invocation)?;
         let name = metadata_input("name", "Name", default_name, false)?;
         let choices =
             author_wait::snapshot(preparation, &session.cancelled, session.presentation.basic)?;
@@ -970,19 +992,42 @@ fn finish_operation_input<T>(
     })
 }
 
-pub fn finish(mode: Mode, layer_manifest: &Path, presentation: Presentation) -> io::Result<()> {
+pub fn finish(
+    mode: Mode,
+    layer_manifest: &Path,
+    presentation: Presentation,
+    invocation: &crate::presentation::InvocationOutput,
+) -> io::Result<()> {
     let filename = layer_manifest
         .file_name()
         .unwrap_or(layer_manifest.as_os_str())
         .to_string_lossy();
     let message = presentation.success(&filename);
     if mode == Mode::Guided {
-        finish_guided(layer_manifest, &message, |message| cliclack::outro(message))
-    } else {
-        finish_output(layer_manifest, &message, |message| {
-            writeln!(io::stdout().lock(), "{message}")
+        finish_guided(layer_manifest, &message, |message| {
+            invocation.begin(&mut io::stderr().lock())?;
+            cliclack::outro(message)
         })
+    } else {
+        write_init_completion(
+            layer_manifest,
+            &message,
+            invocation,
+            &mut io::stdout().lock(),
+        )
     }
+}
+
+fn write_init_completion(
+    layer_manifest: &Path,
+    message: &str,
+    invocation: &crate::presentation::InvocationOutput,
+    output: &mut impl Write,
+) -> io::Result<()> {
+    finish_output(layer_manifest, message, |message| {
+        invocation.begin(output)?;
+        writeln!(output, "{message}")
+    })
 }
 
 fn finish_guided(
@@ -1076,6 +1121,40 @@ mod tests {
         assert!(message.contains("Could not deliver initialisation terminal feedback"));
         assert!(!message.contains("No files were changed"));
         assert!(!is_reported_cancellation(&error));
+    }
+
+    #[test]
+    fn initialisation_prefix_and_partial_completion_failures_preserve_created_state_and_claim() {
+        struct Bounded(usize);
+        impl Write for Bounded {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if self.0 == 0 {
+                    return Err(io::ErrorKind::BrokenPipe.into());
+                }
+                let written = bytes.len().min(self.0);
+                self.0 -= written;
+                Ok(written)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                panic!("init must not add a flush")
+            }
+        }
+        for remaining in [0, 1, 4] {
+            let invocation = crate::presentation::InvocationOutput::new(true);
+            let error = write_init_completion(
+                Path::new("/project/layer.yaml"),
+                "Completed",
+                &invocation,
+                &mut Bounded(remaining),
+            )
+            .unwrap_err();
+            let text = crate::diagnostics::error_message(&error);
+            assert!(text.contains("was already created"), "{text}");
+            assert!(!text.contains("No files were changed"));
+            let mut fallback = Vec::new();
+            invocation.begin(&mut fallback).unwrap();
+            assert!(fallback.is_empty());
+        }
     }
 
     #[test]

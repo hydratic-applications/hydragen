@@ -130,10 +130,14 @@ fn duplicate_warning(discovery: &LayerManifestDiscovery) -> Option<String> {
     Some(model.body())
 }
 
-pub fn warn_duplicates(discovery: &LayerManifestDiscovery, presentation: Presentation) {
+pub fn warn_duplicates(
+    discovery: &LayerManifestDiscovery,
+    presentation: Presentation,
+    invocation: &crate::presentation::InvocationOutput,
+) {
     if let Some(warning) = duplicate_warning(discovery) {
         // Diagnostic delivery must not turn a completed write into a failure.
-        report_warning(&warning, presentation);
+        report_warning(&warning, presentation, invocation);
     }
 }
 
@@ -167,18 +171,29 @@ fn observation_warning(created: &CreatedLayerManifest) -> Option<String> {
     }
 }
 
-pub fn report_observation(created: &CreatedLayerManifest, presentation: Presentation) {
+pub fn report_observation(
+    created: &CreatedLayerManifest,
+    presentation: Presentation,
+    invocation: &crate::presentation::InvocationOutput,
+) {
     if let Some(warning) = observation_warning(created) {
-        report_warning(&warning, presentation);
+        report_warning(&warning, presentation, invocation);
     }
 }
 
-fn report_warning(warning: &str, presentation: Presentation) {
-    let _ = writeln!(
-        io::stderr().lock(),
-        "{}",
-        presentation.diagnostic(Severity::Warning, warning)
-    );
+fn report_warning(
+    warning: &str,
+    presentation: Presentation,
+    invocation: &crate::presentation::InvocationOutput,
+) {
+    let mut stderr = io::stderr().lock();
+    let _ = invocation.begin(&mut stderr).and_then(|()| {
+        writeln!(
+            stderr,
+            "{}",
+            presentation.diagnostic(Severity::Warning, warning)
+        )
+    });
 }
 
 #[cfg(test)]

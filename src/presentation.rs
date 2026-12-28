@@ -3,6 +3,47 @@ use std::io::{self, IsTerminal};
 
 use console::Style;
 
+/// One invocation's first output attempt, shared explicitly with guided delivery.
+/// This is independent of colour and never writes until a caller has output.
+#[derive(Clone, Debug)]
+pub struct InvocationOutput {
+    opening_gap: bool,
+    attempted: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl InvocationOutput {
+    pub fn new(opening_gap: bool) -> Self {
+        Self {
+            opening_gap,
+            attempted: Default::default(),
+        }
+    }
+
+    pub fn detect() -> Self {
+        Self::select(
+            [
+                io::stdin().is_terminal(),
+                io::stdout().is_terminal(),
+                io::stderr().is_terminal(),
+            ],
+            std::env::var_os("CI").as_deref(),
+        )
+    }
+
+    fn select(terminals: [bool; 3], ci: Option<&OsStr>) -> Self {
+        Self::new(terminals.into_iter().all(|terminal| terminal) && !ci_enabled(ci))
+    }
+
+    pub fn begin(&self, output: &mut impl io::Write) -> io::Result<()> {
+        // Claim before writing: partial/failed prefix delivery must not prefix a
+        // fallback on another stream again.
+        if !self.attempted.replace(true) && self.opening_gap {
+            output.write_all(b"\n")?;
+        }
+        Ok(())
+    }
+}
+
 pub fn ci_enabled(value: Option<&OsStr>) -> bool {
     value.is_some_and(|value| {
         let value = value.to_string_lossy();
@@ -321,6 +362,84 @@ impl Severity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invocation_gap_is_once_across_streams_and_claimed_before_any_failed_attempt() {
+        for gap in [false, true] {
+            for first_stderr in [false, true] {
+                let invocation = InvocationOutput::new(gap);
+                let mut stdout = Vec::new();
+                let mut stderr = Vec::new();
+                // Creating/copying presentation or a guided delivery handle is silent.
+                let guided = invocation.clone();
+                assert!(stdout.is_empty() && stderr.is_empty());
+                let (first, second) = if first_stderr {
+                    (&mut stderr, &mut stdout)
+                } else {
+                    (&mut stdout, &mut stderr)
+                };
+                invocation.begin(first).unwrap();
+                std::io::Write::write_all(first, b"first\n").unwrap();
+                guided.begin(second).unwrap();
+                std::io::Write::write_all(second, b"second\n").unwrap();
+                assert_eq!(
+                    first,
+                    if gap {
+                        b"\nfirst\n".as_slice()
+                    } else {
+                        b"first\n".as_slice()
+                    }
+                );
+                assert_eq!(second, b"second\n");
+            }
+        }
+        struct Fail;
+        impl io::Write for Fail {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let invocation = InvocationOutput::new(true);
+        assert!(invocation.begin(&mut Fail).is_err());
+        let mut fallback = Vec::new();
+        invocation.begin(&mut fallback).unwrap();
+        assert!(
+            fallback.is_empty(),
+            "failed prefix must not restart on fallback"
+        );
+    }
+
+    #[test]
+    fn spacing_gate_covers_every_redirect_mask_and_ci_value_without_colour_inputs() {
+        for mask in 0..8 {
+            for (ci, enabled) in [
+                (None, false),
+                (Some(""), false),
+                (Some("0"), false),
+                (Some("FaLsE"), false),
+                (Some("true"), true),
+                (Some("1"), true),
+            ] {
+                let invocation = InvocationOutput::select(
+                    [mask & 1 != 0, mask & 2 != 0, mask & 4 != 0],
+                    ci.map(OsStr::new),
+                );
+                let mut first = Vec::new();
+                invocation.begin(&mut first).unwrap();
+                assert_eq!(
+                    first,
+                    if mask == 7 && !enabled {
+                        b"\n".as_slice()
+                    } else {
+                        b"".as_slice()
+                    }
+                );
+            }
+        }
+    }
 
     fn presentation(decorated: bool) -> Presentation {
         Presentation {

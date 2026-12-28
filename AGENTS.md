@@ -327,10 +327,19 @@ explicit help/version. Keep terminal presentation outside
 the layer manifest and filesystem logic, and use supported cliclack theme hooks
 rather than replace its interaction handling.
 
-Give guided init/add one leading blank line on stderr before the operation
-introduction, separating the shell command from the session. Do not add repeated
-gaps between prompts or leading blank lines to compact results, errors, help or
-version output. Preserve native session layout and output-failure handling.
+Begin each invocation's first actual output with one blank line when all three
+standard streams are terminals and CI is disabled. Apply this across commands
+and outcomes: help, version, results, warnings, errors and guided introductions.
+Spacing is independent of colour, `NO_COLOR`, `CLICOLOR`, `TERM=dumb` and
+`--non-interactive`; any redirected standard stream or enabled CI keeps existing
+output without the added gap. Use one explicit invocation-scoped delivery state,
+not a process-global flag or command-local prefixes. Emit the gap on the first
+actual output's channel, never speculative stderr before stdout-only output.
+Do not restart it for another message, stream change or guided introduction;
+warning-before-session sequences must not double the gap. Claim the attempt
+before prefix writing so partial/failed writes cannot repeat it during recovery.
+Preserve native session layout, warning best effort, completion flushing,
+write-state reporting and existing output-failure policies.
 
 Apply the foundations' responsiveness principle when preparing later CLI steps.
 Start safe, useful read-only preparation during earlier interaction when its
@@ -563,7 +572,8 @@ forced colour. CI or any redirected standard stream keeps status output plain
 even when colour is forced. Explicit help uses these same styling gates, with
 bold cyan headings, bold syntax, dim secondary annotations and normal-foreground
 guidance, but no status icons or guided frames. It stays fully readable without
-styling. Version output remains plain. Both are successful standard-output
+styling. Version text remains unstyled and follows shared terminal opening
+separation. Both are successful standard-output
 responses before operational dispatch. Route root and subcommand parser failures, including
 future commands, through the shared parser-error presentation using these same
 styling controls. Preserve clap's usage-error exit status and standard-error stream,
@@ -597,7 +607,14 @@ layout and passing snapshots alone do not establish clear, useful wording.
 Use green `✓` success, blue `ℹ` info for neutral outcomes, yellow `▲ Warning:`
 headlines, and red `✕ Error:` headlines where styled. Info has no automatic `Info:`
 prefix and does not imply failure or change an operation's stream or exit status.
-Keep supporting details and recovery guidance in the normal foreground.
+Keep ordinary supporting details and recovery guidance in the normal foreground.
+Trusted usage syntax shares help's neutral hierarchy: bold cyan labels, bold
+command syntax and dim placeholders, using native wrapping and one maintained
+metadata-derived presentation. Display the root overview with `[ARGS]` in help
+and root-level parser errors; retain precise command-specific required inputs.
+Keep canonical plain clap usage/context evidence separate from displayed syntax.
+Do not infer roles by parsing rendered English/ANSI or style opaque user data.
+Diagnostics remain concise, without full-help pages or documentation footers.
 Rejected guided input uses a red cross, frame, and correction text,
 not a recoloured warning triangle. Cancellation uses red cancellation feedback.
 Plain status output retains the meaningful wording without ANSI or status icons.

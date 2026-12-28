@@ -381,7 +381,7 @@ design everything upfront.
       restrained hierarchy as guided prompts: accented headings, bold syntax,
       and dimmed secondary annotations, with complete readable plain fallbacks.
       This replaces the previous always-plain-help policy; version output,
-      diagnostic structure, automation gates, and syntax-first handling remain
+      diagnostic classification, automation gates, and syntax-first handling remain
       unchanged. Application-owned parser summaries now use command rather than
       subcommand, without rewriting opaque fallback details. See the
       [help presentation design](changes/improve-help-presentation/design.md#use-a-restrained-hierarchy-drawn-from-the-existing-prompt-style)
@@ -410,7 +410,17 @@ design everything upfront.
       labels that name the relevant command explicitly and locally available
       input/default requirements. See the
       [option explanation decision](changes/improve-help-presentation/design.md#explain-options-by-their-effect-and-accepted-input).
-      Implementation and terminal review are complete; see the
+      **Agreed cross-output refinement:** Use one opening blank line per
+      all-terminal, CI-disabled invocation across every command and outcome,
+      independent of colour; leave captured output unchanged. Share displayed
+      usage and neutral syntax styling between help and parser errors, including
+      root `[ARGS]`, while preserving canonical parsing/context evidence.
+      This supersedes compact-output no-gap and help-only syntax exceptions.
+      See the [spacing decision](changes/improve-help-presentation/design.md#begin-terminal-output-consistently-across-commands-and-outcomes)
+      and [shared syntax decision](changes/improve-help-presentation/design.md#reuse-trusted-usage-syntax-across-help-and-diagnostics).
+      This refinement is implemented and verified; the linked verification
+      record distinguishes its current results from initial-implementation evidence.
+      The initial help implementation and terminal review are complete; see the
       [verification record](changes/improve-help-presentation/verification.md)
       for evidence and unverified environments. This increment does not settle
       broader success criteria.

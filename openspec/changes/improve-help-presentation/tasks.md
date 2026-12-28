@@ -35,3 +35,12 @@
 - [x] 4.1 Update live `AGENTS.md` help/version clauses to permit shared eligible help styling while keeping version plain, and verify the standing authoring rule covers current/future command and option explanations plus the flag-only help interface. Mark the shared question-list proposal implemented only after verification; preserve archived decisions and unrelated policies.
 - [x] 4.2 Recheck `FOUNDATIONS.md` and `GLOSSARY.md`: retain the integrated help/prompt readability scenario, keep palette/API details out of product values, and introduce no duplicate terminology. Review all revised documentation from a first-time reader's perspective.
 - [x] 4.3 Run formatting, relevant help/usage/terminal tests and the full Rust regression suite using the required heavy-job admission workflow. Validate this OpenSpec change and record outcomes and any remaining limitations before marking implementation complete.
+
+## 5. Global terminal spacing and shared diagnostic syntax refinement
+
+- [x] 5.1 Introduce shared invocation-scoped first-output delivery: one leading blank when all streams are terminals and CI is disabled, independent of colour/basic/input controls. Preserve captured output, first actual stream, write-failure semantics and silent invocations.
+- [x] 5.2 Route help/version, warnings, operational/parser failures, compact results and guided introductions through that boundary; remove the guided-only prefix and prevent duplicate gaps across warnings, sessions and stream changes.
+- [x] 5.3 Share native metadata-derived usage presentation between help and diagnostics, including root [ARGS], precise command-specific required inputs, neutral syntax roles and native wrapping. Keep canonical plain evidence, parser classification and opaque fallback separate and safe.
+- [x] 5.4 Extend captured/unit/PTY coverage for global spacing, exact once-only combinations, CI/mixed streams/NO_COLOR/CLICOLOR/basic terminals, full help/error usage consistency, narrow widths, future command metadata, escaping and unchanged statuses/no-operation boundaries.
+- [x] 5.5 Reconcile live contributor/diagnostic guidance, current design/specifications and question-list decisions; review foundations/glossary and revised docs without retaining superseded no-gap/plain-syntax exceptions.
+- [x] 5.6 Review implementation and actual terminal help/error/result/prompt output; run admitted focused/full regressions, formatting and strict validation, record evidence/limitations and rebuild the local debug binary. Do not claim prior totals verify this refinement.

@@ -1,4 +1,4 @@
-//! Help-only presentation. Clap remains responsible for parsing and layout.
+//! Trusted CLI syntax presentation. Clap owns parsing and layout.
 
 use std::fmt::Write as _;
 
@@ -152,19 +152,64 @@ pub fn usage_template() -> &'static str {
     "{about-with-newline}\n{before-help}{all-args}{after-help}"
 }
 
-fn usage_content(command: &Command, root: bool, decorated: bool) -> StyledStr {
+fn usage_only(command: &Command, root: bool, decorated: bool) -> StyledStr {
     let styles = styles(decorated);
     let usage = command.clone().styles(styles.clone()).render_usage();
     let secondary = styles.get_placeholder();
     if root {
-        format!(
-            "{} {secondary}[ARGS]{secondary:#}\n\n{ROOT_HINT}",
-            usage.ansi()
-        )
-        .into()
+        format!("{} {secondary}[ARGS]{secondary:#}", usage.ansi()).into()
     } else {
         usage
     }
+}
+
+fn usage_content(command: &Command, root: bool, decorated: bool) -> StyledStr {
+    let usage = usage_only(command, root, decorated);
+    if root {
+        format!("{}\n\n{ROOT_HINT}", usage.ansi()).into()
+    } else {
+        usage
+    }
+}
+
+/// Constructed only from a catalog's verified static command, never error text.
+pub(crate) struct UsageSyntax {
+    command: Command,
+    root: bool,
+}
+
+impl UsageSyntax {
+    pub fn new(command: &Command, root: bool) -> Self {
+        Self {
+            command: command.clone(),
+            root,
+        }
+    }
+
+    pub fn render(&self, decorated: bool, width: usize) -> String {
+        // Use styled wrapping in both modes so style boundaries cannot change
+        // line breaks. The outer diagnostic supplies two columns of indentation.
+        let usage = usage_only(&self.command, self.root, true);
+        let document = self
+            .command
+            .clone()
+            .help_template("{before-help}")
+            .before_help(usage)
+            .term_width(width.saturating_sub(2).max(1))
+            .render_help();
+        let rendered = trim_line_ends(document);
+        let rendered = rendered.trim_end_matches('\n');
+        if decorated {
+            rendered.to_owned()
+        } else {
+            StyledStr::from(rendered.to_owned()).to_string()
+        }
+    }
+}
+
+pub(crate) fn diagnostic_width() -> usize {
+    let width = console::Term::stderr().size().1 as usize;
+    if width == 0 { 100 } else { width.min(100) }
 }
 
 fn authored(blocks: &[Block], decorated: bool) -> StyledStr {
@@ -380,6 +425,62 @@ mod tests {
     }
 
     #[test]
+    fn usage_only_shares_native_roles_and_wraps_inside_diagnostic_indent() {
+        let root = crate::Cli::command();
+        for width in [40, 80, 100] {
+            for command in std::iter::once(&root).chain(root.get_subcommands()) {
+                let root_scope = command.get_name() == "hydragen";
+                let syntax = UsageSyntax::new(command, root_scope);
+                let plain = syntax.render(false, width);
+                let styled = syntax.render(true, width);
+                assert_eq!(strip(&styled), plain);
+                assert!(!plain.contains(ROOT_HINT));
+                assert!(!plain.contains("Documentation:"));
+                assert_eq!(plain.contains("[ARGS]"), root_scope);
+                assert!(styled.contains("\x1b[36mUsage:"));
+                assert!(styled.contains("\x1b[1mhydragen"));
+                assert!(styled.contains("\x1b[2m[OPTIONS]"));
+                for line in plain.lines() {
+                    assert!(
+                        console::measure_text_width(line) + 2 <= width,
+                        "{width}: {line:?}"
+                    );
+                }
+                let canonical = command.clone().render_usage().to_string();
+                let expected = if root_scope {
+                    format!("{canonical} [ARGS]")
+                } else {
+                    canonical
+                };
+                assert_eq!(prose(&plain), expected);
+            }
+        }
+        let mut future = Command::new("hydragen").subcommand(
+            Command::new("parent").subcommand(
+                Command::new("child").arg(
+                    Arg::new("required")
+                        .value_name("PRECISE_SOURCE")
+                        .required(true),
+                ),
+            ),
+        );
+        future.build();
+        let child = future
+            .find_subcommand("parent")
+            .unwrap()
+            .find_subcommand("child")
+            .unwrap();
+        for width in [40, 80, 100] {
+            let rendered = UsageSyntax::new(child, false).render(false, width);
+            assert_eq!(prose(&rendered), child.clone().render_usage().to_string());
+            assert!(!rendered.contains("[ARGS]"));
+            for line in rendered.lines() {
+                assert!(console::measure_text_width(line) + 2 <= width, "{line:?}");
+            }
+        }
+    }
+
+    #[test]
     fn native_and_authored_help_share_roles_without_styling_prose() {
         let root = crate::Cli::command();
         let styles = palette();
@@ -507,7 +608,7 @@ mod tests {
                 let (before_commands, _) = help.split_once("\nCommands:").unwrap();
                 assert!(prose(before_commands).ends_with(ROOT_HINT));
                 assert!(prose(&help).starts_with(
-                    "A development system for shared code, configuration and project files"
+                    "A development system for shared code, configuration and project files."
                 ));
                 for child in root.get_subcommands() {
                     let help = render(child, variant).to_string();
