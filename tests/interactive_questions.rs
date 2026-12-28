@@ -588,7 +588,7 @@ fn narrow_colour_disabled_long_enum_scrolls_natively_with_complete_labels_and_wr
 
 #[test]
 fn required_text_controls_reject_blank_before_parsing_in_styled_and_plain_frames() {
-    for no_color in [false, true] {
+    for (no_color, narrow) in [(false, false), (true, false), (false, true), (true, true)] {
         for (definition, suffix, answer, expected) in [
             (json!({"type":"string"}), "", "  ", json!("  ")),
             (json!({"type":"integer"}), " (JSON number)", "0", json!(0)),
@@ -612,6 +612,7 @@ fn required_text_controls_reject_blank_before_parsing_in_styled_and_plain_frames
                 &["add", "../rules"],
                 Settings {
                     no_color,
+                    narrow,
                     require_terminals: true,
                     ..Settings::default()
                 },
@@ -661,8 +662,9 @@ fn required_text_controls_reject_blank_before_parsing_in_styled_and_plain_frames
                 assert_no_colour(&terminal.stderr);
             }
             terminal.evidence(&format!(
-                "required-{}-{}",
+                "required-{}-{}-{}",
                 if no_color { "plain" } else { "styled" },
+                if narrow { 40 } else { 80 },
                 suffix.len()
             ));
         }

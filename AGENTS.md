@@ -262,6 +262,47 @@ the review. No particular visual style or extra decoration is required. Preserve
 the interaction and safety rules below and the foundations' performance value;
 surface tradeoffs rather than silently demoting a goal.
 
+When adding or revising command or option help, write for a developer who is
+consulting it because they are unsure what to run. Lead each concise command
+summary with a familiar action verb, name what it acts on, and make its destination
+clear where that matters. Explain the user's task before internal checks or
+excluded work.
+Use "command" in user-facing help and application-owned diagnostics, consistent
+with the Commands heading. Reserve framework terms such as "subcommand" for
+internal APIs where needed; do not rewrite opaque diagnostic details to enforce
+wording.
+Use established Hydragen terms, but explain unfamiliar concepts locally when
+needed to use the command; do not require prior design discussions or a glossary
+lookup to understand its basic purpose.
+
+Use focused supporting guidance to explain what changes, required inputs, and
+important boundaries. Keep relevant examples, limitations, and safety information
+where they help the reader act correctly; do not remove them for brevity or pack
+them all into the summary. Describe implemented behaviour, not future goals.
+Avoid circular definitions, repeated caveats, and detail unrelated to the task.
+Review the command list and command-specific help together, including plain
+output: can a first-time reader choose the right command, identify its object
+and destination, and understand the result? Check whether wording misleadingly
+suggests repeatable creation, requires multiple items, or requires an argument
+that is actually optional. Make relevant distinctions clear without turning a
+summary into exhaustive usage instructions. Passing wording or layout assertions
+does not replace this review. Prefer clear, sufficient wording over an arbitrary
+word count or a mandatory list of things every command does not do.
+
+For options and positional inputs, explain what they change or supply and what
+value the developer should pass. Make scope clear, including whether help is
+general or command-specific. For command-specific help flags, name the full
+command path rather than say "this command" or "the specified command"; derive
+it from the shared command graph, not a separate list or raw argv.
+Keep relevant defaults, choices,
+required values, flag dependencies, path bases, and safety guidance available
+locally without overloading short descriptions. Include these explanations in
+the same first-time-reader review; clarity must not imply different behaviour.
+
+When defining command trees, use `-h` / `--help` as the help interface and disable
+automatic help subcommands. Teach appending `--help` to the command the developer
+wants to understand, rather than introduce a second help route.
+
 For contextual suggestions, follow the foundations' evidence hierarchy: explicit
 project declarations, then corroborated project context, then developer-wide
 defaults. State the field's meaning, direct versus inferred evidence, ordering and
@@ -519,8 +560,11 @@ colour. Allow compact styled flag-only statuses only when all standard streams
 are terminals, CI is disabled, and `TERM` is not `dumb`. A non-empty `NO_COLOR`
 or `CLICOLOR=0` disables decorative status styling; explicit disables win over
 forced colour. CI or any redirected standard stream keeps status output plain
-even when colour is forced. Explicit help and version remain plain successful
-output on standard output. Route root and subcommand parser failures, including
+even when colour is forced. Explicit help uses these same styling gates, with
+bold cyan headings, bold syntax, dim secondary annotations and normal-foreground
+guidance, but no status icons or guided frames. It stays fully readable without
+styling. Version output remains plain. Both are successful standard-output
+responses before operational dispatch. Route root and subcommand parser failures, including
 future commands, through the shared parser-error presentation using these same
 styling controls. Preserve clap's usage-error exit status and standard-error stream,
 useful argument details, choices, suggestions, and usage/help guidance, without

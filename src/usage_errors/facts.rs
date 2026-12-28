@@ -25,7 +25,7 @@ pub(super) fn adapt(
             let (noun, invalid) = if let Some(invalid) = fields.string(K::InvalidArg) {
                 ("argument", invalid)
             } else {
-                ("subcommand", fields.string(K::InvalidSubcommand)?)
+                ("command", fields.string(K::InvalidSubcommand)?)
             };
             match fields.value(K::PriorArg)? {
                 V::String(prior) if prior == invalid => {
@@ -61,7 +61,7 @@ pub(super) fn adapt(
             }
         }
         E::InvalidSubcommand => format!(
-            "Unrecognized subcommand '{}'.",
+            "Unrecognized command '{}'.",
             fields.string(K::InvalidSubcommand)?
         ),
         E::MissingRequiredArgument => {
@@ -86,7 +86,7 @@ pub(super) fn adapt(
             if !commands.is_empty() {
                 details.push(format!("Commands: {}", commands.join(", ")));
             }
-            format!("'{parent}' requires a subcommand.")
+            format!("'{parent}' requires a command.")
         }
         E::InvalidUtf8 => "Invalid UTF-8 was detected in an argument.".to_owned(),
         E::TooManyValues => {

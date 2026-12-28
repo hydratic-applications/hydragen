@@ -62,7 +62,35 @@ pub const CASES: &[Case] = &[
         label: "root-unknown-command",
         arguments: &["inti"],
         scope: Scope::Root,
-        facts: &["inti", "Tip:", "init"],
+        facts: &["Unrecognized command 'inti'.", "Tip:", "init"],
+        example: None,
+    },
+    Case {
+        label: "root-notreal",
+        arguments: &["notreal"],
+        scope: Scope::Root,
+        facts: &["Unrecognized command 'notreal'."],
+        example: None,
+    },
+    Case {
+        label: "root-render",
+        arguments: &["render"],
+        scope: Scope::Root,
+        facts: &["Unrecognized command 'render'."],
+        example: None,
+    },
+    Case {
+        label: "removed-help",
+        arguments: &["help"],
+        scope: Scope::Root,
+        facts: &["Unrecognized command 'help'."],
+        example: None,
+    },
+    Case {
+        label: "removed-help-add",
+        arguments: &["help", "add"],
+        scope: Scope::Root,
+        facts: &["Unrecognized command 'help'."],
         example: None,
     },
     Case {
@@ -264,6 +292,10 @@ pub fn assert_body(text: &str, expected_scope: Option<Scope>) {
         "Sources:",
         "Behaviour:",
         "Build projects from shared layers",
+        "A development system for shared code",
+        "Documentation:",
+        "https://github.com/hydratic-applications/hydragen#readme",
+        "[ARGS]",
         "Context: InvalidArg",
         "Context: Usage",
     ] {
@@ -315,6 +347,24 @@ pub fn assert_case(text: &str, case: &Case) {
             .iter()
             .any(|fact| text.contains(fact)),
             "repeat-count fact lost: {text:?}"
+        );
+    }
+    if matches!(case.label, "root-missing-command" | "root-global-only") {
+        let choices = text
+            .lines()
+            .find_map(|line| line.strip_prefix("  Commands: "))
+            .expect("missing command choices");
+        assert_eq!(
+            choices, "init, add",
+            "removed help command advertised: {text}"
+        );
+        assert_eq!(
+            text.lines().next().unwrap().trim_start_matches("✕ "),
+            if case.label == "root-global-only" {
+                "Error: 'hydragen' requires a command."
+            } else {
+                "Error: A command is required."
+            }
         );
     }
 }

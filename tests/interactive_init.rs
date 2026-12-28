@@ -2690,7 +2690,7 @@ fn warning_and_error_headlines_are_styled_only_in_eligible_terminals() {
 }
 
 #[test]
-fn help_adapts_to_terminal_width_without_prompts_styling_or_writes() {
+fn help_adapts_to_terminal_width_and_style_without_prompts_or_writes() {
     for cols in [40, 80, 100, 160] {
         for init in [false, true] {
             for flag in ["-h", "--help"] {
@@ -2716,12 +2716,14 @@ fn help_adapts_to_terminal_width_without_prompts_styling_or_writes() {
                     ));
                     session.assert_no_header();
                     assert!(session.stderr.is_empty());
-                    assert!(!session.stdout.contains(&b'\x1b'));
+                    assert_eq!(session.stdout.contains(&b'\x1b'), colour);
                     let help = visible_text(&session.stdout);
                     assert!(help.contains("Usage:"));
                     for line in help.lines() {
                         assert!(
-                            console::measure_text_width(line) <= usize::from(cols.min(100)),
+                            line.trim()
+                                == "https://github.com/hydratic-applications/hydragen#readme"
+                                || console::measure_text_width(line) <= usize::from(cols.min(100)),
                             "{cols} columns: {line:?}"
                         );
                     }

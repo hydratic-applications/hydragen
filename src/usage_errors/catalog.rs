@@ -279,18 +279,7 @@ mod tests {
             .iter()
             .map(|entry| entry.path.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(
-            paths,
-            [
-                "hydragen",
-                "hydragen init",
-                "hydragen add",
-                "hydragen help",
-                "hydragen help init",
-                "hydragen help add",
-                "hydragen help help"
-            ]
-        );
+        assert_eq!(paths, ["hydragen", "hydragen init", "hydragen add"]);
         for (path, synopsis) in [
             ("hydragen", "Usage: hydragen [OPTIONS] <COMMAND>"),
             ("hydragen init", "Usage: hydragen init [OPTIONS]"),

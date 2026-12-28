@@ -797,7 +797,7 @@ fn mixed_stream_redirection_stays_plain_despite_force_and_does_not_prompt() {
 }
 
 #[test]
-fn terminal_help_stays_plain_and_usage_failures_are_styled_without_discovery() {
+fn terminal_help_and_usage_failures_share_style_gates_without_discovery() {
     let fixture = Fixture::new();
     fs::write(fixture.app.join("layer.yaml"), "[").unwrap();
     fs::write(fixture.app.join("layer.json"), "{}").unwrap();
@@ -816,7 +816,12 @@ fn terminal_help_stays_plain_and_usage_failures_are_styled_without_discovery() {
         );
         assert_eq!(output.status.success(), success, "{}", output.plain());
         if success {
-            assert!(!output.raw.contains('\x1b'), "{}", output.raw);
+            assert_eq!(
+                output.raw.contains('\x1b'),
+                label == "help-40",
+                "{}",
+                output.raw
+            );
             assert!(!output.plain().contains("Error:"));
         } else {
             assert_eq!(output.status.exit_code(), 2);

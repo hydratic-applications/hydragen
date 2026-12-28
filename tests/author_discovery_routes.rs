@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 use hydragen::LayerManifestFormat;
 use serde_json::{Value, json};
 use tempfile::{TempDir, tempdir};
+#[cfg(unix)]
+mod add_pty_support;
 
 const PROJECT_FILES: &[(&str, &str)] = &[
     (
@@ -279,7 +281,7 @@ fn install_source_canaries(directory: &Path) {
     // Include common account/network/project-tool commands as additional traps.
     for executable in [
         "git", "gh", "id", "whoami", "getent", "dscl", "curl", "wget", "npm", "cargo", "python",
-        "python3",
+        "python3", "open", "xdg-open",
     ] {
         let path = directory.join(executable);
         fs::write(
@@ -620,8 +622,17 @@ fn only_the_first_creation_succeeds_without_changing_project_attribution() {
 fn help_version_and_usage_errors_do_not_invoke_sources_or_change_files() {
     for (arguments, success) in [
         (vec!["--help"], true),
+        (vec!["-h"], true),
         (vec!["init", "--help"], true),
-        (vec!["help", "init"], true),
+        (vec!["init", "-h"], true),
+        (vec!["add", "--help"], true),
+        (vec!["add", "-h"], true),
+        (vec!["--non-interactive", "add", "--help"], true),
+        (vec!["help"], false),
+        (vec!["help", "init"], false),
+        (vec!["help", "add"], false),
+        (vec!["notreal"], false),
+        (vec!["render"], false),
         (vec!["--version"], true),
         (vec!["-V"], true),
         (vec!["-v"], false),
@@ -656,9 +667,112 @@ fn help_version_and_usage_errors_do_not_invoke_sources_or_change_files() {
             assert!(output.stderr.is_empty(), "{output:?}");
             assert!(!output.stdout.is_empty(), "{output:?}");
         } else {
+            assert_eq!(output.status.code(), Some(2), "{output:?}");
             assert_failure(&output, "Error:");
         }
         assert_eq!(snapshot(&fixture.target), before);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn terminal_help_and_removed_routes_do_not_discover_even_with_symlinked_duplicates() {
+    use std::os::unix::fs::symlink;
+    let fixture = Fixture::new();
+    let target = fixture.sandbox.path().join("symlink-target");
+    fs::write(&target, b"not parsed \xff").unwrap();
+    symlink(&target, fixture.target.join("layer.yaml")).unwrap();
+    symlink("missing", fixture.target.join("layer.yml")).unwrap();
+    fs::write(fixture.target.join("layer.json"), b"also not parsed \xff").unwrap();
+    fs::create_dir(fixture.target.join(".git")).unwrap();
+    fs::write(
+        fixture.target.join(".git/config"),
+        "[remote \"origin\"]\nurl = https://unrelated.invalid/other/repo\n",
+    )
+    .unwrap();
+    let bin = fixture.sandbox.path().join("bin");
+    let home = fixture.sandbox.path().join("home");
+    let log = fixture.sandbox.path().join("invocations.log");
+    let before = snapshot(fixture.sandbox.path());
+    for no_color in [false, true] {
+        let environment = [
+            ("PATH", bin.to_str().unwrap()),
+            ("HOME", home.to_str().unwrap()),
+            ("AUTHOR_ROUTES_LOG", log.to_str().unwrap()),
+            ("NO_COLOR", if no_color { "1" } else { "" }),
+        ];
+        for (arguments, success) in [
+            (vec!["-h"], true),
+            (vec!["--help"], true),
+            (vec!["init", "-h"], true),
+            (vec!["init", "--help"], true),
+            (vec!["add", "-h"], true),
+            (vec!["add", "--help"], true),
+            (vec!["--non-interactive", "init", "--help"], true),
+            (vec!["add", "--non-interactive", "--help"], true),
+            (vec!["help"], false),
+            (vec!["help", "init"], false),
+            (vec!["help", "add"], false),
+            (vec!["notreal"], false),
+            (vec!["render"], false),
+            (vec![], false),
+            (vec!["add"], false),
+            (vec!["init", "--format", "yam"], false),
+            (
+                vec!["init", "--author-email", "team@example.invalid"],
+                false,
+            ),
+        ] {
+            let output = add_pty_support::run(
+                &fixture.target,
+                &arguments,
+                add_pty_support::Settings {
+                    environment: &environment,
+                    ..add_pty_support::Settings::default()
+                },
+            );
+            output.evidence(&format!(
+                "help-boundary-{}-80-{}",
+                if arguments.is_empty() {
+                    "missing-root".to_owned()
+                } else {
+                    arguments.join("-").replace("--", "")
+                },
+                if no_color { "plain" } else { "styled" }
+            ));
+            assert_eq!(
+                output.status.exit_code(),
+                if success { 0 } else { 2 },
+                "{}",
+                output.plain()
+            );
+            assert_eq!(output.raw.contains('\x1b'), !no_color);
+            let plain = output.plain();
+            if success {
+                assert_eq!(plain.matches("Documentation:").count(), 1);
+                assert!(
+                    plain.ends_with("  https://github.com/hydratic-applications/hydragen#readme\n")
+                );
+            } else {
+                assert!(!plain.contains("Documentation:"));
+                assert!(!plain.contains("A development system for shared code"));
+            }
+            for forbidden in [
+                "Warning:",
+                "canary",
+                "Finding author suggestions",
+                "Initialise a layer",
+                "Author (optional)",
+            ] {
+                assert!(!output.plain().contains(forbidden), "{}", output.plain());
+            }
+            assert_eq!(
+                fs::read_to_string(&log).unwrap(),
+                "",
+                "source process invoked"
+            );
+            assert_eq!(snapshot(fixture.sandbox.path()), before);
+        }
     }
 }
 

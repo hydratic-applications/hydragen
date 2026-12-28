@@ -1,6 +1,7 @@
 mod author_discovery;
 mod diagnostic_body;
 mod diagnostics;
+mod help;
 mod interaction;
 mod name_suggestion;
 mod presentation;
@@ -16,62 +17,7 @@ use hydragen::{LayerManifestFormat, Metadata, create_init, inspect_init};
 use interaction::Mode;
 use name_suggestion::NameSuggestion;
 
-const INIT_HELP: &str = r#"Examples:
-  hydragen init
-  hydragen init --name shared-rules
-  hydragen init \
-    --name shared-agent-rules \
-    --author "Example team" \
-    --description "Shared agent rules."
-  hydragen init --non-interactive
-  hydragen init --format json
-
-Input:
-  No input flags: guided prompts only when stdin, stdout and stderr are terminals and CI is disabled.
-  Any input flag: flag-only input; no follow-up questions. Input flags are --name, --author, --author-email, --author-url, --description and --format.
-  Name uses a safe suggestion from the current directory name: HT001 becomes ht001, My_Project becomes my-project, and café becomes cafe. Guided input lets you edit it; flag-only input uses the same suggestion.
-  Without a suggestion, guided input requires Name; flag-only input requires --name. Author and description are optional and omitted when not supplied.
-  Names use lowercase ASCII letters, digits, dots, underscores and hyphens, optionally as @scope/name (214 characters maximum). Unscoped names and scopes cannot start with a dot or underscore.
-  Explicit names are validated unchanged, never rewritten. Suggestions do not rename directories.
-  --non-interactive always disables prompts.
-
-Author:
-  Author accepts a literal name or npm shorthand: Name <email> (URL), with either contact optional. URLs need an explicit scheme, such as 'https:'. Init always writes an author object; existing string authors remain readable, but older binaries may reject objects.
-  --author-email and --author-url require --author. Equal shorthand and flag contacts are accepted once; differing values are errors. Omitted contacts stay absent in flag-only input.
-  Guided Author offers project-declared authors first; other suggestions can come from Git, local accounts and optional GitHub lookups, with grouped source hints. Choose a name, Enter another author, or Skip. With no suggestions or after Enter another author, use an empty optional input; empty text and Skip omit author.
-  Guided init asks unresolved Author email, then Author URL. Each offers associated suggestions, custom entry and Skip, or empty optional text when none exist. Custom authors have no inferred contacts; skipping Author skips both contacts. Shorthand bypasses only supplied contact steps.
-  Optional GitHub requests use only existing gh authentication, never login or extra permissions. Offline use and use without gh are supported. Flag-only input performs no author discovery.
-  GitHub email suggestions use public profile and organisation email only. Included contacts may become public when the layer manifest is shared, including locally private Git email.
-
-Format:
-  Format defaults to yaml (layer.yaml). --format selects only the newly created layer manifest, not read-time priority."#;
-
-const ADD_HELP: &str = r#"Examples:
-  hydragen add ../shared-config
-  hydragen add ./rules ../shared-tooling
-  hydragen --non-interactive add ../ui
-  hydragen add ../ui --answers answers.json
-  hydragen add ../ui --answers '{"ui":{"variant":"primary"}}'
-
-Sources:
-  Supply explicit local paths: ./, ../ or absolute paths. Local references have no version and are stored unchanged.
-  Add searches upward for the nearest layer manifest, through the filesystem root without stopping at Git boundaries.
-  Relative arguments resolve from that layer manifest's directory, NOT the invocation directory.
-  Adding published references (name@version) is not supported yet. Bare names are not local paths.
-
-Behaviour:
-  Verifies the complete batch and existing direct dependencies before one update. Repeated sources are harmless.
-  Records dependencies and supplied answers together; does not fetch content, render files or change Git.
-  Reuses valid saved answers. Without --answers, missing answers use native guided prompts only when stdin, stdout and stderr are terminals, CI is disabled and --non-interactive is absent.
-  Questions are required by default; source questions can declare optional: true. Required answers cannot be empty strings. Empty optional text or a native Skip choice omits that answer; unanswered optionals may be offered on explicit re-add.
-
-Answers:
-  --answers VALUE accepts an inline strict-JSON object or a file containing the same map from requested layer names to question/value maps, without an answers wrapper.
-  A leading { after JSON whitespace selects inline JSON; otherwise VALUE is an unchanged native file path. Use ./ before a literal brace-prefixed filename. Invalid inline JSON never falls back to a file.
-  Explicit answers are entirely prompt-free: missing required answers or invalid input fail without follow-up questions. Missing optional answers are allowed; provided optional values are still validated.
-  Relative answer-file paths use the invocation directory, unlike source paths. Files are read-only. Quote inline JSON for your shell; arguments may appear in shell history and process lists and are size-limited. Prefer files for larger input; neither route is for secrets."#;
-
-#[derive(Parser)]
+#[derive(Args)]
 #[command(
     name = "hydragen",
     bin_name = "hydragen",
@@ -79,10 +25,14 @@ Answers:
     color = clap::ColorChoice::Never,
     styles = clap::builder::Styles::plain(),
     max_term_width = 100,
-    about = "Build projects from shared layers"
+    about = "A development system for shared code, configuration and project files",
+    disable_help_subcommand = true,
+    help_template = help::usage_template(),
+    before_help = help::ROOT_HINT,
+    after_help = help::documentation()
 )]
 struct Cli {
-    /// Never prompt, even in a terminal
+    /// Run without asking questions
     #[arg(long, global = true)]
     non_interactive: bool,
 
@@ -90,50 +40,76 @@ struct Cli {
     command: Command,
 }
 
+// Keep one command factory for normal parsing, trusted diagnostic metadata, and
+// explicit help. Args still derives clap's field grammar and FromArgMatches.
+impl CommandFactory for Cli {
+    fn command() -> clap::Command {
+        help::configure(Self::augment_args(clap::Command::new("hydragen")))
+    }
+
+    fn command_for_update() -> clap::Command {
+        help::configure(Self::augment_args_for_update(clap::Command::new(
+            "hydragen",
+        )))
+    }
+}
+
+impl Parser for Cli {}
+
 #[derive(Subcommand)]
 enum Command {
-    /// Initialise a layer in the current directory
+    /// Set up the current directory as a layer
     Init(InitArgs),
-    /// Declare verified local layer dependencies without fetching or rendering
+    /// Add one or more layers to the current layer
     Add(AddArgs),
 }
 
 #[derive(Args)]
-#[command(next_line_help = true, after_help = ADD_HELP)]
+#[command(
+    next_line_help = true,
+    help_template = help::usage_template(),
+    before_help = "",
+    after_help = help::add()
+)]
 struct AddArgs {
-    /// Explicit local source paths, relative to the declaring layer manifest directory
+    /// Supply local layer directories, relative to the current layer manifest's directory
     #[arg(value_name = "SOURCE", required = true, num_args = 1..)]
     sources: Vec<String>,
 
-    /// Inline strict-JSON answer object or native file path; entirely prompt-free
+    /// Supply answers as a JSON object or from a file, without prompts
     #[arg(long, value_name = "VALUE")]
     answers: Option<std::path::PathBuf>,
 }
 
 #[derive(Args)]
-#[command(next_line_help = true, after_help = INIT_HELP)]
+#[command(
+    next_line_help = true,
+    help_template = help::usage_template(),
+    before_help = "",
+    after_help = help::init()
+)]
 struct InitArgs {
-    /// Optional name override: lowercase, optionally @scope/name (otherwise uses a safe directory-name suggestion)
+    /// Set the layer name (otherwise uses a safe directory-name suggestion)
     #[arg(short = 'n', long)]
     name: Option<String>,
 
-    /// Optional person or organisation name, or npm shorthand: Name <email> (URL)
+    /// Credit a person or organisation: a name or Name <email> (URL)
     #[arg(short = 'a', long)]
     author: Option<String>,
 
-    /// Optional author email (requires --author)
+    /// Include an author email address (requires --author)
     #[arg(long, requires = "author")]
     author_email: Option<String>,
 
-    /// Optional author absolute URL, including its scheme (requires --author)
+    /// Include an author URL with its scheme (requires --author)
     #[arg(long, requires = "author")]
     author_url: Option<String>,
 
-    /// Optional explanation of what the layer provides or is used for
+    /// Describe what the layer provides or is used for
     #[arg(short = 'd', long)]
     description: Option<String>,
 
-    /// Layer manifest format (defaults to yaml, creating layer.yaml)
+    /// Choose the layer manifest format (defaults to yaml, creating layer.yaml)
     #[arg(short = 'f', long, value_parser = ["yaml", "yml", "toml", "json", "jsonc"])]
     format: Option<String>,
 }
@@ -210,7 +186,9 @@ where
             let exit_code = u8::try_from(error.exit_code()).expect("clap exit code fits in u8");
             let fail_on_write_error = error.kind() == clap::error::ErrorKind::DisplayVersion;
             let text = match error.kind() {
-                clap::error::ErrorKind::DisplayHelp => error.render().to_string(),
+                clap::error::ErrorKind::DisplayHelp => {
+                    help::explicit(error.render().to_string(), &command, presentation)
+                }
                 clap::error::ErrorKind::DisplayVersion => {
                     format!("{}\n", env!("CARGO_PKG_VERSION"))
                 }
@@ -566,7 +544,7 @@ mod tests {
             let global_only = parse_output(&["hydragen", "--non-interactive"], decorated);
             assert_eq!(global_only.exit_code, 2);
             assert!(global_only.stderr);
-            assert!(global_only.text.contains("requires a subcommand"));
+            assert!(global_only.text.contains("requires a command"));
             assert!(global_only.text.contains("Usage: hydragen"));
             assert!(!global_only.text.contains("Could not parse"));
 
@@ -577,8 +555,9 @@ mod tests {
                 vec!["hydragen", "init", "-h"],
                 vec!["hydragen", "add", "--help"],
                 vec!["hydragen", "add", "-h"],
-                vec!["hydragen", "help", "init"],
-                vec!["hydragen", "help", "add"],
+                vec!["hydragen", "--non-interactive", "--help"],
+                vec!["hydragen", "init", "--non-interactive", "-h"],
+                vec!["hydragen", "--non-interactive", "add", "--help"],
                 vec!["hydragen", "--version"],
                 vec!["hydragen", "-V"],
             ] {
@@ -586,7 +565,6 @@ mod tests {
                 assert_eq!(output.exit_code, 0, "{arguments:?}");
                 assert!(!output.stderr, "{arguments:?}");
                 assert!(!output.text.contains("Error:"));
-                assert!(!output.text.contains('\x1b'));
                 if arguments
                     .iter()
                     .any(|argument| ["--version", "-V"].contains(argument))
@@ -594,6 +572,7 @@ mod tests {
                     assert_eq!(output.text, format!("{}\n", env!("CARGO_PKG_VERSION")));
                 } else {
                     assert!(output.text.contains("hydragen"));
+                    assert_eq!(output.text.contains('\x1b'), decorated);
                 }
                 assert!(output.text.ends_with('\n'));
             }
@@ -620,6 +599,63 @@ mod tests {
                 assert_eq!(output.text, format!("{}\n", env!("CARGO_PKG_VERSION")));
             } else {
                 assert!(output.text.contains("hydragen"));
+            }
+        }
+    }
+
+    #[test]
+    fn removed_help_commands_follow_the_shared_parser_failure_route() {
+        for decorated in [false, true] {
+            for arguments in [
+                vec!["hydragen", "help"],
+                vec!["hydragen", "help", "add"],
+                vec!["hydragen", "help", "init"],
+            ] {
+                let output = parse_output(&arguments, decorated);
+                let plain = console::strip_ansi_codes(&output.text);
+                assert_eq!(output.exit_code, 2);
+                assert!(output.stderr);
+                assert!(plain.contains("Unrecognized command 'help'"), "{plain}");
+                assert!(plain.contains("Usage: hydragen [OPTIONS] <COMMAND>"));
+                assert!(!plain.contains("[ARGS]"));
+                assert!(!plain.contains("Documentation:"));
+                assert!(!plain.contains(help::DOCUMENTATION_URL));
+                assert!(plain.ends_with("'hydragen --help'.\n"));
+            }
+        }
+        let mut command = Cli::command();
+        assert!(command.find_subcommand("help").is_none());
+        assert_eq!(
+            command
+                .try_get_matches_from_mut(["hydragen", "add"])
+                .unwrap_err()
+                .kind(),
+            clap::error::ErrorKind::MissingRequiredArgument,
+        );
+        assert!(Cli::try_parse_from(["hydragen", "init"]).is_ok());
+        assert!(Cli::try_parse_from(["hydragen", "init", "unexpected"]).is_err());
+    }
+
+    #[test]
+    fn unknown_commands_retain_actual_tokens_streams_and_status_with_familiar_wording() {
+        for decorated in [false, true] {
+            for token in ["notreal", "render", "ad", "bad\x1b[2J\ncommand"] {
+                let output = parse_output(&["hydragen", token], decorated);
+                let plain = console::strip_ansi_codes(&output.text);
+                let escaped = hydragen::diagnostic_text::display(token);
+                assert!(
+                    plain.contains(&format!("Unrecognized command '{escaped}'.")),
+                    "{plain}"
+                );
+                assert!(!plain.contains("subcommand"), "{plain}");
+                assert_eq!(output.exit_code, 2);
+                assert!(output.stderr);
+                assert_eq!(output.text.contains('\x1b'), decorated);
+                assert!(plain.contains("Usage: hydragen [OPTIONS] <COMMAND>"));
+                assert!(plain.ends_with("'hydragen --help'.\n"));
+                if token == "ad" {
+                    assert!(plain.contains("Tip: Did you mean 'add'?"));
+                }
             }
         }
     }
@@ -1282,9 +1318,8 @@ mod tests {
                 .render_long_help()
                 .to_string();
             for line in help.lines() {
-                // Clap keeps generated usage on one line; prose still wraps.
                 assert!(
-                    line.starts_with("Usage:") || line.len() <= width,
+                    line.trim() == help::DOCUMENTATION_URL || line.len() <= width,
                     "width {width}: {line:?}"
                 );
             }
@@ -1342,7 +1377,8 @@ mod tests {
                     let help = help_at_width(width, init, long);
                     for line in help.lines() {
                         assert!(
-                            console::measure_text_width(line) <= width,
+                            line.trim() == help::DOCUMENTATION_URL
+                                || console::measure_text_width(line) <= width,
                             "width {width}: {line:?}"
                         );
                     }
@@ -1352,8 +1388,8 @@ mod tests {
                     assert!(prose.contains("--non-interactive"));
                     if init {
                         for phrase in [
-                            "Layer manifest format (defaults to yaml, creating layer.yaml)",
-                            "Optional name override",
+                            "Choose the layer manifest format (defaults to yaml, creating layer.yaml)",
+                            "Set the layer name",
                             "current directory name",
                             "Any input flag: flag-only input; no follow-up questions.",
                             "Input flags are --name, --author, --author-email, --author-url, --description and --format.",
@@ -1390,7 +1426,14 @@ mod tests {
                         assert!(help.contains("-d, --description <DESCRIPTION>\n"));
                         assert!(help.contains("-f, --format <FORMAT>\n"));
                         assert!(prose.contains("yaml, yml, toml, json, jsonc"));
-                        let examples = INIT_HELP.split("\n\nInput:").next().unwrap();
+                        let authored = help::init().to_string();
+                        let examples = authored
+                            .split("Examples:")
+                            .nth(1)
+                            .unwrap()
+                            .split("\n\nInput:")
+                            .next()
+                            .unwrap();
                         assert!(help.contains(examples), "examples changed: {help}");
                     }
                 }
@@ -1539,6 +1582,10 @@ mod tests {
             vec!["hydragen", "--help"],
             vec!["hydragen", "init", "--help"],
             vec!["hydragen", "add", "--help"],
+            vec!["hydragen", "help"],
+            vec!["hydragen", "help", "add"],
+            vec!["hydragen", "notreal"],
+            vec!["hydragen", "render"],
             vec!["hydragen", "--version"],
             vec!["hydragen", "init", "--unknown"],
             vec!["hydragen", "init", "--format", "invalid"],
