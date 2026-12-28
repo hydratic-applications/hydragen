@@ -428,14 +428,27 @@ fn independent_failures_are_grouped_in_source_order_with_base_and_no_partial_upd
     fs::write(invalid.join("layer.yaml"), "name: [\n").unwrap();
     let original = "name: app\nhydragen: =0.1.0\n";
     let path = fixture.current(LayerManifestFormat::Yaml, original);
-    let output = fixture.run(&[
-        "add",
-        "../valid",
-        "../missing",
-        "../invalid",
-        "bare-name",
-        "shared@1.2.0",
-    ]);
+    let selected_base = fixture.app.canonicalize().unwrap();
+    // Unix cwd reporting may resolve a temporary-directory symlink. Use that
+    // canonical spelling there; keep Windows' supplied spelling so extended
+    // canonical prefixes still exercise relative-base context.
+    let invocation = if cfg!(windows) {
+        fixture.app.clone()
+    } else {
+        selected_base.clone()
+    };
+    let output = run(
+        &invocation,
+        &[
+            "add",
+            "../valid",
+            "../missing",
+            "../invalid",
+            "bare-name",
+            "shared@1.2.0",
+        ],
+        &[],
+    );
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
     let error = text(&output.stderr);
@@ -466,9 +479,11 @@ fn independent_failures_are_grouped_in_source_order_with_base_and_no_partial_upd
             "Source 'shared@1.2.0'",
         ],
     );
-    assert!(
-        !error.contains("Paths are relative"),
-        "same-directory base is noise: {error}"
+    // Context is suppressed only for lexically equal invocation/base paths.
+    assert_eq!(
+        error.contains("Paths are relative"),
+        invocation != selected_base,
+        "{error}"
     );
     assert!(
         !error.contains(&invalid.display().to_string()),
@@ -588,7 +603,16 @@ fn nearest_occupied_selection_is_not_skipped_for_valid_parent_or_lower_priority(
         let output = run(&nested, &["add", "../missing"], &[]);
         assert!(!output.status.success());
         let error = text(&output.stderr);
-        assert!(error.contains(&nested.join("layer.yaml").display().to_string()));
+        assert!(
+            error.contains(
+                &nested
+                    .canonicalize()
+                    .unwrap()
+                    .join("layer.yaml")
+                    .display()
+                    .to_string()
+            )
+        );
         assert!(
             !error.contains("source argument"),
             "prerequisite must fail alone: {error}"
@@ -1333,7 +1357,15 @@ fn source_definition_profile_alias_and_resource_failures_have_attributed_diagnos
         let error = assert_answer_refusal(&output, &path, original);
         assert!(error.contains(summary), "{error}");
         assert!(error.contains(fact), "{error}");
-        assert!(error.contains("../rules/layer.yaml"), "{error}");
+        assert!(
+            error.contains(
+                &Path::new("../rules")
+                    .join("layer.yaml")
+                    .display()
+                    .to_string()
+            ),
+            "{error}"
+        );
         assert!(
             !error.contains("Internal layer manifest schema error"),
             "{error}"

@@ -161,12 +161,13 @@ fn every_supported_directory_counts_as_occupied() {
 #[test]
 fn unexpected_inspection_errors_are_not_absence() {
     let directory = tempfile::tempdir().unwrap();
-    let file = directory.path().join("not-a-directory");
-    fs::write(&file, "unchanged").unwrap();
-    let error = discover(&file).unwrap_err();
+    // NUL is rejected as an invalid native path on both platforms. In contrast,
+    // inspecting a child of a regular file may return NotFound on Windows.
+    let invalid = directory.path().join("invalid\0directory");
+    let error = discover(&invalid).unwrap_err();
     assert!(error.to_string().contains("inspect layer manifest path"));
     assert!(error.to_string().contains("layer.yaml"));
-    assert_eq!(fs::read_to_string(file).unwrap(), "unchanged");
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
 }
 
 #[test]

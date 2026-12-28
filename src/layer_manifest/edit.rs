@@ -281,6 +281,98 @@ mod tests {
     use super::*;
     use std::path::Path;
 
+    fn planned_answers() -> (tempfile::TempDir, AnswerAdditions) {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        let source = root.path().join("source");
+        std::fs::create_dir(&app).unwrap();
+        std::fs::create_dir(&source).unwrap();
+        std::fs::write(
+            app.join("layer.json"),
+            r#"{"name":"app","hydragen":"=0.1.0"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            source.join("layer.json"),
+            r#"{"name":"source","hydragen":"=0.1.0","questions":{"q":{"type":"integer"}}}"#,
+        )
+        .unwrap();
+        let plan = crate::dependencies::prepare_add(&app, &["../source".into()]).unwrap();
+        let questions = crate::questions::prepare_questions(&plan).unwrap();
+        let supplied = crate::questions::decode_inline_answers(r#"{"source":{"q":0}}"#).unwrap();
+        let answers = questions.complete(&supplied).unwrap();
+        (root, answers)
+    }
+
+    #[test]
+    fn public_editor_refuses_existing_answers_even_when_equal_to_the_plan() {
+        use std::error::Error;
+
+        let (_root, answers) = planned_answers();
+        let mut layer = original();
+        layer.document["answers"] = serde_json::json!({"source": {"q": 0}});
+        let before = layer.document.clone();
+        let error = append_dependencies_and_answers(&layer, &[], &answers).unwrap_err();
+        assert!(matches!(&error, EditError::UnsupportedEdit { .. }));
+        assert!(
+            error
+                .to_string()
+                .contains("Refusing to replace existing answer source/q.")
+        );
+        assert!(error.source().is_none());
+        assert_eq!(layer.document, before);
+    }
+
+    #[test]
+    fn malformed_public_loaded_data_is_rejected_without_mutating_the_input() {
+        use std::error::Error;
+
+        let (_root, answers) = planned_answers();
+        let mut layer = original();
+        layer.document["dependencies"] = serde_json::json!({});
+        let before = layer.document.clone();
+        let error = append_dependencies(&layer, &["../new"]).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Loaded layer manifest dependencies are not an array.")
+        );
+        assert!(error.source().is_none());
+        assert_eq!(layer.document, before);
+
+        layer.document = serde_json::json!({"name": "UPPER", "hydragen": "=0.1.0"});
+        let before = layer.document.clone();
+        let error = append_dependencies_and_answers(&layer, &[], &answers).unwrap_err();
+        assert!(matches!(&error, EditError::InvalidCandidate { .. }));
+        assert!(error.source().unwrap().is::<LayerManifestError>());
+        assert_eq!(layer.document, before);
+    }
+
+    #[test]
+    fn serialization_refusal_is_attributed_without_returning_a_lossy_candidate() {
+        use std::error::Error;
+
+        let mut layer = original();
+        layer.format = LayerManifestFormat::Toml;
+        layer.document["extra"] = Value::Null;
+        let before = layer.document.clone();
+        let error = append_dependencies(&layer, &[]).unwrap_err();
+        assert!(matches!(
+            &error,
+            EditError::UnsupportedEdit {
+                format: LayerManifestFormat::Toml,
+                ..
+            }
+        ));
+        assert!(
+            error
+                .to_string()
+                .contains("Could not safely edit toml layer manifest")
+        );
+        assert!(error.source().is_none());
+        assert_eq!(layer.document, before);
+    }
+
     fn original() -> LoadedLayerManifest {
         parse_source(
             Path::new("/diagnostic-only/layer.json"),

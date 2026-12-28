@@ -353,7 +353,7 @@ layer manifest was formatted; a repeat already in the standard layout reports
 no changes. No-change results are informational and still exit successfully.
 Warnings and errors from either command use
 standard error, and errors return a nonzero exit status. Global
-`--non-interactive` is accepted before or after either subcommand.
+`--non-interactive` is accepted before or after either command.
 
 Terminal status messages use colour only when all standard streams are terminals,
 CI is disabled, and `TERM` is not `dumb`. A nonempty `NO_COLOR` or `CLICOLOR=0`
@@ -407,6 +407,13 @@ Older Hydragen binaries that support only string authors cannot read the object 
 Supported formats are **YAML** (`layer.yaml` or `layer.yml`), **TOML**
 (`layer.toml`), **JSON** (`layer.json`), and **JSON with comments** (`layer.jsonc`).
 The filename is fixed by the format, not by the layer's name.
+The JSONC decoder limits nesting to 512 arrays/objects, counting the root object;
+property names do not add depth. Content validation can impose tighter limits.
+
+**YAML compatibility change:** Explicit type tags must resolve to standard YAML
+identities. Replace former aliases such as `!str` and `!int` with `!!str` and
+`!!int`; binary data remains unsupported. See the
+[YAML migration reference](docs/yaml-layer-manifests.md), including custom tag handles.
 
 If more than one layer manifest is present, the priority order is:
 
@@ -507,13 +514,17 @@ contracts; deliberate breaking changes require a reviewed major. See
 assessments, local checks, and the separately pending publishing integration.
 
 CI separates **Testing** from coverage. Testing reports **Run tests on stable
-Rust** and **Run tests on minimum supported Rust** independently, using the
-minimum from `Cargo.toml` for the latter.
+Rust** and **Run tests on minimum supported Rust** independently on Linux, using
+the minimum from `Cargo.toml` for the latter. A separate **Build and test on Windows
+(stable and minimum Rust)** job builds and runs ordinary locked tests with both
+compilers, using the same validated minimum. Its automated native process checks
+do not replace manual real-console checks for mode restoration after completion,
+timeout, Escape or Ctrl-C.
 
 PRs use **Coverage**; pushes to `main` use **Coverage on main**. In either,
 **Generate coverage report** retains one shared report even below
 target. **Check total coverage** and **Check changed-line coverage** independently
-require at least **80%**, using unrounded line counts. A PR with no changed measured
+require at least **90%**, using unrounded line counts. A PR with no changed measured
 executable lines reports changed-line coverage as not applicable.
 **Upload main coverage to Codecov** is present only in Coverage on main, sending
 the same report on main pushes or manual runs of that workflow on `main`. It does

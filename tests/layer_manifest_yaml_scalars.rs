@@ -14,7 +14,7 @@ const BINARY_TAGS: [(&str, &str); 20] = [
     ("%TAG !b! tag:yaml.org,\n---\n", "!b!2002:binary"),
     ("%TAG ! tag:yaml.org,2002:\n---\n", "!binary"),
     ("%TAG !! tag:yaml.org,2002:b\n---\n", "!!inary"),
-    // serde-saphyr also recognizes local and legacy compatibility identities.
+    // Former local/legacy aliases remain rejected, now with migration guidance.
     // Their directive spellings must be checked after parser resolution too.
     ("", "!binary"),
     ("", "!<!binary>"),
@@ -111,16 +111,21 @@ fn assert_binary_rejected(format: Format, text: &str) {
         message.contains("line ") && message.contains("column "),
         "{message}"
     );
+    assert!(message.contains("resolved tag "), "{message}");
+    assert!(message.contains("!<tag:yaml.org,2002:str>"), "{message}");
 }
 
 #[test]
-fn yaml_binary_tag_matrix_matches_the_maintained_parsers_binary_semantics() {
-    // This independent check makes sure the rejection matrix is limited to
-    // binary aliases actually recognized by the current maintained parser.
-    for (prefix, tag) in BINARY_TAGS {
+fn yaml_standard_binary_tags_still_decode_upstream_but_are_rejected_by_hydragen() {
+    // Only the standard identities in the matrix retain binary semantics in
+    // serde-saphyr 3. Hydragen rejects those as data and rejects legacy aliases too.
+    for (prefix, tag) in &BINARY_TAGS[..7] {
         let text = format!("{prefix}name: {tag} SGVsbG8=");
         let document: Value = serde_saphyr::from_str(&text).unwrap();
         assert_eq!(document, json!({"name": "Hello"}), "{text}");
+        for format in YAML_FORMATS {
+            assert_binary_rejected(format, &text);
+        }
     }
 }
 
@@ -222,14 +227,15 @@ fn yaml_binary_tag_rejection_does_not_change_ordinary_or_explicit_strings() {
             "!binary SGVsbG8=",
             "tag:yaml.org,2002:!binary",
             "!<!!binary> SGVsbG8=",
+            "!int 42",
+            "!!str 123",
+            "!str 123",
         ] {
             for scalar in [
                 format!("'{value}'"),
                 format!("\"{value}\""),
                 format!("!!str '{value}'"),
                 format!("!<tag:yaml.org,2002:str> '{value}'"),
-                format!("!str '{value}'"),
-                format!("!<tag:yaml.org,2002:!str> '{value}'"),
                 format!("! '{value}'"),
             ] {
                 for (pointer, key, text) in positions(&scalar) {
@@ -263,11 +269,17 @@ fn yaml_binary_tag_rejection_does_not_change_ordinary_or_explicit_strings() {
         let document = read(format, "# !!binary SGVsbG8=\nhydragen: '=0.1.0'\nname: root\nauthor: |-\n  !!binary SGVsbG8=\nextra: >-\n  !<tag:yaml.org,2002:binary> /w==\n").unwrap();
         assert_eq!(document["author"], "!!binary SGVsbG8=");
         assert_eq!(document["extra"], "!<tag:yaml.org,2002:binary> /w==");
+        let document = read(
+            format,
+            "name: root\nextra: |-\n  !int 42\n  !!str 123\nhydragen: '=0.1.0'\n",
+        )
+        .unwrap();
+        assert_eq!(document["extra"], "!int 42\n!!str 123");
     }
 }
 
 #[test]
-fn yaml_local_and_legacy_integer_tags_retain_explicit_numeric_semantics() {
+fn yaml_local_and_legacy_integer_tags_require_explicit_migration() {
     let tags = [
         ("", "!int"),
         ("", "!<!int>"),
@@ -278,13 +290,8 @@ fn yaml_local_and_legacy_integer_tags_retain_explicit_numeric_semantics() {
     ];
     for format in YAML_FORMATS {
         for (prefix, tag) in tags {
-            let document = read(
-                format,
-                &format!("{prefix}hydragen: '=0.1.0'\nname: root\nextra: {tag} '0X2A'"),
-            )
-            .unwrap();
-            assert_eq!(document["extra"], 42);
             for scalar in [
+                "0X2A",
                 "18_446_744_073_709_551_616",
                 "-0X8000000000000001",
                 "0b10000000000000000000000000000000000000000000000000000000000000000",
@@ -297,8 +304,10 @@ fn yaml_local_and_legacy_integer_tags_retain_explicit_numeric_semantics() {
                             "{error}"
                         );
                         assert!(
-                            error.to_string().contains("invalid u64")
-                                || error.to_string().contains("invalid i64"),
+                            error.to_string().contains("local or legacy type alias")
+                                && error.to_string().contains("!<tag:yaml.org,2002:int>")
+                                && error.to_string().contains("line ")
+                                && error.to_string().contains("column "),
                             "{error}"
                         );
                     }
@@ -313,6 +322,179 @@ fn yaml_local_and_legacy_integer_tags_retain_explicit_numeric_semantics() {
                 matches!(error, LayerManifestError::Decode { .. }),
                 "{error}"
             );
+            assert!(
+                error.to_string().contains("local or legacy type alias"),
+                "{error}"
+            );
+            // Expanded standard tags remain unambiguous under every directive
+            // in this migration matrix. Loading never edits the source file.
+            let migrated = format!(
+                "{prefix}name: root\nextra: !<tag:yaml.org,2002:int> '0X2A'\nhydragen: '=0.1.0'\n"
+            );
+            assert_eq!(read(format, &migrated).unwrap()["extra"], 42);
+        }
+    }
+}
+
+#[test]
+fn yaml_known_legacy_types_reject_with_resolved_identity_and_standard_correction() {
+    for format in YAML_FORMATS {
+        for (kind, payload) in [
+            ("str", "'123'"),
+            ("int", "'42'"),
+            ("bool", "'true'"),
+            ("float", "'1.5'"),
+            ("null", "'null'"),
+            ("timestamp", "'2026-12-28'"),
+            ("seq", "[one, two]"),
+            ("map", "{key: value}"),
+        ] {
+            for (prefix, tag, identity) in [
+                ("".to_owned(), format!("!{kind}"), format!("!{kind}")),
+                ("".to_owned(), format!("!<!{kind}>"), format!("!{kind}")),
+                ("".to_owned(), format!("!<!!{kind}>"), format!("!!{kind}")),
+                (
+                    "".to_owned(),
+                    format!("!<tag:yaml.org,2002:!{kind}>"),
+                    format!("tag:yaml.org,2002:!{kind}"),
+                ),
+                (
+                    "%TAG !! tag:yaml.org,2002:!\n---\n".to_owned(),
+                    format!("!!{kind}"),
+                    format!("tag:yaml.org,2002:!{kind}"),
+                ),
+            ] {
+                let text = format!("{prefix}name: root\nextra: {tag} {payload}\n");
+                let error = read(format, &text).unwrap_err();
+                assert!(
+                    matches!(error, LayerManifestError::Decode { .. }),
+                    "{error}"
+                );
+                let message = error.to_string();
+                for expected in [
+                    format!("YAML tag {identity} is a local or legacy type alias"),
+                    format!("!<tag:yaml.org,2002:{kind}>"),
+                    format!("at line {}, column ", prefix.lines().count() + 2),
+                ] {
+                    assert!(message.contains(&expected), "{text}\n{message}");
+                }
+            }
+        }
+        // Tags on collection roots are inspected too, before content validation.
+        for text in ["!map {name: root}", "name: root\nextra: !seq [one]"] {
+            let error = read(format, text).unwrap_err();
+            assert!(
+                error.to_string().contains("local or legacy type alias"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn yaml_legacy_string_tags_reject_keys_anchors_and_block_values_without_rewriting() {
+    for format in YAML_FORMATS {
+        for tag in ["!str", "!<!!str>", "!<tag:yaml.org,2002:!str>"] {
+            for (_, _, text) in positions(&format!("{tag} '123'")) {
+                let error = read(format, &text).unwrap_err();
+                assert!(
+                    matches!(error, LayerManifestError::Decode { .. }),
+                    "{error}"
+                );
+                assert!(
+                    error.to_string().contains("!<tag:yaml.org,2002:str>"),
+                    "{error}"
+                );
+            }
+            for text in [
+                format!("name: root\nextra: &text {tag} '123'\nauthor: *text"),
+                format!("name: root\nextra: &text {tag} '123'\ncopy: {{ *text: value }}"),
+                format!("name: root\nextra: {tag} |-\n  !int 123\n"),
+            ] {
+                let directory = tempfile::tempdir().unwrap();
+                let path = directory.path().join(format.filename());
+                fs::write(&path, &text).unwrap();
+                let error = discover(directory.path()).unwrap().load().unwrap_err();
+                assert!(
+                    matches!(error, LayerManifestError::Decode { .. }),
+                    "{error}"
+                );
+                assert!(
+                    error.to_string().contains("local or legacy type alias"),
+                    "{error}"
+                );
+                assert_eq!(fs::read_to_string(path).unwrap(), text);
+            }
+        }
+    }
+}
+
+#[test]
+fn yaml_tag_directives_take_precedence_over_conventional_handle_spellings() {
+    for format in YAML_FORMATS {
+        for (prefix, int, string) in [
+            ("%TAG ! tag:yaml.org,2002:\n---\n", "!int", "!str"),
+            ("%TAG !t! tag:yaml.org,2002:\n---\n", "!t!int", "!t!str"),
+            (
+                "%TAG !i! tag:yaml.org,2002:i\n%TAG !s! tag:yaml.org,2002:s\n---\n",
+                "!i!nt",
+                "!s!tr",
+            ),
+            (
+                "%TAG !t! tag:yaml.org,\n---\n",
+                "!t!2002:int",
+                "!t!2002:str",
+            ),
+        ] {
+            let text = format!(
+                "{prefix}name: root\nextra: &number {int} '0X2A'\ncopy: [*number]\nauthor: &text {string} 123\ndescription: *text\nkeys:\n  ? {string} 123\n  : value\nhydragen: '=0.1.0'\n"
+            );
+            assert_eq!(
+                read(format, &text).unwrap(),
+                json!({"name":"root","extra":42,"copy":[42],"author":"123","description":"123","keys":{"123":"value"},"hydragen":"=0.1.0"})
+            );
+            let error = read(
+                format,
+                &format!("{prefix}name: root\nextra: {int} '18446744073709551616'"),
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("i64/u64 range"), "{error}");
+            let error = read(
+                format,
+                &format!("{prefix}name: root\n? {int} '42'\n: value"),
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("string object key"), "{error}");
+        }
+        for prefix in ["%TAG !! !\n---\n", "%TAG !! tag:yaml.org,2002:!\n---\n"] {
+            let error =
+                read(format, &format!("{prefix}name: root\nextra: !!int '42'")).unwrap_err();
+            assert!(
+                error.to_string().contains("local or legacy type alias"),
+                "{error}"
+            );
+            assert!(
+                error.to_string().contains("!<tag:yaml.org,2002:int>"),
+                "{error}"
+            );
+            // Following the correction works even though `!!` remains rebound.
+            let text = format!(
+                "{prefix}name: root\nextra: !<tag:yaml.org,2002:int> '42'\nhydragen: '=0.1.0'\n"
+            );
+            assert_eq!(read(format, &text).unwrap()["extra"], 42);
+        }
+        for (prefix, tag) in [
+            ("%TAG !! tag:example.invalid,2026:\n---\n", "!!int"),
+            ("%TAG ! tag:example.invalid,2026:\n---\n", "!str"),
+            ("", "!custom"),
+        ] {
+            let error =
+                read(format, &format!("{prefix}name: root\nextra: {tag} '42'")).unwrap_err();
+            assert!(
+                matches!(error, LayerManifestError::Decode { .. }),
+                "{error}"
+            );
+            assert!(error.to_string().contains("unsupported tag"), "{error}");
         }
     }
 }

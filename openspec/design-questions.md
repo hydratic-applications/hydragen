@@ -101,7 +101,19 @@ design everything upfront.
      and [discovery/loading separation](changes/archive/2026-10-17-support-layer-manifest-formats/design.md#separate-discovery-loading-validation-and-presentation).
      This supersedes the JSON-only part of the historical
      [layer manifest location decision](changes/archive/2026-10-16-define-layer-manifest/design.md#agreed-layer-manifest-filename-location-and-format),
-     not its repository-root location.
+      not its repository-root location.
+    - **YAML tag compatibility refinement:** The latest YAML-parser migration
+      requires standard type-tag identities such as `!!str` and `!!int`, including
+      handles that resolve to their standard URIs. Former local/legacy aliases
+      such as `!str` and `!int` are explicitly rejected with migration guidance;
+      binary data remains unsupported. The user chose this bounded input change
+      rather than a compatibility adapter or retaining an outdated parser. See the
+       [tag migration decision](changes/update-dependencies-full-coverage/design.md#require-standard-yaml-tag-identities-rather-than-retain-legacy-aliases).
+    - **JSONC depth refinement:** Count actual array/object containers toward the
+      upgraded parser's 512-container limit, not object-property ranges. The user
+      approved expanded deep-object acceptance and changed depth-error locations;
+      strict JSON token checks and schema limits remain. See the
+      [JSONC depth decision](changes/update-dependencies-full-coverage/design.md#adopt-the-jsonc-parsers-consistent-container-depth-limit).
    - **Partial resolution:** The CLI renders the layer result of a dependent layer
      into its workspace. The layer result is the files and directory structure
      produced by applying its contributions to inherited content; the workspace
@@ -385,6 +397,53 @@ design everything upfront.
       generative layer model, simplicity, connected dependencies, and visibility
       into the result; see the
       [identity decision](changes/archive/2026-10-19-define-cli-visual-identity/design.md#preserve-the-meaning-of-the-name-and-icon).
+    - **Help-presentation decision:** Eligible terminal help uses the same
+      restrained hierarchy as guided prompts: accented headings, bold syntax,
+      and dimmed secondary annotations, with complete readable plain fallbacks.
+      This replaces the previous always-plain-help policy; version output,
+      diagnostic classification, automation gates, and syntax-first handling remain
+      unchanged. Application-owned parser summaries now use command rather than
+      subcommand, without rewriting opaque fallback details. See the
+      [help presentation design](changes/improve-help-presentation/design.md#use-a-restrained-hierarchy-drawn-from-the-existing-prompt-style)
+      and [diagnostic isolation](changes/improve-help-presentation/design.md#keep-claps-command-definition-authoritative-and-diagnostics-plain).
+      The selected content refinement keeps a broader development-system
+      description at the start of root help and adds a repository documentation
+      footer to root/init/add help, without moving essential guidance online. See
+      the [introduction and documentation decision](changes/improve-help-presentation/design.md#keep-an-accurate-introduction-and-put-full-documentation-after-command-help).
+      Command summaries lead with the user's action, with concise local
+      explanations of their target and actual effect; a standing authoring rule
+      in `AGENTS.md` applies this clarity standard to future commands, including
+      accurate implications about repeatability, item counts and omitted
+      arguments. See the
+      [command explanation decision](changes/improve-help-presentation/design.md#explain-the-users-action-before-constraints-or-implementation-detail)
+      and [authoring guidance](changes/improve-help-presentation/design.md#make-clear-command-explanations-a-standing-authoring-rule).
+      Root help also signals command-specific input with `[ARGS]` and a
+      concise help hint while retaining precise native per-command usage and
+      unchanged operational argument parsing. See the
+      [root usage decision](changes/improve-help-presentation/design.md#make-command-specific-input-discoverable-from-root-usage).
+      The selected help interface removes the redundant `help` subcommand,
+      retaining `-h` / `--help` at each command level without a hidden alias.
+      This deliberately breaks the old help-command forms; shared usage-error
+      handling remains. See the
+      [help interface decision](changes/improve-help-presentation/design.md#offer-help-through-flags-without-a-separate-help-command).
+      Option descriptions follow the same clarity standard, with contextual help
+      labels that name the relevant command explicitly and locally available
+      input/default requirements. See the
+      [option explanation decision](changes/improve-help-presentation/design.md#explain-options-by-their-effect-and-accepted-input).
+      **Agreed cross-output refinement:** Use one opening blank line per
+      all-terminal, CI-disabled invocation across every command and outcome,
+      independent of colour; leave captured output unchanged. Share displayed
+      usage and neutral syntax styling between help and parser errors, including
+      root `[ARGS]`, while preserving canonical parsing/context evidence.
+      This supersedes compact-output no-gap and help-only syntax exceptions.
+      See the [spacing decision](changes/improve-help-presentation/design.md#begin-terminal-output-consistently-across-commands-and-outcomes)
+      and [shared syntax decision](changes/improve-help-presentation/design.md#reuse-trusted-usage-syntax-across-help-and-diagnostics).
+      This refinement is implemented and verified; the linked verification
+      record distinguishes its current results from initial-implementation evidence.
+      The initial help implementation and terminal review are complete; see the
+      [verification record](changes/improve-help-presentation/verification.md)
+      for evidence and unverified environments. This increment does not settle
+      broader success criteria.
     - **Dependency feedback decision:** Use a compact result naming the destination
       layer and separate counted `Added` and `Already present` name lists. Group
       independent errors cleanly in source order with actionable details and a
@@ -501,6 +560,14 @@ design everything upfront.
       Transitive aggregation, application/rendering, automatic
       defaults, changed answers/reset, question changes on updates and migrations,
       and secret handling remain future design work.
+    - **Proposed single-layer answer shorthand:** When one verified, deduplicated
+      layer is explicitly requested, accept its direct question/value object
+      alongside the existing layer-name-grouped input, for both inline JSON and
+      answer files. Multiple requests still require layer-name groups. Matching
+      layer keys keep grouped precedence, and stored answers remain grouped.
+      This follow-up is separate from help presentation and is not implemented.
+      See the [request-count decision](changes/allow-unwrapped-single-layer-answers/design.md#count-effective-explicit-requests-after-verification)
+      and [unambiguous layout rule](changes/allow-unwrapped-single-layer-answers/design.md#preserve-grouped-input-precedence-without-validation-retries).
 
 <a id="15-layer-and-hydragen-version-compatibility"></a>
 

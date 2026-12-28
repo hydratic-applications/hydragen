@@ -264,6 +264,37 @@ mod tests {
     }
 
     #[test]
+    fn closure_after_reading_a_valid_author_stops_before_the_next_project_file() {
+        let context = Context::for_tests();
+        let mut reads = Vec::new();
+        collect_with_reader(Path::new("."), &context, |path| {
+            reads.push(path.file_name().unwrap().to_owned());
+            context.close_for_tests();
+            Some(r#"{"author":"Late author"}"#.into())
+        })
+        .unwrap();
+        assert_eq!(reads, [std::ffi::OsString::from("package.json")]);
+        assert!(context.choices_for_tests().unwrap().is_empty());
+        for python in [false, true] {
+            let contents = if python {
+                "[project]\nauthors = [{name = 'Late Python'}]"
+            } else {
+                "[package]\nauthors = ['Late Cargo']"
+            };
+            assert!(!collect_toml(contents, &context, python).unwrap());
+        }
+        assert!(context.choices_for_tests().unwrap().is_empty());
+    }
+
+    #[test]
+    fn package_without_author_keeps_collection_active_and_does_not_infer_one() {
+        let context = Context::for_tests();
+        assert!(collect_package(r#"{"contributors":["Not an author"]}"#, &context).unwrap());
+        assert!(context.active());
+        assert!(context.choices_for_tests().unwrap().is_empty());
+    }
+
+    #[test]
     fn closed_context_collects_no_records_and_does_not_open_project_files() {
         let directory = fixture("conflicts");
         let context = Context::for_tests();

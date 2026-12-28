@@ -249,6 +249,23 @@ fn answer_limits_are_shared_and_not_normal_input_retries() {
 }
 
 #[test]
+fn question_patterns_preserve_engine_unicode_whitespace_semantics() {
+    let whitespace = compile(&json!({"type":"string","pattern":r"^\s+$"})).unwrap();
+    let nonblank = compile(&json!({"type":"string","pattern":r"\S"})).unwrap();
+    // Rust engine whitespace includes NEXT LINE but excludes BOM; ECMA-262
+    // makes the opposite choices. These values must not change on upgrade.
+    for (text, blank) in [
+        ("\u{0085}", true),
+        ("\u{00a0}\u{2003}", true),
+        ("\u{feff}", false),
+        ("\u{200b}", false),
+    ] {
+        assert_eq!(whitespace.validate(&json!(text)).is_ok(), blank, "{text:?}");
+        assert_eq!(nonblank.validate(&json!(text)).is_ok(), !blank, "{text:?}");
+    }
+}
+
+#[test]
 fn regex_backtracking_failures_are_fatal_with_typed_evaluation_evidence() {
     // Based on upstream unfinished_matches.rs's failed-lookbehind fixture.
     // Many candidate positions exceed the unchanged production 10,000 limit.
@@ -266,6 +283,100 @@ fn regex_backtracking_failures_are_fatal_with_typed_evaluation_evidence() {
         );
         assert!(!error.is_retryable());
     }
+}
+
+#[test]
+fn standalone_if_rejects_malformed_patterns_as_attributed_content() {
+    let authored = json!({"if":{"pattern":"["}});
+    let failure = compile(&authored).unwrap_err();
+    assert_eq!(failure.kind, DefinitionErrorKind::InvalidSchema);
+    assert_eq!(failure.path, "/if/pattern");
+    assert!(failure.message.contains("regex"), "{failure}");
+
+    let source =
+        json!({"name":"source","hydragen":"=0.1.0","questions":{"q/~":authored}}).to_string();
+    let error =
+        parse_source(Path::new("layer.json"), LayerManifestFormat::Json, source).unwrap_err();
+    let hydragen::LayerManifestError::Metadata {
+        source: hydragen::MetadataError::Schema(maintained::Error::Content(violation)),
+        ..
+    } = error
+    else {
+        panic!("an authored invalid pattern is not an internal setup failure");
+    };
+    assert_eq!(violation.instance_path, "/questions/q~1~0/if/pattern");
+    let maintained::ViolationKind::QuestionDefinition(definition) = violation.kind else {
+        panic!("authored schema evidence must not be flattened");
+    };
+    assert_eq!(definition.kind, DefinitionErrorKind::InvalidSchema);
+    assert_eq!(definition.path, violation.instance_path);
+
+    // A valid standalone condition imposes no then/else constraint.
+    let valid = compile(&json!({"if":{"type":"string","pattern":"^x"}})).unwrap();
+    valid.validate(&json!("x")).unwrap();
+    valid.validate(&json!("other")).unwrap();
+    valid.validate(&json!(42)).unwrap();
+}
+
+#[test]
+fn local_pointer_array_indices_require_canonical_decimal_spelling() {
+    let authored = json!({"allOf":[true,{"const":7}],"$ref":"#/allOf/1"});
+    let compiled = compile(&authored).unwrap();
+    compiled.validate(&json!(7)).unwrap();
+    assert!(compiled.validate(&json!(8)).unwrap_err().is_retryable());
+    for index in ["01", "+1"] {
+        let mut invalid = authored.clone();
+        invalid["$ref"] = json!(format!("#/allOf/{index}"));
+        let failure = compile(&invalid).unwrap_err();
+        assert!(
+            matches!(
+                failure.kind,
+                DefinitionErrorKind::InvalidSchema | DefinitionErrorKind::UnsupportedProfile
+            ),
+            "{failure:?}"
+        );
+        assert_eq!(failure.keyword, "$ref");
+    }
+}
+
+#[test]
+fn false_property_names_reject_the_specific_escaped_name_not_the_whole_object() {
+    let validator = compile(&json!({
+        "type":"object",
+        "properties":{"payload":{"type":"object","propertyNames":false}}
+    }))
+    .unwrap();
+    validator.validate(&json!({"payload":{}})).unwrap();
+    let failure = validator
+        .validate(&json!({"payload":{"a/b~c":42}}))
+        .unwrap_err();
+    assert!(failure.is_retryable());
+    let AnswerValidationError::Rejected(violation) = failure else {
+        panic!("a forbidden property name is a normal constraint rejection");
+    };
+    assert_eq!(violation.instance_path, "/payload/a~1b~0c");
+    assert_eq!(violation.schema_path, "/properties/payload/propertyNames");
+    assert_eq!(violation.keyword, "propertyNames");
+}
+
+#[test]
+fn nested_referenced_backtracking_errors_remain_fatal_and_located_at_the_answer() {
+    let validator = compile(&json!({
+        "$defs":{"value":{"type":"string","pattern":r"(?<=x)c"}},
+        "type":"object",
+        "properties":{"payload":{"$ref":"#/$defs/value"}}
+    }))
+    .unwrap();
+    let failure = validator
+        .validate(&json!({"payload":"c".repeat(20_000)}))
+        .unwrap_err();
+    assert!(!failure.is_retryable());
+    let AnswerValidationError::Evaluation(violation) = failure else {
+        panic!("unfinished regex matching is not editable input rejection");
+    };
+    assert_eq!(violation.instance_path, "/payload");
+    assert_eq!(violation.schema_path, "/$defs/value/pattern");
+    assert_eq!(violation.keyword, "pattern");
 }
 
 #[test]

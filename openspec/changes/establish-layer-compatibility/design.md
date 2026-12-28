@@ -377,6 +377,45 @@ candidate worktree root. A missing local object is an evidence failure, not a
 reason to fetch. Bounded subprocess execution must keep its process-group leader
 unreaped until final owned group cleanup; never signal the group after reaping.
 
+## Latest-main integration before PR publication
+
+The user requested integration of remote main before opening the PR. The
+validated naming checkpoint is `cedf39f1b67befa7306c1e7f2aef8f224e5b11ee`;
+freshly fetched main is `0247b19841edc7199ec94b7b2f0aace0f41c8f08`. Use an
+ordinary merge, retaining changes from both parents rather than replacing one
+side wholesale.
+
+Main's dependency/API updates, standard YAML-tag policy, 512-container JSONC
+interpretation and Windows process/job ownership remain authoritative. Add the
+new `hydragen` requirement to valid operational fixtures without hiding parser
+or question-schema failures behind a missing declaration. Do not add it to
+standalone schemas, answer values or opaque I/O samples.
+
+Main's authored help and shared invocation-output state supersede the earlier
+always-plain-help and compact-output-no-gap policy. Preserve its help-flag
+interface, styling gates, documentation footer, metadata-derived usage and one
+eligible opening gap on the first actual output channel. Move the corrected
+declaration explanation into the shared init-help block, not an obsolete second
+definition.
+
+Keep the approved known-ready author test repair and main's complementary
+coverage. Transfer main's bounded fixture diagnostics into the extracted helper;
+do not restore the three migrated test bodies. Adapt collector runner/trace
+interfaces while preserving production deadlines and the controlled driver's
+six-second lifecycle.
+
+Compatibility checks remain steps in the existing Linux `tests` job. Preserve
+exactly `tests`, `msrv` and `windows` jobs, three candidate-head checkouts and
+one conditional separate stable-evidence checkout, all pinned and
+credential-disabled. Keep main's exact-integer 90% coverage policy.
+
+Review resolutions and clean auto-merges against both parents. Fresh integrated
+evaluation uses the exact main commit as its comparison base, separately from
+previous-stable context. Include `build.rs` in no-OpenSpec source/package checks.
+Local Windows-GNU checks establish compilation only; native Windows/Linux and
+coverage outcomes must be reported from actual hosted checks after PR creation.
+The proposed single-layer answer shorthand remains unimplemented.
+
 ## Validation prerequisite: distinguish known-ready selection from best-effort discovery
 
 Final uninstrumented validation exposed intermittent author-selection failures.
@@ -473,6 +512,22 @@ is `changes/versioning/use-hydragen-declaration-key.json`. Regression coverage
 must exercise all formats, init/add and helper interpretation, old-key refusal,
 and preservation of additional properties and literal data. Prior validation
 remains historical evidence until this increment is independently validated.
+
+The latest-main integration is separately assessed as `development` in
+`changes/versioning/integrate-main-layer-compatibility.json`. It combines
+previously approved public behavior changes with this declaration requirement;
+it must not silently restore superseded help/layout policies, legacy YAML aliases
+or older dependency APIs. Both-parent resolution review and fresh combined-source
+evidence are required. Pre-merge passes do not establish integrated readiness or
+native platform execution.
+
+Operational non-object roots also retain the earlier declaration boundary:
+after successful decoding they fail as a typed compatibility-envelope root
+schema violation, before metadata extraction. Main's deep-JSONC root regression
+must assert that stage with the selected filename and empty instance path, while
+still distinguishing parser depth failures. This is an intentional attribution
+change from `MetadataError::NotObject`, not permission to accept array roots or
+wrap them in an object.
 
 ## Open Questions
 

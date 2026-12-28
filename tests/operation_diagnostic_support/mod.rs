@@ -255,8 +255,17 @@ impl Case {
                 "default-prefix" | "default-blank" | "default-control" | "default-nonutf8" => {
                     let name = match label {
                         "default-prefix" => std::ffi::OsString::from(".hidden"),
+                        #[cfg(not(windows))]
                         "default-blank" => "   ".into(),
+                        #[cfg(not(windows))]
                         "default-control" => "bad\x1b[2J\n".into(),
+                        // Windows cannot create all-space or control-containing
+                        // names. Exercise the same suggestion-failure families
+                        // with representable names; raw inputs have unit tests.
+                        #[cfg(windows)]
+                        "default-blank" => "___".into(),
+                        #[cfg(windows)]
+                        "default-control" => "bad🦀".into(),
                         #[cfg(unix)]
                         _ => {
                             use std::os::unix::ffi::OsStringExt;

@@ -679,6 +679,188 @@ mod tests {
     }
 
     #[test]
+    fn direct_metadata_loading_and_encoding_errors_dispatch_without_losing_recovery() {
+        let metadata = MetadataError::NotObject;
+        let model = diagnostic(&metadata);
+        assert_family(&model);
+        assert!(model.body().starts_with("Invalid layer metadata."));
+        assert!(model.body().contains("Use one object/mapping document"));
+        assert_eq!(model.state.as_deref(), Some("No files were changed."));
+        let model = diagnostic(&MetadataError::Schema(setup()));
+        assert_family(&model);
+        assert!(
+            model
+                .summary
+                .starts_with("Internal layer manifest schema error.")
+        );
+        assert!(
+            model
+                .body()
+                .contains("changing valid input will not resolve it")
+        );
+
+        for (kind, correction) in [
+            (
+                io::ErrorKind::NotFound,
+                "parent directories exist and are accessible",
+            ),
+            (io::ErrorKind::InvalidData, "readable UTF-8 text"),
+        ] {
+            let error = LayerManifestError::Io {
+                action: "read layer manifest",
+                path: Path::new(RAW).join("layer.yaml"),
+                source: io::Error::new(kind, RAW),
+            };
+            let model = diagnostic(&error);
+            assert_family(&model);
+            assert!(model.summary.starts_with("Could not read layer manifest"));
+            assert!(model.body().contains(correction));
+            assert!(model.body().contains(&display(RAW).to_string()));
+            assert!(
+                model.state.is_none(),
+                "loading alone does not claim write state"
+            );
+        }
+        let model = diagnostic(&EncodeError::Serialization {
+            format: LayerManifestFormat::Toml,
+            message: RAW.into(),
+        });
+        assert_family(&model);
+        assert_eq!(model.summary, "Could not serialise toml layer metadata.");
+        assert!(model.body().contains("Report this metadata-encoding error"));
+        assert!(model.state.is_none());
+    }
+
+    #[test]
+    fn schema_dispatch_uses_only_known_flag_locations_and_generic_author_constraint_recovery() {
+        for (path, flag) in [("/description", Some("--description")), ("/future", None)] {
+            let mut detail = violation();
+            detail.instance_path = path.into();
+            let source = schema::Error::Content(Box::new(detail));
+            let model = diagnostic(&source);
+            assert_family(&model);
+            assert_eq!(model.body().contains("Input flag:"), flag.is_some());
+            if let Some(flag) = flag {
+                assert!(model.body().contains(flag));
+            }
+            assert!(model.body().contains(path));
+            assert!(model.body().contains("/future/pattern"));
+            assert_eq!(model.state.as_deref(), Some("No files were changed."));
+            let error = AuthorInputError::Invalid {
+                flag: "--author",
+                source,
+            };
+            let model = diagnostic(&error);
+            assert_family(&model);
+            assert!(
+                model
+                    .body()
+                    .contains("Correct '--author' using the constraint above")
+            );
+            assert!(!model.body().contains("non-blank"));
+        }
+    }
+
+    #[test]
+    fn directory_candidate_failures_retain_typed_causes_and_explicit_name_recovery() {
+        for (source, detail) in [
+            (
+                InitError::InvalidMetadata { field: "name" },
+                "The directory name must contain at least one non-whitespace character.",
+            ),
+            (
+                InitError::Schema(schema::Error::Content(Box::new(violation()))),
+                "Schema rule: '/future/pattern'",
+            ),
+            (
+                InitError::NestedRepository {
+                    root: "/repository".into(),
+                },
+                "Cannot initialise a layer below the repository root.",
+            ),
+        ] {
+            let model = diagnostic(&CliIoError::DirectoryName {
+                directory: "/project/candidate".into(),
+                reason: Unavailability::InvalidCandidate(source),
+            });
+            assert_family(&model);
+            let body = model.body();
+            assert!(
+                body.starts_with("Could not suggest a layer name from directory name 'candidate'.")
+            );
+            assert!(body.contains(detail), "{body}");
+            assert!(body.contains("Supply --name explicitly"));
+            assert!(body.contains("directory itself is not renamed"));
+            assert_eq!(body.matches("No files were changed.").count(), 1);
+        }
+    }
+
+    #[test]
+    fn nested_input_errors_preserve_existing_diagnostics_and_add_missing_write_state() {
+        let inner = CliIoError::InitCompletion {
+            path: "/app/layer.yaml".into(),
+            channel: CompletionChannel::Terminal,
+            source: io::Error::other("outro failed"),
+        };
+        let expected = diagnostic(&inner).body();
+        let model = diagnostic(&CliIoError::Input {
+            source: inner.into_io(),
+        });
+        assert_eq!(model.body(), expected);
+        assert!(!model.body().contains("No files were changed"));
+
+        // A schema error nested in input already supplies its own no-change state.
+        let model = diagnostic(&CliIoError::Input {
+            source: io::Error::other(setup()),
+        });
+        assert_family(&model);
+        assert_eq!(model.body().matches("No files were changed.").count(), 1);
+
+        // A nested creation collision has no state block; input adds one exactly once.
+        let model = diagnostic(&CliIoError::Input {
+            source: io::Error::other(InitError::ExistingLayerManifest { path: "/".into() }),
+        });
+        assert_family(&model);
+        assert!(model.summary.contains("layer manifest (/)"));
+        assert_eq!(model.body().matches("No files were changed.").count(), 1);
+
+        let inner = AddCommandError::Completion {
+            state: AddCompletionState::Updated,
+            layer: "app".into(),
+            path: "/app/layer.yaml".into(),
+            source: io::Error::other("outro failed"),
+        };
+        let expected = diagnostic(&inner).body();
+        let model = diagnostic(&CliIoError::AddInput {
+            source: io::Error::other(inner),
+        });
+        assert_eq!(model.body(), expected);
+        assert!(model.body().contains("was already updated"));
+        assert!(!model.body().contains("No files were changed"));
+    }
+
+    #[test]
+    fn partial_creation_with_a_non_io_cause_never_claims_no_changes() {
+        let model = diagnostic(&InitCreationError {
+            error: InitError::Encoding(EncodeError::Serialization {
+                format: LayerManifestFormat::Json,
+                message: "encoding failed after creation".into(),
+            }),
+            discovery: None,
+            state: InitCreationState::PossiblyPartial,
+        });
+        assert_family(&model);
+        assert!(model.summary.starts_with("Could not serialise json"));
+        assert!(
+            model
+                .body()
+                .contains("empty or partially written layer manifest may remain")
+        );
+        assert!(model.body().contains("Inspect the newly created file"));
+        assert!(!model.body().contains("No files were changed"));
+    }
+
+    #[test]
     fn init_flags_and_defaults_keep_route_specific_corrections_without_blame_for_setup() {
         for field in ["name", "author", "description"] {
             let model = init(&InitError::InvalidMetadata { field });
@@ -770,7 +952,8 @@ mod tests {
             let model = diagnostic(&io);
             assert_family(&model);
             let text = model.body();
-            assert!(text.contains(&display(RAW).to_string()));
+            let component = Path::new(RAW).file_name().unwrap();
+            assert!(text.contains(&display(component.to_string_lossy()).to_string()));
             assert!(text.contains(detail), "{text}");
             assert!(!text.contains("/private/parent"));
             assert!(text.contains("Supply --name explicitly"));

@@ -3,7 +3,7 @@
 //! these fixtures exercise the public command and real filesystem policies.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use hydragen::LayerManifestFormat;
@@ -182,11 +182,11 @@ impl Case {
             }
             "invalid-utf8" => {
                 fs::write(case.root.path().join("rules/layer.yaml"), [0xff, 0xfe]).unwrap();
-                case.facts.extend(strings(&[
-                    "Could not read layer manifest '../rules/layer.yaml'.",
-                    "Cause:",
-                    "UTF-8",
-                ]));
+                case.facts.push(format!(
+                    "Could not read layer manifest '{}'.",
+                    Path::new("../rules").join("layer.yaml").display()
+                ));
+                case.facts.extend(strings(&["Cause:", "UTF-8"]));
                 case.absent
                     .extend(strings(&["hydragen init", "Correct the yaml syntax"]));
             }
@@ -281,8 +281,8 @@ impl Case {
                 )
                 .unwrap();
                 case.facts.push(format!(
-                    "Could not decode {format} layer manifest '../rules/{}'.",
-                    format.filename()
+                    "Could not decode {format} layer manifest '{}'.",
+                    Path::new("../rules").join(format.filename()).display()
                 ));
                 case.facts.extend(strings(&[
                     "Details:",
@@ -342,8 +342,10 @@ impl Case {
                 };
                 fs::write(case.root.path().join("rules/layer.yaml"), source).unwrap();
                 case.facts = facts;
-                case.facts
-                    .push("Invalid layer manifest '../rules/layer.yaml'.".into());
+                case.facts.push(format!(
+                    "Invalid layer manifest '{}'.",
+                    Path::new("../rules").join("layer.yaml").display()
+                ));
                 case.absent.extend(strings(&["hydragen init", "--name"]));
                 if matches!(label, "metadata-type" | "metadata-type-number") {
                     case.absent.extend(strings(&[
@@ -384,10 +386,11 @@ impl Case {
                         .push("The selected current layer manifest is not a regular file.".into());
                     case.absent.push("../rules".into());
                 } else {
-                    case.facts.extend(strings(&[
-                        "'../rules/layer.yaml'",
-                        "regular file (or a symlink to one)",
-                    ]));
+                    case.facts.push(format!(
+                        "'{}'",
+                        Path::new("../rules").join("layer.yaml").display()
+                    ));
+                    case.facts.push("regular file (or a symlink to one)".into());
                 }
                 case.facts
                     .push("Lower-priority files and parent layers are not fallbacks.".into());
@@ -408,9 +411,10 @@ impl Case {
                     case.facts.push("Existing dependency '../stored'".into());
                     if label == "existing-decode" {
                         fs::write(case.root.path().join("stored/layer.yaml"), "[").unwrap();
-                        case.facts.push(
-                            "Could not decode yaml layer manifest '../stored/layer.yaml'.".into(),
-                        );
+                        case.facts.push(format!(
+                            "Could not decode yaml layer manifest '{}'.",
+                            Path::new("../stored").join("layer.yaml").display()
+                        ));
                     } else {
                         case.facts
                             .push("Could not resolve local directory '../stored'.".into());
@@ -482,8 +486,11 @@ impl Case {
                     "name: rules\nhydragen: =0.1.0\ndependencies: ['shared@latest']\n",
                 )
                 .unwrap();
+                case.facts.push(format!(
+                    "Invalid dependency reference in layer manifest '{}'.",
+                    Path::new("../rules").join("layer.yaml").display()
+                ));
                 case.facts.extend(strings(&[
-                    "Invalid dependency reference in layer manifest '../rules/layer.yaml'.",
                     "Field: /dependencies/0",
                     "published reference with an exact version",
                 ]));
@@ -648,6 +655,36 @@ impl Case {
         }
         // Selected source spelling is retained; errors must never change any
         // readable fixture bytes, inode or mtime, or leave a staging sibling.
+        if cfg!(windows)
+            && case.app.canonicalize().unwrap() != case.invocation
+            && !matches!(
+                label,
+                "invalid-reference"
+                    | "published-add"
+                    | "unsupported-host-path"
+                    | "current-decode"
+                    | "current-nonregular"
+                    | "existing-published-syntax"
+                    | "existing-duplicates"
+                    | "existing-self-conflict"
+                    | "nested-absolute"
+            )
+        {
+            // An extended Windows canonical prefix is a different spelling
+            // from the invocation. Local-reference families retain base context;
+            // prerequisite, syntax-only and absolute-only failures do not.
+            case.base = true;
+            if let Some(exact) = &mut case.exact {
+                *exact = exact.replacen(
+                    "\n\n  Tip:",
+                    &format!(
+                        "\n\n  Paths are relative to '{}'.\n  Tip:",
+                        case.app.canonicalize().unwrap().display()
+                    ),
+                    1,
+                );
+            }
+        }
         #[cfg(unix)]
         if let Some(path) = &case.unreadable {
             match super::permission_support::deny_read(path)? {
@@ -713,6 +750,7 @@ impl Case {
     }
 
     pub fn assert_diagnostic(&self, text: &str) {
+        let text = text.strip_prefix('\n').unwrap_or(text);
         let failures = self.labels.len().max(1);
         let labels = self.labels.iter().map(String::as_str).collect::<Vec<_>>();
         super::diagnostic_body_support::assert_verification(text, failures, &labels);
@@ -744,9 +782,16 @@ impl Case {
         for fact in &self.facts {
             assert!(text.contains(fact), "{} lost {fact:?}: {text}", self.label);
         }
+        // Base context legitimately contains the root. Absence assertions still
+        // forbid leaking that root anywhere in the actual error facts/recovery.
+        let without_base = text
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("Paths are relative to '"))
+            .collect::<Vec<_>>()
+            .join("\n");
         for absent in &self.absent {
             assert!(
-                !text.contains(absent),
+                !without_base.contains(absent),
                 "{} unwanted {absent:?}: {text}",
                 self.label
             );

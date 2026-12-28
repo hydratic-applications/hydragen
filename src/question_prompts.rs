@@ -214,19 +214,35 @@ fn optional_select(
         .collect::<Vec<_>>();
     rows.push(("Skip".into(), "Leave unanswered".into(), AnswerAction::Skip));
     session.answer_rows(rows.clone());
+    optional_select_with(
+        question,
+        values,
+        || {
+            let mut select = cliclack::select(label(question))
+                .initial_value(AnswerAction::Skip)
+                .max_rows(7);
+            for (label, hint, action) in &rows {
+                select = select.item(*action, label, hint);
+            }
+            select.interact()
+        },
+        |message| cliclack::log::error(message),
+    )
+}
+
+// Keep the native control and feedback fallible while allowing the retry boundary
+// to be exercised without a second terminal reader or process-global I/O changes.
+fn optional_select_with(
+    question: &PendingQuestion,
+    values: &[Value],
+    mut select: impl FnMut() -> io::Result<AnswerAction>,
+    mut reject: impl FnMut(&str) -> io::Result<()>,
+) -> io::Result<Option<Value>> {
     loop {
-        let mut select = cliclack::select(label(question))
-            .initial_value(AnswerAction::Skip)
-            .max_rows(7);
-        for (label, hint, action) in &rows {
-            select = select.item(*action, label, hint);
-        }
-        let action = select.interact()?;
+        let action = select()?;
         match selected_value(question, values, action) {
             Ok(value) => return Ok(value),
-            Err(error) if error.is_retryable() => {
-                cliclack::log::error(rejection(question, &error))?
-            }
+            Err(error) if error.is_retryable() => reject(&rejection(question, &error))?,
             Err(error) => return Err(attributed(question, error)),
         }
     }
@@ -549,5 +565,168 @@ mod tests {
             selected_value(&q, &values, AnswerAction::Value(1)).unwrap(),
             Some(json!(true))
         );
+    }
+
+    #[test]
+    fn optional_boolean_selector_retries_the_native_choice_then_accepts_or_skips() {
+        let q = question(json!({"optional":true,"type":"boolean","const":true}));
+        let values = [json!(false), json!(true)];
+        for (last, expected) in [
+            (AnswerAction::Value(1), Some(json!(true))),
+            (AnswerAction::Skip, None),
+        ] {
+            let mut actions = [AnswerAction::Value(0), last].into_iter();
+            let mut messages = Vec::new();
+            let accepted = optional_select_with(
+                &q,
+                &values,
+                || {
+                    Ok(actions
+                        .next()
+                        .expect("only rejected values reopen the selector"))
+                },
+                |message| {
+                    messages.push(message.to_owned());
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(accepted, expected);
+            assert!(actions.next().is_none());
+            assert_eq!(messages.len(), 1);
+            assert_eq!(
+                messages[0],
+                rejection(&q, &q.validate(&json!(false)).unwrap_err())
+            );
+            assert!(!messages[0].contains("clear the field"));
+        }
+    }
+
+    #[test]
+    fn native_choice_and_rejection_delivery_errors_exit_without_consuming_another_answer() {
+        use std::io::Write;
+
+        let q = question(json!({"optional":true,"type":"boolean","const":true}));
+        let values = [json!(false), json!(true)];
+        let root = tempfile::tempdir().unwrap();
+        let missing = root.path().join("missing");
+        let source = std::fs::File::open(&missing).unwrap_err();
+        let expected_kind = source.kind();
+        let expected_code = source.raw_os_error();
+        let error = optional_select_with(
+            &q,
+            &values,
+            || Err(std::fs::File::open(&missing).unwrap_err()),
+            |_| panic!("a failed native control must not reject a nonexistent answer"),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), expected_kind);
+        assert_eq!(error.raw_os_error(), expected_code);
+
+        let path = root.path().join("read-only-output");
+        std::fs::write(&path, b"unchanged").unwrap();
+        for optional in [false, true] {
+            let mut output = std::fs::File::open(&path).unwrap();
+            let mut calls = 0;
+            let error = if optional {
+                optional_select_with(
+                    &q,
+                    &values,
+                    || {
+                        calls += 1;
+                        assert_eq!(calls, 1, "feedback failure must stop retries");
+                        Ok(AnswerAction::Value(0))
+                    },
+                    |message| output.write_all(message.as_bytes()),
+                )
+                .unwrap_err()
+            } else {
+                boolean(
+                    &q,
+                    |initial| {
+                        calls += 1;
+                        assert_eq!(calls, 1, "feedback failure must stop retries");
+                        assert!(!initial);
+                        Ok(false)
+                    },
+                    |message| output.write_all(message.as_bytes()),
+                )
+                .unwrap_err()
+            };
+            assert!(error.raw_os_error().is_some(), "{error}");
+            assert!(!crate::interaction::is_reported_cancellation(&error));
+            assert_eq!(calls, 1);
+            assert_eq!(std::fs::read(&path).unwrap(), b"unchanged");
+        }
+    }
+
+    #[test]
+    fn collected_text_failures_retain_source_attribution_and_actual_resource_limits() {
+        let q = question(json!({"optional":true,"type":"string"}));
+        let oversized = "a".repeat(hydragen::questions::schema::ANSWER_BYTES + 1);
+        let validation = Validation::default();
+        assert!(check_text(&q, &oversized, &validation).is_ok());
+        let error = validation.finish(Ok("must not be accepted")).unwrap_err();
+        let command = error
+            .get_ref()
+            .unwrap()
+            .downcast_ref::<AddCommandError>()
+            .unwrap();
+        let AddCommandError::Questions(failure) = command else {
+            panic!("expected attributed question failure")
+        };
+        let chained = std::error::Error::source(command)
+            .unwrap()
+            .downcast_ref::<QuestionFailure>()
+            .unwrap();
+        assert!(std::ptr::eq(chained, failure));
+        assert_eq!(failure.issues.len(), 1);
+        let issue = &failure.issues[0];
+        assert_eq!(issue.layer_name, q.layer_name);
+        assert_eq!(issue.question_id.as_deref(), Some(q.id.as_str()));
+        assert_eq!(issue.source_path.as_ref(), Some(&q.source_path));
+        let QuestionError::InvalidAnswer { location, source } = &issue.error else {
+            panic!("expected invalid collected answer")
+        };
+        assert!(matches!(
+            location,
+            AnswerLocation::Collected { pointer } if pointer == "/rules/q"
+        ));
+        let AnswerValidationError::Resource {
+            path,
+            metric,
+            limit,
+            observed,
+        } = source
+        else {
+            panic!("expected the actual answer-byte resource failure")
+        };
+        assert_eq!(path, "");
+        assert_eq!(*metric, "bytes");
+        assert_eq!(*limit, hydragen::questions::schema::ANSWER_BYTES);
+        assert!(*observed > *limit);
+        assert_eq!(source, &q.validate(&Value::String(oversized)).unwrap_err());
+        // The command formats contextual CLI guidance; the retained validation
+        // source owns the low-level resource diagnostic.
+        assert!(source.to_string().contains("answer bytes exceeds limit"));
+        assert_eq!(
+            crate::diagnostics::error_message(&error)
+                .matches("No files were changed.")
+                .count(),
+            1
+        );
+        // Fatal callback state is consumed once, not leaked into the next input.
+        let interrupted = validation
+            .finish::<()>(Err(io::ErrorKind::Interrupted.into()))
+            .unwrap_err();
+        assert_eq!(interrupted.kind(), io::ErrorKind::Interrupted);
+
+        let number = question(json!({"type":"integer","minimum":2}));
+        let error = accepted_text(&number, "1").unwrap_err();
+        assert!(error.get_ref().unwrap().is::<AddCommandError>());
+        assert!(error.to_string().contains("question 'q'"));
+        let syntax = accepted_text(&number, "01").unwrap_err();
+        assert!(syntax.to_string().contains("Enter one strict JSON value"));
+        assert!(!syntax.get_ref().unwrap().is::<AddCommandError>());
     }
 }

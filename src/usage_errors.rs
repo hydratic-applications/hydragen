@@ -19,6 +19,7 @@ impl Diagnostic {
             summary,
             details: Vec::new(),
             usage: entry.map(|entry| entry.usage.clone()),
+            syntax: entry.map(|entry| entry.syntax()),
             example: None,
             help: Some(entry.map_or_else(
                 || "hydragen --help".to_owned(),
@@ -203,6 +204,22 @@ mod tests {
         }
     }
 
+    fn assert_neutral_usage_only(text: &str) {
+        let mut saw_usage = false;
+        for line in text.lines().skip(1) {
+            let plain = console::strip_ansi_codes(line);
+            if plain.trim_start().starts_with("Usage:") {
+                saw_usage = true;
+                assert!(line.contains("\x1b[36m"), "{line:?}");
+                assert!(line.contains("\x1b[1m"), "{line:?}");
+                assert!(!line.contains("\x1b[31m"), "{line:?}");
+            } else {
+                assert!(!line.contains('\x1b'), "{line:?}");
+            }
+        }
+        assert!(saw_usage);
+    }
+
     fn command() -> clap::Command {
         let mut command = crate::Cli::command()
             .bin_name("hydragen")
@@ -215,6 +232,219 @@ mod tests {
         let mut command = command();
         let error = command.try_get_matches_from_mut(arguments).unwrap_err();
         (error, command)
+    }
+
+    #[test]
+    fn opaque_fallback_preserves_styled_lists_counts_and_command_choices_as_escaped_data() {
+        use ContextKind as K;
+        use ContextValue as V;
+        let command = command();
+        let mut error = clap::Error::raw(ErrorKind::Format, "unsupported formatter");
+        for (kind, value) in [
+            (
+                K::Suggested,
+                V::StyledStrs(vec!["first\x1b[2J\n".into(), "second".into()]),
+            ),
+            (
+                K::ValidValue,
+                V::Strings(vec!["yaml".into(), "json".into()]),
+            ),
+            (
+                K::ValidSubcommand,
+                V::Strings(vec!["init".into(), "add".into()]),
+            ),
+            (K::ExpectedNumValues, V::Number(2)),
+            (K::MinValues, V::Number(1)),
+            (K::TrailingArg, V::Bool(true)),
+        ] {
+            error.insert(kind, value);
+        }
+        let body = render(error, &command, plain());
+        assert_family(&body);
+        assert!(body.starts_with("Error: Could not parse command-line arguments."));
+        for detail in [
+            r"Tip: first\x1b[2J\n, second",
+            "Possible values: yaml, json",
+            "Commands: init, add",
+            "Values required: 2",
+            "Minimum values: 1",
+            "Details: true",
+        ] {
+            assert!(body.contains(detail), "{detail}: {body}");
+        }
+        assert!(!body.contains('\x1b'));
+        assert!(!body.contains("\n  Usage:"));
+        assert_eq!(
+            safe_context(K::TrailingArg, &V::Bool(true)),
+            Some(V::Bool(true))
+        );
+    }
+
+    #[test]
+    fn incomplete_and_mistyped_fact_shapes_decline_adaptation_and_keep_opaque_recovery() {
+        use ContextKind as K;
+        use ContextValue as V;
+        let command = command();
+        let catalog = Catalog::new(&command);
+        for (kind, fields, retained_facts) in [
+            (
+                ErrorKind::ArgumentConflict,
+                vec![
+                    (K::InvalidArg, V::String("--name".into())),
+                    (K::PriorArg, V::Strings(vec![])),
+                ],
+                vec!["Arguments: --name"],
+            ),
+            (
+                ErrorKind::MissingRequiredArgument,
+                vec![(K::InvalidArg, V::Strings(vec![]))],
+                vec![],
+            ),
+            (
+                ErrorKind::MissingRequiredArgument,
+                vec![(K::InvalidArg, V::String("--name".into()))],
+                vec!["Arguments: --name"],
+            ),
+            (
+                ErrorKind::TooFewValues,
+                vec![
+                    (K::InvalidArg, V::String("--name".into())),
+                    (K::MinValues, V::Number(-1)),
+                    (K::ActualNumValues, V::Number(0)),
+                ],
+                vec![
+                    "Arguments: --name",
+                    "Minimum values: -1",
+                    "Values supplied: 0",
+                ],
+            ),
+            (
+                ErrorKind::WrongNumberOfValues,
+                vec![
+                    (K::InvalidArg, V::String("--name".into())),
+                    (K::ExpectedNumValues, V::String("two".into())),
+                    (K::ActualNumValues, V::Number(1)),
+                ],
+                vec![
+                    "Arguments: --name",
+                    "Values required: two",
+                    "Values supplied: 1",
+                ],
+            ),
+            (
+                ErrorKind::UnknownArgument,
+                vec![
+                    (K::InvalidArg, V::String("--nme".into())),
+                    (K::SuggestedArg, V::Number(1)),
+                ],
+                vec!["Arguments: --nme", "Tip: 1"],
+            ),
+            (
+                ErrorKind::UnknownArgument,
+                vec![
+                    (K::InvalidArg, V::String("--nme".into())),
+                    (
+                        K::Suggested,
+                        V::String("unsupported suggestion\x1b[2J\nshape".into()),
+                    ),
+                ],
+                vec![
+                    "Arguments: --nme",
+                    r"Tip: unsupported suggestion\x1b[2J\nshape",
+                ],
+            ),
+            (ErrorKind::Io, vec![], vec![]),
+        ] {
+            let mut error = clap::Error::new(kind).with_cmd(&command);
+            for (key, value) in fields {
+                error.insert(key, value);
+            }
+            assert!(
+                facts::adapt(&error, &catalog, Origin::Unknown).is_none(),
+                "{kind:?} must not guess missing or mistyped facts"
+            );
+            // clap's native text may contain lowercase "tip:" even though these
+            // facts cannot support our structured adapter. Preserve that text as
+            // one escaped detail, not as trusted layout or invented recovery.
+            let raw = error.render().ansi().to_string();
+            let mut expected_details = vec![format!("Details: {}", display(&raw))];
+            expected_details.extend(retained_facts.into_iter().map(str::to_owned));
+            let model = opaque(&error, &catalog, Origin::Unknown);
+            assert_eq!(model.details, expected_details, "{kind:?}");
+            assert!(model.usage.is_none());
+            assert!(model.example.is_none());
+            assert!(model.correction.is_none());
+            assert_eq!(model.help.as_deref(), Some("hydragen --help"));
+            let body = model.render(plain());
+            assert_eq!(
+                body,
+                format!(
+                    "Error: Could not parse command-line arguments.\n\n{}\n\n  For more information, try 'hydragen --help'.\n",
+                    expected_details
+                        .iter()
+                        .map(|detail| format!("  {detail}"))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                ),
+                "{kind:?}"
+            );
+            assert!(!body.contains('\x1b'), "{body:?}");
+            assert!(!body.contains("\nshape"), "{body:?}");
+        }
+    }
+
+    #[test]
+    fn copied_suggestions_preserve_terminal_punctuation_and_ignore_empty_entries() {
+        let command = command();
+        let mut error = clap::Error::new(ErrorKind::UnknownArgument).with_cmd(&command);
+        error.insert(
+            ContextKind::InvalidArg,
+            ContextValue::String("--nme".into()),
+        );
+        error.insert(
+            ContextKind::Suggested,
+            ContextValue::StyledStrs(vec![
+                "Use --name.".into(),
+                "Did you mean --name?".into(),
+                "Check the spelling!".into(),
+                "".into(),
+            ]),
+        );
+        let body = render(error, &command, plain());
+        assert_family(&body);
+        for tip in [
+            "Tip: Use --name.",
+            "Tip: Did you mean --name?",
+            "Tip: Check the spelling!",
+        ] {
+            assert!(body.contains(tip), "{body}");
+        }
+        assert_eq!(body.matches("Tip:").count(), 3);
+        assert!(!body.contains(".."));
+        assert!(!body.contains("?."));
+        assert!(!body.contains("!."));
+    }
+
+    #[test]
+    fn argument_only_pseudo_help_reports_required_arguments_not_required_commands() {
+        let mut command = clap::Command::new("hydragen")
+            .bin_name("hydragen")
+            .color(clap::ColorChoice::Never)
+            .styles(clap::builder::Styles::plain())
+            .disable_help_flag(true)
+            .arg_required_else_help(true)
+            .arg(clap::Arg::new("value"));
+        command.build();
+        let error = command.try_get_matches_from_mut(["hydragen"]).unwrap_err();
+        assert_eq!(
+            error.kind(),
+            ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+        );
+        let body = render(error, &command, plain());
+        assert_family(&body);
+        assert!(body.starts_with("Error: Arguments are required."));
+        assert!(!body.contains("Commands:"));
+        assert!(body.contains("Usage: hydragen [value]"));
     }
 
     #[test]
@@ -268,7 +498,8 @@ mod tests {
             ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
         );
         let text = render(error, &command, plain());
-        assert!(text.contains("Commands: init, add, help"), "{text}");
+        assert!(text.contains("Commands: init, add"), "{text}");
+        assert!(!text.contains("Commands: init, add, help"), "{text}");
         assert!(!text.contains("Options:"));
         assert!(!text.contains("Build projects from shared layers"));
         assert!(text.ends_with("For more information, try 'hydragen --help'.\n"));
@@ -301,7 +532,7 @@ mod tests {
             (
                 vec!["hydragen", "ad"],
                 ErrorKind::InvalidSubcommand,
-                vec!["Error: Unrecognized subcommand 'ad'", "add", "Tip:"],
+                vec!["Error: Unrecognized command 'ad'", "add", "Tip:"],
             ),
             (
                 vec!["hydragen", "init", "--name"],
@@ -316,6 +547,45 @@ mod tests {
                 assert!(text.contains(detail), "{detail}: {text}");
             }
             assert!(!text.contains('\x1b'));
+        }
+    }
+
+    #[test]
+    fn command_wording_keeps_typed_missing_context_and_opaque_details_distinct() {
+        let command = command();
+        for decorated in [false, true] {
+            let presentation = Presentation {
+                decorated,
+                basic: false,
+            };
+            let mut missing = clap::Error::new(ErrorKind::MissingSubcommand).with_cmd(&command);
+            missing.insert(
+                ContextKind::InvalidSubcommand,
+                ContextValue::String("parent\x1b[2J\ncommand".into()),
+            );
+            missing.insert(
+                ContextKind::ValidSubcommand,
+                ContextValue::Strings(vec!["init".into(), "add".into()]),
+            );
+            let text = render(missing, &command, presentation);
+            let plain = console::strip_ansi_codes(&text);
+            assert!(
+                plain.contains(r"'parent\x1b[2J\ncommand' requires a command."),
+                "{plain}"
+            );
+            assert!(plain.contains("Commands: init, add"));
+            assert!(!plain.contains("subcommand"));
+
+            // Opaque framework details are data, not application-authored copy.
+            // Their terminology and actual input must not be text-replaced.
+            let opaque_error = clap::Error::raw(
+                ErrorKind::ArgumentConflict,
+                "framework subcommand detail for 'render'",
+            );
+            let text = render(opaque_error, &command, presentation);
+            let plain = console::strip_ansi_codes(&text);
+            assert!(plain.contains("Could not parse command-line arguments."));
+            assert!(plain.contains("framework subcommand detail for 'render'"));
         }
     }
 
@@ -339,7 +609,7 @@ mod tests {
     }
 
     #[test]
-    fn decoration_colours_only_the_headline_with_the_same_plain_details() {
+    fn decoration_shares_neutral_usage_roles_and_keeps_ordinary_details_plain() {
         let (error, command) = failure(&["hydragen", "add"]);
         let plain_text = render(error, &command, plain());
         let (error, command) = failure(&["hydragen", "add"]);
@@ -356,7 +626,7 @@ mod tests {
             console::strip_ansi_codes(&styled),
             format!("✕ {plain_text}")
         );
-        assert!(styled.lines().skip(1).all(|line| !line.contains('\x1b')));
+        assert_neutral_usage_only(&styled);
     }
 
     #[test]
@@ -620,7 +890,7 @@ mod tests {
                     (K::InvalidSubcommand, V::String("ad".into())),
                     (K::SuggestedSubcommand, V::Strings(vec!["add".into()])),
                 ],
-                vec!["Unrecognized subcommand 'ad'.", "Tip: Did you mean 'add'?"],
+                vec!["Unrecognized command 'ad'.", "Tip: Did you mean 'add'?"],
             ),
             (
                 E::MissingRequiredArgument,
@@ -639,7 +909,7 @@ mod tests {
                         V::Strings(vec!["init".into(), "add".into()]),
                     ),
                 ],
-                vec!["requires a subcommand.", "Commands: init, add"],
+                vec!["requires a command.", "Commands: init, add"],
             ),
             (E::InvalidUtf8, vec![], vec!["Invalid UTF-8 was detected"]),
             (
@@ -728,7 +998,7 @@ mod tests {
                 },
             );
             assert_eq!(console::strip_ansi_codes(&styled), format!("✕ {text}"));
-            assert!(styled.lines().skip(1).all(|line| !line.contains('\x1b')));
+            assert_neutral_usage_only(&styled);
         }
         let (error, command) = failure(&["hydragen"]);
         assert_eq!(error.kind(), E::DisplayHelpOnMissingArgumentOrSubcommand);

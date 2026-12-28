@@ -269,13 +269,20 @@ impl std::error::Error for DependencyError {
 }
 
 fn directory_identity(path: &Path) -> Result<PathBuf, DependencyError> {
+    directory_identity_inspecting(path, |directory| fs::metadata(directory))
+}
+
+fn directory_identity_inspecting(
+    path: &Path,
+    inspect: impl FnOnce(&Path) -> io::Result<fs::Metadata>,
+) -> Result<PathBuf, DependencyError> {
     // Do not lexically simplify first: symlink/.. resolution belongs to the OS.
     let directory = fs::canonicalize(path).map_err(|source| DependencyError::Io {
         action: "resolve local directory",
         path: path.to_owned(),
         source,
     })?;
-    let metadata = fs::metadata(&directory).map_err(|source| DependencyError::Io {
+    let metadata = inspect(&directory).map_err(|source| DependencyError::Io {
         action: "inspect local directory",
         path: directory.clone(),
         source,
@@ -445,6 +452,16 @@ impl NameClaim {
 /// other callers. The current selected file must be regular rather than a symlink;
 /// dependency layer manifest symlinks remain readable. No staging or writes occur.
 pub fn prepare_add(invocation: &Path, sources: &[String]) -> Result<AddPlan, AddFailure> {
+    prepare_add_inspecting_current(invocation, sources, |path| fs::symlink_metadata(path))
+}
+
+// Private inspection seams let tests remove an observed entry at the actual
+// race boundary. Production still performs the same native metadata calls.
+fn prepare_add_inspecting_current(
+    invocation: &Path,
+    sources: &[String],
+    inspect: impl FnOnce(&Path) -> io::Result<fs::Metadata>,
+) -> Result<AddPlan, AddFailure> {
     crate::compatibility::ensure_ready().map_err(|error| AddFailure {
         directory: None,
         discoveries: Vec::new(),
@@ -470,7 +487,7 @@ pub fn prepare_add(invocation: &Path, sources: &[String]) -> Result<AddPlan, Add
         .clone();
     cache.insert(directory.clone(), Ok(discovery));
     let current = (|| {
-        let metadata = fs::symlink_metadata(&path).map_err(|source| DependencyError::Io {
+        let metadata = inspect(&path).map_err(|source| DependencyError::Io {
             action: "inspect current layer manifest",
             path: path.clone(),
             source,
@@ -629,6 +646,267 @@ pub fn prepare_add(invocation: &Path, sources: &[String]) -> Result<AddPlan, Add
         discoveries: cache.discoveries,
         requested_sources,
     })
+}
+
+#[cfg(test)]
+mod coverage_contracts {
+    use super::*;
+    use std::error::Error;
+
+    #[test]
+    fn conflict_display_propagates_opening_and_incoming_directory_output_failures() {
+        use std::fmt::Write as _;
+
+        struct LimitedOutput {
+            text: String,
+            limit: usize,
+            failures: usize,
+        }
+        impl fmt::Write for LimitedOutput {
+            fn write_str(&mut self, text: &str) -> fmt::Result {
+                if self.text.len() + text.len() > self.limit {
+                    self.failures += 1;
+                    return Err(fmt::Error);
+                }
+                self.text.push_str(text);
+                Ok(())
+            }
+        }
+
+        let error = DependencyError::NameConflict {
+            name: "shared".into(),
+            previous: SourceOrigin::Current,
+            previous_directory: Some("old\npath".into()),
+            directory: Some("new\tpath".into()),
+        };
+        let before_incoming = r"Layer name 'shared' conflicts with the current layer in 'old\npath'; the incoming layer is in '";
+        let complete = error.to_string();
+        assert!(complete.starts_with(before_incoming));
+        assert!(complete.contains(r"new\tpath"));
+        for prefix in ["", before_incoming] {
+            let mut output = LimitedOutput {
+                text: String::new(),
+                limit: prefix.len(),
+                failures: 0,
+            };
+            assert!(write!(&mut output, "{error}").is_err());
+            assert_eq!(output.text, prefix);
+            assert_eq!(
+                output.failures, 1,
+                "formatting must stop at the first failure"
+            );
+            assert!(
+                !output
+                    .text
+                    .contains("existing declarations are not replaced")
+            );
+            assert_eq!(error.to_string(), complete);
+            let DependencyError::NameConflict {
+                name,
+                previous,
+                previous_directory,
+                directory,
+            } = &error
+            else {
+                panic!("formatting must not change the structured conflict");
+            };
+            assert_eq!(name, "shared");
+            assert_eq!(previous, &SourceOrigin::Current);
+            assert_eq!(previous_directory.as_deref(), Some(Path::new("old\npath")));
+            assert_eq!(directory.as_deref(), Some(Path::new("new\tpath")));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_root_relative_references_are_refused_without_assuming_a_drive() {
+        let base = Path::new(r"C:\project");
+        for reference in ["/rules", r"\rules"] {
+            let error = local_path(base, reference).unwrap_err();
+            let DependencyError::UnsupportedPath {
+                reference: retained,
+                reason,
+            } = &error
+            else {
+                panic!("root-relative paths must not acquire an implicit drive");
+            };
+            assert_eq!(retained, reference);
+            assert_eq!(*reason, "root-relative paths do not specify a drive");
+            assert!(error.to_string().contains(reference));
+            assert!(error.source().is_none());
+        }
+        for reference in [r"C:\rules", "C:/rules"] {
+            assert_eq!(
+                local_path(base, reference).unwrap(),
+                PathBuf::from(reference)
+            );
+        }
+        assert_eq!(local_path(base, r".\rules").unwrap(), base.join(r".\rules"));
+    }
+
+    #[test]
+    fn disappearing_canonical_directory_keeps_the_actual_inspection_cause() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("vanishing");
+        fs::create_dir(&path).unwrap();
+        let canonical = fs::canonicalize(&path).unwrap();
+        let error = directory_identity_inspecting(&path, |directory| {
+            assert_eq!(directory, canonical);
+            fs::remove_dir(directory).unwrap();
+            fs::metadata(directory)
+        })
+        .unwrap_err();
+        let DependencyError::Io {
+            action,
+            path,
+            source,
+        } = error
+        else {
+            panic!("a post-resolution disappearance must remain an inspection error");
+        };
+        assert_eq!(action, "inspect local directory");
+        assert_eq!(path, canonical);
+        assert_eq!(source.kind(), io::ErrorKind::NotFound);
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn disappearing_selected_current_retains_discovery_without_lower_priority_fallback() {
+        let root = tempfile::tempdir().unwrap();
+        let yaml = root.path().join("layer.yaml");
+        let json = root.path().join("layer.json");
+        fs::write(&yaml, "name: selected\nhydragen: '=0.1.0'\n").unwrap();
+        fs::write(&json, r#"{"name":"fallback","hydragen":"=0.1.0"}"#).unwrap();
+        let failure = prepare_add_inspecting_current(root.path(), &[], |path| {
+            assert_eq!(path.file_name().unwrap(), "layer.yaml");
+            fs::remove_file(path).unwrap();
+            fs::symlink_metadata(path)
+        })
+        .unwrap_err();
+        assert_eq!(failure.errors.len(), 1);
+        assert_eq!(failure.errors[0].origin, SourceOrigin::Current);
+        assert_eq!(failure.discoveries.len(), 1);
+        assert!(failure.discoveries[0].has_duplicates());
+        assert_eq!(
+            failure.discoveries[0].selected().unwrap().format,
+            crate::layer_manifest::LayerManifestFormat::Yaml
+        );
+        let DependencyError::Io {
+            action,
+            path,
+            source,
+        } = &failure.errors[0].error
+        else {
+            panic!("selected-path disappearance must not become a fallback load");
+        };
+        assert_eq!(*action, "inspect current layer manifest");
+        assert_eq!(path.file_name().unwrap(), "layer.yaml");
+        assert_eq!(source.kind(), io::ErrorKind::NotFound);
+        assert_eq!(
+            fs::read_to_string(&json).unwrap(),
+            r#"{"name":"fallback","hydragen":"=0.1.0"}"#
+        );
+        assert!(!yaml.exists());
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn origins_and_failure_counts_retain_order_and_escape_reference_text() {
+        assert_eq!(SourceOrigin::Current.to_string(), "the current layer");
+        assert_eq!(
+            SourceOrigin::Existing {
+                index: 1,
+                reference: "../a\nb".into(),
+            }
+            .to_string(),
+            r"existing dependency 2 ('../a\nb')"
+        );
+        let failure = AddFailure {
+            directory: None,
+            discoveries: Vec::new(),
+            errors: vec![DependencyFailure {
+                origin: SourceOrigin::Current,
+                error: DependencyError::MissingCurrent {
+                    invocation: "/absent".into(),
+                },
+            }],
+        };
+        assert_eq!(
+            failure.to_string(),
+            "Dependency verification failed (1 error(s))."
+        );
+        assert!(failure.source().is_none());
+    }
+
+    #[test]
+    fn dependency_error_wrappers_preserve_display_and_typed_cause() {
+        let schema = schema::classify_reference("not-a-reference").unwrap_err();
+        let expected = schema.to_string();
+        let error = DependencyError::Schema(schema);
+        assert_eq!(error.to_string(), expected);
+        assert!(error.source().unwrap().is::<schema::Error>());
+
+        let error = DependencyError::LayerManifest(Arc::new(LayerManifestError::Missing {
+            directory: "missing\nlayer".into(),
+        }));
+        assert_eq!(error.to_string(), error.source().unwrap().to_string());
+        assert!(error.source().unwrap().is::<LayerManifestError>());
+        assert!(error.to_string().contains(r"missing\nlayer"));
+
+        let error = DependencyError::Io {
+            action: "inspect local directory",
+            path: "a\nb".into(),
+            source: io::Error::other("failed\tinspection"),
+        };
+        assert_eq!(
+            error.to_string(),
+            r"Could not inspect local directory 'a\nb': failed\tinspection"
+        );
+        assert_eq!(
+            error
+                .source()
+                .unwrap()
+                .downcast_ref::<io::Error>()
+                .unwrap()
+                .kind(),
+            io::ErrorKind::Other
+        );
+    }
+
+    #[test]
+    fn published_refusal_and_conflict_show_both_sources_without_replacement_claims() {
+        let published = DependencyError::PublishedAdditionUnsupported {
+            name: "shared\nlayer".into(),
+            version: "1.0.0\tbuild".into(),
+        };
+        assert_eq!(
+            published.to_string(),
+            r"Adding published layers is not supported yet ('shared\nlayer@1.0.0\tbuild'). Supply an explicit local path instead."
+        );
+        assert!(published.source().is_none());
+        for (previous_directory, directory, locations) in [
+            (None, None, ""),
+            (
+                Some(PathBuf::from("old\npath")),
+                Some(PathBuf::from("new\tpath")),
+                r" in 'old\npath'; the incoming layer is in 'new\tpath'",
+            ),
+        ] {
+            let error = DependencyError::NameConflict {
+                name: "shared".into(),
+                previous: SourceOrigin::Current,
+                previous_directory,
+                directory,
+            };
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "Layer name 'shared' conflicts with the current layer{locations}. Each direct dependency must have a unique name, different from the current layer; existing declarations are not replaced."
+                )
+            );
+            assert!(error.source().is_none());
+        }
+    }
 }
 
 #[cfg(test)]

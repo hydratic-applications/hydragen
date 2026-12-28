@@ -69,7 +69,7 @@
 
 ## 10. Integrate latest main and publish the PR
 
-- [ ] 10.1 After the current validation/review passes, create a scoped local checkpoint commit, fetch the latest remote main and merge it into this branch, resolving conflicts while preserving both sets of intended changes.
-- [ ] 10.2 Independently review and freshly validate the integrated result, including current main's supported platforms and changed help/validation/test contracts; record evidence and explicit limits.
+- [x] 10.1 After the current validation/review passes, create a scoped local checkpoint commit, fetch the latest remote main and merge it into this branch, resolving conflicts while preserving both sets of intended changes.
+- [x] 10.2 Independently review and freshly validate the integrated result, including current main's supported platforms and changed help/validation/test contracts; record evidence and explicit limits.
 - [ ] 10.3 Commit the reviewed integration and final evidence, excluding unrelated and disposable files.
 - [ ] 10.4 Push the branch and open a PR against main; record its link and actual check status without merging the PR, archiving or releasing.

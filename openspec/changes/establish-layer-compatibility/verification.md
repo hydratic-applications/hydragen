@@ -3,7 +3,105 @@
 This record is updated as checks complete. It is not release approval or evidence
 that a protected publishing workflow exists.
 
-## Current follow-up: `hydragen` declaration key
+## Latest-main integration: local validation passed
+
+The user requested merging latest remote main into this branch before opening
+the PR. The independently validated local checkpoint is
+`cedf39f1b67befa7306c1e7f2aef8f224e5b11ee`; the immediately refreshed main is
+`0247b19841edc7199ec94b7b2f0aace0f41c8f08`.
+
+An ordinary no-commit/no-fast-forward merge is in progress. Git reported eight
+conflicted files; bounded runtime, CLI and fixture lanes resolved their content
+and reviewed clean semantic auto-merges against both parents. Main's updated help,
+parser/dependency and Windows behavior must remain alongside the declaration
+rules and approved test repair. A new development-impact assessment records the
+integration. Independent resolution review required one precise JSONC root-error
+attribution correction; its affected re-review is approved. All resolutions are
+staged and the index has no unresolved entries. Admitted serial integrated
+validation stopped at the first stable full-suite stage: **995 passed, one failed
+and one existing ignored driver**, across 36 targets. The failed record is:
+
+`/private/var/folders/p9/02qtjw2138dd0jbmmjb0k45r0000gp/T/opencode/hydragen-integrated-validation-195x6abq`
+
+The failure is the main-origin path-context assertion in
+`tests/add.rs::independent_failures_are_grouped_in_source_order_with_base_and_no_partial_update`.
+It compares the fixture's lexical temporary path rather than the CLI's actual
+native working-directory spelling. On this macOS run the canonical base and
+native invocation agree, correctly omitting the context row, while the fixture's
+lexical spelling differs. All other tests passed; no timing or collector failure
+was observed. Later stages did not execute.
+
+Independent review approved a narrow correction to that test's precondition:
+launch from the canonical directory on POSIX, retain the supplied Windows path
+and extended-prefix coverage, and compare the chosen invocation with the selected
+base. Actual-patch review confirmed every other assertion and shared fixture/
+runtime byte remains unchanged. This is a reviewed current-development test
+correction, not a historical corpus or support-policy change.
+
+The admitted correction sequence passed the complete `add` target on both
+stable and MSRV (35 tests each), then started one fresh full sequence:
+
+`/private/var/folders/p9/02qtjw2138dd0jbmmjb0k45r0000gp/T/opencode/hydragen-native-invocation-correction-_otmmwch`
+
+`/private/var/folders/p9/02qtjw2138dd0jbmmjb0k45r0000gp/T/opencode/hydragen-integrated-validation-5i8nwebc`
+
+The integrated stable, MSRV and no-OpenSpec full Rust suites each passed
+**996 tests**, with zero failures and one existing ignored driver, across
+36 targets. Both Windows-GNU all-target checks passed. Offline copy build and
+package verification passed (132 entries), as did 39 compatibility helpers,
+24 version helpers and the MSRV declaration check.
+
+Execution then stopped at coverage-policy helpers: **57 passed and one failed**.
+The absolute-path fixture supplies the macOS temporary-directory alias rather
+than the Git checkout root accepted by strict source mapping. The producer and
+90% threshold are unchanged and are not candidates for relaxation. Candidate
+rebuild, evaluator modes, terminal review and formatting had not yet executed.
+All 128 recorded source hashes still match; the successful prefix's actual
+package was retained alongside its source copy and logs.
+
+Independent review approved the Python-fixture correction and final validation
+driver. The correction uses Git's actual checkout root only for absolute-path
+test input and adds complete raw and normalised source-path inventory assertions.
+All 243 existing assertions remain unchanged. A complete 177-file comparison
+confirms no additions, removals or mode changes, and only that fixture's content
+differs from the successful Rust-validation inputs.
+
+The final batch carries the unchanged Rust, Windows-GNU and helper results with
+explicit links to their original evidence; it does not claim they were rerun.
+Fresh checks cover the complete policy suite, corrected no-OpenSpec build and
+package, candidate build, both evaluator modes against the exact main commit,
+20 terminal sessions, formatting and strict OpenSpec validation. Earlier failed
+records and their packages remain intact.
+
+The final batch passed every fresh check:
+
+- All **58 coverage-policy tests**, retaining the strict mapper and 90% threshold.
+- Fresh no-OpenSpec build and offline package verification, with all required
+  assets, the corrected fixture and no OpenSpec or diagnostic hooks (132 entries).
+- Fresh candidate build and actual PR/release evaluator modes against
+  `0247b19841edc7199ec94b7b2f0aace0f41c8f08`. Both report development checks
+  passed; neither establishes a protected publishing path.
+- All **20 bounded terminal sessions**, at 40/80 columns with styled/plain output.
+- Formatting, strict OpenSpec validation and staged/working diff checks.
+- Source/copy hashes and complete input inventory remained unchanged at exit.
+
+Final evidence:
+`/private/var/folders/p9/02qtjw2138dd0jbmmjb0k45r0000gp/T/opencode/hydragen-integrated-final-5lc9xabs`
+
+The retained final package SHA-256 is
+`1b615410ead3807aebf65e624537302cf496eed993bd97d52756f6ad29b9515c`.
+The Rust suites (996 passing each), Windows-GNU checks and 39/24 helper results
+are explicitly carried from the unchanged-input successful prefix above, not
+claimed as rerun in this final batch.
+
+Independent final evidence review approved the integrated result with no blocking
+findings and cleared the integration commit, push and PR creation. Earlier
+validation below establishes the pre-merge checkpoint only. Publication is the
+remaining step. Native Windows/Linux
+execution and actual coverage percentages require hosted evidence; local
+cross-compilation and policy tests do not establish those results.
+
+## Validated pre-merge follow-up: `hydragen` declaration key
 
 After the original implementation and validation below, the user selected
 `hydragen` instead of `compatibility` as the required root key. This keeps the

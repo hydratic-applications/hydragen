@@ -339,6 +339,7 @@ fn command_words_and_option_separators_still_reach_unchanged_operational_values(
     );
     assert!(output.status.success(), "{output:?}");
     assert!(output.stderr.is_empty());
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("Documentation:"));
     let initial: serde_json::Value =
         serde_json::from_slice(&fs::read(app.join("layer.json")).unwrap()).unwrap();
     assert_eq!(initial["author"], serde_json::json!({"name": "init"}));
@@ -384,6 +385,11 @@ fn exercise_bypass(directory: &Path) {
         vec!["--non-interactive"],
         vec!["--bogus"],
         vec!["inti"],
+        vec!["help"],
+        vec!["help", "init"],
+        vec!["help", "add"],
+        vec!["help", "help", "add"],
+        vec!["init", "unexpected"],
         vec!["init", "--name"],
         vec!["init", "--format", "yam"],
         vec!["init", "--name", "one", "--name", "two"],
@@ -411,9 +417,6 @@ fn explicit_help_and_version() -> Vec<Vec<&'static str>> {
     vec![
         vec!["-h"],
         vec!["--help"],
-        vec!["help"],
-        vec!["help", "init"],
-        vec!["help", "add"],
         vec!["init", "-h"],
         vec!["init", "--help"],
         vec!["add", "-h"],
@@ -525,6 +528,12 @@ fn untrusted_argument_values_are_escaped_inside_headlines_and_suggestion_tips() 
         command.args(&arguments);
         let stderr = usage_failure(&capture(command));
         assert!(stderr.contains(escaped), "{arguments:?}: {stderr:?}");
+        if arguments.len() == 1 && !arguments[0].starts_with("--") {
+            assert!(
+                stderr.starts_with(&format!("Error: Unrecognized command '{escaped}'.")),
+                "{stderr:?}"
+            );
+        }
         assert!(!stderr.contains(r"\\x1b"), "double escape: {stderr:?}");
         assert!(
             stderr.lines().count() > 1,

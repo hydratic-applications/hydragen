@@ -329,6 +329,47 @@ the review. No particular visual style or extra decoration is required. Preserve
 the interaction and safety rules below and the foundations' performance value;
 surface tradeoffs rather than silently demoting a goal.
 
+When adding or revising command or option help, write for a developer who is
+consulting it because they are unsure what to run. Lead each concise command
+summary with a familiar action verb, name what it acts on, and make its destination
+clear where that matters. Explain the user's task before internal checks or
+excluded work.
+Use "command" in user-facing help and application-owned diagnostics, consistent
+with the Commands heading. Reserve framework terms such as "subcommand" for
+internal APIs where needed; do not rewrite opaque diagnostic details to enforce
+wording.
+Use established Hydragen terms, but explain unfamiliar concepts locally when
+needed to use the command; do not require prior design discussions or a glossary
+lookup to understand its basic purpose.
+
+Use focused supporting guidance to explain what changes, required inputs, and
+important boundaries. Keep relevant examples, limitations, and safety information
+where they help the reader act correctly; do not remove them for brevity or pack
+them all into the summary. Describe implemented behaviour, not future goals.
+Avoid circular definitions, repeated caveats, and detail unrelated to the task.
+Review the command list and command-specific help together, including plain
+output: can a first-time reader choose the right command, identify its object
+and destination, and understand the result? Check whether wording misleadingly
+suggests repeatable creation, requires multiple items, or requires an argument
+that is actually optional. Make relevant distinctions clear without turning a
+summary into exhaustive usage instructions. Passing wording or layout assertions
+does not replace this review. Prefer clear, sufficient wording over an arbitrary
+word count or a mandatory list of things every command does not do.
+
+For options and positional inputs, explain what they change or supply and what
+value the developer should pass. Make scope clear, including whether help is
+general or command-specific. For command-specific help flags, name the full
+command path rather than say "this command" or "the specified command"; derive
+it from the shared command graph, not a separate list or raw argv.
+Keep relevant defaults, choices,
+required values, flag dependencies, path bases, and safety guidance available
+locally without overloading short descriptions. Include these explanations in
+the same first-time-reader review; clarity must not imply different behaviour.
+
+When defining command trees, use `-h` / `--help` as the help interface and disable
+automatic help subcommands. Teach appending `--help` to the command the developer
+wants to understand, rather than introduce a second help route.
+
 For contextual suggestions, follow the foundations' evidence hierarchy: explicit
 project declarations, then corroborated project context, then developer-wide
 defaults. State the field's meaning, direct versus inferred evidence, ordering and
@@ -353,10 +394,19 @@ explicit help/version. Keep terminal presentation outside
 the layer manifest and filesystem logic, and use supported cliclack theme hooks
 rather than replace its interaction handling.
 
-Give guided init/add one leading blank line on stderr before the operation
-introduction, separating the shell command from the session. Do not add repeated
-gaps between prompts or leading blank lines to compact results, errors, help or
-version output. Preserve native session layout and output-failure handling.
+Begin each invocation's first actual output with one blank line when all three
+standard streams are terminals and CI is disabled. Apply this across commands
+and outcomes: help, version, results, warnings, errors and guided introductions.
+Spacing is independent of colour, `NO_COLOR`, `CLICOLOR`, `TERM=dumb` and
+`--non-interactive`; any redirected standard stream or enabled CI keeps existing
+output without the added gap. Use one explicit invocation-scoped delivery state,
+not a process-global flag or command-local prefixes. Emit the gap on the first
+actual output's channel, never speculative stderr before stdout-only output.
+Do not restart it for another message, stream change or guided introduction;
+warning-before-session sequences must not double the gap. Claim the attempt
+before prefix writing so partial/failed writes cannot repeat it during recovery.
+Preserve native session layout, warning best effort, completion flushing,
+write-state reporting and existing output-failure policies.
 
 Apply the foundations' responsiveness principle when preparing later CLI steps.
 Start safe, useful read-only preparation during earlier interaction when its
@@ -586,8 +636,12 @@ colour. Allow compact styled flag-only statuses only when all standard streams
 are terminals, CI is disabled, and `TERM` is not `dumb`. A non-empty `NO_COLOR`
 or `CLICOLOR=0` disables decorative status styling; explicit disables win over
 forced colour. CI or any redirected standard stream keeps status output plain
-even when colour is forced. Explicit help and version remain plain successful
-output on standard output. Route root and subcommand parser failures, including
+even when colour is forced. Explicit help uses these same styling gates, with
+bold cyan headings, bold syntax, dim secondary annotations and normal-foreground
+guidance, but no status icons or guided frames. It stays fully readable without
+styling. Version text remains unstyled and follows shared terminal opening
+separation. Both are successful standard-output
+responses before operational dispatch. Route root and subcommand parser failures, including
 future commands, through the shared parser-error presentation using these same
 styling controls. Preserve clap's usage-error exit status and standard-error stream,
 useful argument details, choices, suggestions, and usage/help guidance, without
@@ -620,7 +674,14 @@ layout and passing snapshots alone do not establish clear, useful wording.
 Use green `✓` success, blue `ℹ` info for neutral outcomes, yellow `▲ Warning:`
 headlines, and red `✕ Error:` headlines where styled. Info has no automatic `Info:`
 prefix and does not imply failure or change an operation's stream or exit status.
-Keep supporting details and recovery guidance in the normal foreground.
+Keep ordinary supporting details and recovery guidance in the normal foreground.
+Trusted usage syntax shares help's neutral hierarchy: bold cyan labels, bold
+command syntax and dim placeholders, using native wrapping and one maintained
+metadata-derived presentation. Display the root overview with `[ARGS]` in help
+and root-level parser errors; retain precise command-specific required inputs.
+Keep canonical plain clap usage/context evidence separate from displayed syntax.
+Do not infer roles by parsing rendered English/ANSI or style opaque user data.
+Diagnostics remain concise, without full-help pages or documentation footers.
 Rejected guided input uses a red cross, frame, and correction text,
 not a recoloured warning triangle. Cancellation uses red cancellation feedback.
 Plain status output retains the meaningful wording without ANSI or status icons.

@@ -250,6 +250,7 @@ impl Default for TerminalSettings {
 // Keep stdout and stderr on distinct terminals so stream assertions exercise
 // actual cliclack output rather than relying on a combined terminal transcript.
 struct Session {
+    opening_gap: bool,
     identity: IdentityFixture,
     _terminal_session: MutexGuard<'static, ()>,
     child: Box<dyn Child + Send + Sync>,
@@ -418,6 +419,10 @@ esac",
         let child = terminal.slave.spawn_command(command).unwrap();
         drop(terminal.slave);
         Self {
+            opening_gap: redirect.is_none()
+                && ci.is_none_or(|value| {
+                    value.is_empty() || value == "0" || value.eq_ignore_ascii_case("false")
+                }),
             identity,
             _terminal_session: terminal_session,
             child,
@@ -876,6 +881,18 @@ esac",
         assert!(!text.contains("Initialised layer:"), "{text}");
     }
 
+    fn context_diagnostics(&self) -> String {
+        format!(
+            "Terminal child spawn: {:?}; diagnostic capture: {:?}\n\
+             Git calls: {}\nGitHub calls: {}\n{}",
+            self.spawned_at,
+            std::time::SystemTime::now(),
+            self.identity.calls("git"),
+            self.identity.calls("gh"),
+            self.identity.git_diagnostics(),
+        )
+    }
+
     fn evidence(&self, label: &str) {
         if let Some(directory) = std::env::var_os("HYDRAGEN_OPERATION_EVIDENCE") {
             fs::create_dir_all(&directory).unwrap();
@@ -952,13 +969,14 @@ esac",
             format.filename()
         );
         let text = visible_text(&self.stdout);
+        let expected = if styled {
+            format!("✓ {expected}")
+        } else {
+            expected
+        };
         assert_eq!(
             text,
-            if styled {
-                format!("✓ {expected}")
-            } else {
-                expected
-            }
+            format!("{}{expected}", if self.opening_gap { "\r\n" } else { "" })
         );
         if styled {
             assert_style(&self.stdout, "✓", |style| style.foreground == Some(32));
@@ -1418,7 +1436,7 @@ fn contextual_organisation_rows_and_contacts_stay_stable_at_review_widths() {
             ("dumb", false),
         ] {
             let directory = tempdir().unwrap();
-            let identity = contextual_identity(host, Some("read:user"));
+            let identity = contextual_identity(host, Some("read:user")).with_git_trace();
             let remote = format!("git@{host}:context-org/repository-path-not-for-display.git");
             identity.repository(directory.path(), &[&remote]);
             identity.git_config(directory.path(), "author.name", DEFAULT_AUTHOR);
@@ -1451,9 +1469,11 @@ fn contextual_organisation_rows_and_contacts_stay_stable_at_review_widths() {
             assert_eq!(
                 focused_author(&initial),
                 ("Context organisation", true),
-                "{cols} columns, {term}, colour {colour}: {initial}\nGit calls: {}\nGitHub calls: {}",
+                "{cols} columns, {term}, colour {colour}: {initial}\nGit calls: {}\nGitHub calls: {}\nTerminal child spawn: {:?}\n{}",
                 session.identity.calls("git"),
-                session.identity.calls("gh")
+                session.identity.calls("gh"),
+                session.spawned_at,
+                session.identity.git_diagnostics(),
             );
             assert_eq!(author_detail(&initial), detail);
             let rows = author_rows(&initial);
@@ -1930,19 +1950,25 @@ fn contextual_custom_author_does_not_recover_group_contacts_and_cancellation_sta
 fn slow_context_keeps_name_early_freezes_fallback_and_cleans_up_on_timeout_or_cancel() {
     for cancel in [false, true] {
         let directory = tempdir().unwrap();
-        let identity = contextual_identity("github.com", Some("read:user"));
+        let identity = contextual_identity("github.com", Some("read:user")).with_git_trace();
         identity.repository(
             directory.path(),
             &["https://github.com/context-org/slow-repository.git"],
         );
         identity.delay_git("identity", "0.15");
         identity.delay_git("context", "3");
+        // Exclude waiting for another test's PTY session from this invocation's
+        // first-prompt latency, matching the required-name timing test below.
+        let terminal_session = TERMINAL_SESSION
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let started = Instant::now();
-        let mut session = Session::with_settings(
+        let mut session = Session::spawn_with_lock(
             directory.path(),
             &["init"],
             None,
             None,
+            terminal_session,
             TerminalSettings {
                 identity: Some(identity),
                 ..Default::default()
@@ -1951,7 +1977,9 @@ fn slow_context_keeps_name_early_freezes_fallback_and_cleans_up_on_timeout_or_ca
         session.wait_for_frame_since(0, "◆", "Name", "");
         assert!(
             started.elapsed() < Duration::from_secs(1),
-            "Name waited for optional context"
+            "Name waited for optional context: fixture-to-prompt {:?}, child-spawn-to-prompt {:?}",
+            started.elapsed(),
+            session.spawned_at.elapsed(),
         );
         let pid_path = session.identity.path().join("context-pid");
         let deadline = Instant::now() + Duration::from_secs(1);
@@ -1959,8 +1987,8 @@ fn slow_context_keeps_name_early_freezes_fallback_and_cleans_up_on_timeout_or_ca
             if Instant::now() >= deadline {
                 session.evidence("context-slow-startup-failed");
                 panic!(
-                    "optional context never started: {}",
-                    session.identity.calls("git")
+                    "optional context never started; cancel={cancel}\n{}",
+                    session.context_diagnostics(),
                 );
             }
             session.receive(Duration::from_millis(5));
@@ -1973,9 +2001,12 @@ fn slow_context_keeps_name_early_freezes_fallback_and_cleans_up_on_timeout_or_ca
             let needed = Instant::now();
             session.send(b"example\r");
             let initial = session.author_frame();
+            let author_wait = needed.elapsed();
             assert!(
-                needed.elapsed() < Duration::from_secs(1),
-                "context introduced a new wait budget"
+                author_wait < Duration::from_secs(1),
+                "context introduced a new wait budget: Author wait {author_wait:?}; \
+                 cancel={cancel}; frame: {initial}\n{}",
+                session.context_diagnostics(),
             );
             assert_eq!(
                 focused_author(&initial),
@@ -2566,7 +2597,7 @@ fn warning_and_error_headlines_are_styled_only_in_eligible_terminals() {
 }
 
 #[test]
-fn help_adapts_to_terminal_width_without_prompts_styling_or_writes() {
+fn help_adapts_to_terminal_width_and_style_without_prompts_or_writes() {
     for cols in [40, 80, 100, 160] {
         for init in [false, true] {
             for flag in ["-h", "--help"] {
@@ -2592,12 +2623,14 @@ fn help_adapts_to_terminal_width_without_prompts_styling_or_writes() {
                     ));
                     session.assert_no_header();
                     assert!(session.stderr.is_empty());
-                    assert!(!session.stdout.contains(&b'\x1b'));
+                    assert_eq!(session.stdout.contains(&b'\x1b'), colour);
                     let help = visible_text(&session.stdout);
                     assert!(help.contains("Usage:"));
                     for line in help.lines() {
                         assert!(
-                            console::measure_text_width(line) <= usize::from(cols.min(100)),
+                            line.trim()
+                                == "https://github.com/hydratic-applications/hydragen#readme"
+                                || console::measure_text_width(line) <= usize::from(cols.min(100)),
                             "{cols} columns: {line:?}"
                         );
                     }
@@ -2686,16 +2719,28 @@ fn terminal_version_stays_plain_and_argument_errors_use_shared_style_without_wri
                 assert!(session.stderr.is_empty());
                 assert_eq!(
                     visible_text(&session.stdout),
-                    format!("{}\r\n", env!("CARGO_PKG_VERSION"))
+                    format!("\r\n{}\r\n", env!("CARGO_PKG_VERSION"))
                 );
             } else {
                 assert_eq!(status.exit_code(), 2);
                 assert!(session.stdout.is_empty());
                 let stderr = String::from_utf8_lossy(&session.stderr);
                 assert!(stderr.contains("\x1b[31m"), "{stderr:?}");
-                assert!(visible_text(&session.stderr).starts_with("✕ Error:"));
-                for line in stderr.lines().skip(1) {
-                    assert!(!line.contains('\x1b'), "{line:?}");
+                assert!(visible_text(&session.stderr).starts_with("\r\n✕ Error:"));
+                let mut syntax = false;
+                for line in stderr.lines().skip(2) {
+                    let plain = console::strip_ansi_codes(line);
+                    if plain.trim_start().starts_with("Usage:") {
+                        syntax = true;
+                    }
+                    if plain.trim().is_empty() || plain.trim_start().starts_with("Example:") {
+                        syntax = false;
+                    }
+                    if syntax {
+                        assert!(!line.contains("\x1b[31m"), "{line:?}");
+                    } else {
+                        assert!(!line.contains('\x1b'), "{line:?}");
+                    }
                 }
                 assert!(visible_text(&session.stderr).contains("help"));
             }

@@ -27,8 +27,11 @@ pub(super) fn document(text: &str, format: LayerManifestFormat) -> Result<Value,
                 merge_keys: serde_saphyr::MergeKeyPolicy::Error,
                 reject_unsupported_tags: true,
                 non_finite_float_policy: serde_saphyr::NonFiniteFloatPolicy::Reject,
+                // 3.2 raised this default to 1,000,000; retain our existing
+                // document bound rather than silently increasing parser work.
+                budget: serde_saphyr::budget! { max_nodes: 250_000 },
             };
-            // Default parser/alias budgets remain enabled. String input is already UTF-8.
+            // Remaining default parser/alias budgets stay enabled. Input is already UTF-8.
             // Inspect resolved tags before binary values can be converted to text.
             yaml::check_scalar_data(text)?;
             let CheckedValue(value) =
@@ -147,10 +150,11 @@ fn jsonc(text: &str) -> Result<Value, String> {
     };
     let parsed =
         jsonc_parser::parse_to_ast(text, &collect, &options).map_err(|error| error.to_string())?;
-    // Even with all extensions disabled, jsonc-parser 0.34 accepts raw control
-    // characters in strings and JSON5 whitespace. Validate its original string
-    // tokens and inter-token gaps with serde_json, not a second tokenizer or
-    // comment-stripping pass. Comments retain their own parser-provided ranges.
+    // The parser bounds actual containers at 512, including the root; property
+    // names do not add depth. Retain these strict checks independently of its
+    // scanner fixes: older releases accepted raw controls and JSON5 whitespace.
+    // Validate original string tokens and inter-token gaps with serde_json, not
+    // a second tokenizer or comment-stripping pass. Comments keep their ranges.
     let mut previous_end = 0;
     for token in parsed.tokens.as_deref().unwrap_or_default() {
         serde_json::Deserializer::from_str(&text[previous_end..token.range.start])
@@ -233,4 +237,45 @@ fn toml_value(value: toml::Value) -> Result<Value, String> {
                 .collect::<Result<_, String>>()?,
         ),
     })
+}
+
+#[cfg(test)]
+mod coverage_contracts {
+    use super::*;
+    use serde::de::value::{BytesDeserializer, Error};
+
+    #[test]
+    fn checked_value_rejects_non_json_serde_bytes_with_a_useful_expectation() {
+        let error = match CheckedValue::deserialize(BytesDeserializer::<Error>::new(b"binary")) {
+            Ok(_) => panic!("binary data must not be silently converted to JSON text"),
+            Err(error) => error,
+        };
+        assert_eq!(
+            error.to_string(),
+            "invalid type: byte array, expected JSON-compatible data"
+        );
+    }
+
+    #[test]
+    fn serde_none_is_json_null_not_a_missing_container_entry() {
+        // A generic serde deserializer may report none rather than unit.
+        // Both representations must preserve an explicit JSON null.
+        struct Absent;
+        impl<'de> Deserializer<'de> for Absent {
+            type Error = Error;
+
+            fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
+                visitor.visit_none()
+            }
+
+            serde::forward_to_deserialize_any! {
+                bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 char str string
+                bytes byte_buf option unit unit_struct newtype_struct seq tuple
+                tuple_struct map struct enum identifier ignored_any
+            }
+        }
+        let CheckedValue(value) = CheckedValue::deserialize(Absent).unwrap();
+        assert_eq!(value, Value::Null);
+        assert_eq!(strict_json("null").unwrap(), value);
+    }
 }

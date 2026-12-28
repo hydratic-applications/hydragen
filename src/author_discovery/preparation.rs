@@ -590,6 +590,46 @@ mod tests {
     }
 
     #[test]
+    fn panicking_worker_reports_fatal_setup_instead_of_ready_or_partial_choices() {
+        let preparation = Preparation::start_lanes(
+            Arc::new(Instant::now),
+            [
+                Box::new(|_| panic!("injected worker failure")),
+                Box::new(|context| {
+                    context.publish("Other lane", Source::AccountName)?;
+                    Ok(())
+                }),
+            ],
+        )
+        .unwrap();
+        // This is a fixture scheduling allowance, not an extension of either
+        // production discovery deadline. Wait for both completion publications.
+        let until = Instant::now() + Duration::from_secs(10);
+        while preparation.context.lock().completed != 2 {
+            assert!(
+                Instant::now() < until,
+                "worker completion was not published"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(preparation.status(), Status::Fatal);
+        let error = preparation.context.choices_for_tests().unwrap_err();
+        assert!(matches!(
+            error,
+            schema::Error::Setup { ref message, detail: None }
+                if message == "Author discovery worker failed internally"
+        ));
+        let error = preparation.close_and_snapshot().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Other);
+        assert!(
+            error
+                .to_string()
+                .contains("Author discovery worker failed internally")
+        );
+        assert!(!preparation.context.active());
+    }
+
+    #[test]
     fn context_freezes_atomically_with_names_and_contacts_and_late_context_is_ignored() {
         for before in [false, true] {
             let (preparation, time) = controlled();
@@ -1125,16 +1165,28 @@ mod tests {
             }
 
             fn started_pid(&self) -> libc::pid_t {
+                self.started_pid_with_diagnostics(String::new)
+            }
+
+            fn started_pid_with_diagnostics(
+                &self,
+                diagnostics: impl Fn() -> String,
+            ) -> libc::pid_t {
                 // The child writes its PID only once it has actually started.
-                // This is a bounded explicit fixture signal, not a lookup delay.
-                let until = Instant::now() + Duration::from_secs(2);
+                // Allow bounded OS scheduling/setup time before advancing the
+                // injected clock or measuring cutoff/cancellation cleanup.
+                let until = Instant::now() + Duration::from_secs(10);
                 loop {
                     if let Ok(pid) = fs::read_to_string(&self.pid)
                         && let Ok(pid) = pid.trim().parse()
                     {
                         return pid;
                     }
-                    assert!(Instant::now() < until, "source did not signal startup");
+                    assert!(
+                        Instant::now() < until,
+                        "source did not signal startup within 10 seconds; {}",
+                        diagnostics()
+                    );
                     thread::yield_now();
                 }
             }
@@ -1193,6 +1245,7 @@ esac
             let (clock, elapsed, base) = clock();
             let (done, completion) = mpsc::channel();
             let (local_done, local_ready) = mpsc::channel();
+            let (request_trace, request_events) = mpsc::channel();
             let preparation = Preparation::start_lanes(
                 clock,
                 [
@@ -1224,6 +1277,7 @@ esac
                                         "private-error-not-for-the-terminal",
                                     );
                             },
+                            request_trace,
                         );
                         done.send(result.clone()).unwrap();
                         result
@@ -1231,7 +1285,30 @@ esac
                 ],
             )
             .unwrap();
-            let pid = fixture.started_pid();
+            let pid = fixture.started_pid_with_diagnostics(|| {
+                let requests = fs::read_to_string(&fixture.requests);
+                let events = request_events.try_iter().collect::<Vec<_>>();
+                let context = &preparation.context;
+                let active = context.active();
+                let now = context.now();
+                let state = context.lock();
+                format!(
+                    "fixture_request_count={:?} fixture_requests={requests:?}; \
+                     request_events={events:#?}; active={active} now={now:?} \
+                     deadline={:?} lifetime={:?} author_deadline={:?} \
+                     closed={} completed={} processes={} fatal={:?}; \
+                     collector_completion={:?}",
+                    requests.as_ref().map(|text| text.lines().count()),
+                    Context::deadline(&state),
+                    state.lifetime,
+                    state.author_deadline,
+                    state.closed,
+                    state.completed,
+                    state.processes,
+                    state.fatal,
+                    completion.try_recv(),
+                )
+            });
             local_ready.recv_timeout(Duration::from_secs(2)).unwrap();
             assert_eq!(
                 fs::read_to_string(&fixture.requests)

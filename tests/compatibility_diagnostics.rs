@@ -715,6 +715,8 @@ fn former_key_does_not_enable_guided_questions_when_hydragen_is_missing_or_inval
             assert_eq!(session.finish().exit_code(), 1);
             assert!(session.stdout.is_empty());
             let text = plain(&session.stderr);
+            assert!(text.starts_with("\nError:"), "{text}");
+            assert!(!session.stderr.contains(&b'\x1b'));
             assert!(text.contains(headline), "{text}");
             assert_eq!(text.matches("No files were changed.").count(), 1, "{text}");
             for absent in [
@@ -771,6 +773,10 @@ fn eligible_split_stream_terminals_refuse_mismatch_without_prompts_in_styled_and
                 assert!(session.stdout.is_empty(), "{:?}", session.stdout);
                 let text = plain(&session.stderr);
                 assert!(
+                    text.starts_with('\n') && !text.starts_with("\n\n"),
+                    "exactly one terminal opening gap: {text:?}"
+                );
+                assert!(
                     text.contains("does not declare support for Hydragen 0.1.0"),
                     "{text}"
                 );
@@ -791,12 +797,15 @@ fn eligible_split_stream_terminals_refuse_mismatch_without_prompts_in_styled_and
                 }
                 let raw = String::from_utf8_lossy(&session.stderr);
                 assert_eq!(raw.contains('\x1b'), !no_color, "{raw}");
-                assert_eq!(text.starts_with("✕ Error:"), !no_color, "{text}");
+                assert_eq!(text.starts_with("\n✕ Error:"), !no_color, "{text}");
+                if no_color {
+                    assert!(text.starts_with("\nError:"), "{text}");
+                }
                 if !no_color {
-                    assert!(raw.lines().next().unwrap().contains("\x1b[31m"), "{raw}");
+                    assert!(raw.lines().nth(1).unwrap().contains("\x1b[31m"), "{raw}");
                 }
                 assert!(
-                    raw.lines().skip(1).all(|line| !line.contains('\x1b')),
+                    raw.lines().skip(2).all(|line| !line.contains('\x1b')),
                     "supporting details must remain neutral: {raw}"
                 );
                 diagnostic_body_support::assert_compact(&text);

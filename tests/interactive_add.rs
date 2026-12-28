@@ -46,20 +46,20 @@ fn verification_family_at_review_widths_uses_same_public_contract_as_captured_ou
                 assert_eq!(output.status.exit_code(), 1, "{label}: {}", output.plain());
                 if mode == "styled" {
                     assert!(
-                        output.raw.lines().next().unwrap().contains("\x1b[31m"),
+                        output.raw.lines().nth(1).unwrap().contains("\x1b[31m"),
                         "{}",
                         output.raw
                     );
-                    assert!(output.plain().starts_with("✕ Error:"));
+                    assert!(output.plain().starts_with("\n✕ Error:"));
                 } else {
                     assert!(!output.raw.contains('\x1b'), "{}", output.raw);
-                    assert!(output.plain().starts_with("Error:"));
+                    assert!(output.plain().starts_with("\nError:"));
                 }
                 assert!(
                     output
                         .raw
                         .lines()
-                        .skip(1)
+                        .skip(2)
                         .all(|line| !line.contains('\x1b')),
                     "details must remain neutral: {}",
                     output.raw
@@ -101,9 +101,9 @@ fn terminal_alias_noop_preserves_stored_reference_inode_mtime_and_symlink_target
             assert_eq!(
                 output.plain(),
                 if mode == "styled" {
-                    format!("ℹ {expected}")
+                    format!("\nℹ {expected}")
                 } else {
-                    expected.into()
+                    format!("\n{expected}")
                 }
             );
             assert_eq!(fs::read_to_string(&path).unwrap(), original);
@@ -170,9 +170,9 @@ fn formatting_only_terminal_result_is_green_then_canonical_repeat_is_blue() {
                 assert_eq!(
                     output.plain(),
                     if no_color {
-                        message.to_owned()
+                        format!("\n{message}")
                     } else {
-                        format!("{} {message}", if formatted { "✓" } else { "ℹ" })
+                        format!("\n{} {message}", if formatted { "✓" } else { "ℹ" })
                     }
                 );
                 if no_color {
@@ -317,7 +317,7 @@ fn single_results_at_review_widths_cover_names_repeats_aliases_and_unrequested_d
                     let sentence = format!("{prefix}{name}{relation}{destination}.\n");
                     if mode == "styled" {
                         let symbol = if already_present { "ℹ" } else { "✓" };
-                        assert_eq!(output.plain(), format!("{symbol} {sentence}"));
+                        assert_eq!(output.plain(), format!("\n{symbol} {sentence}"));
                         let text = if already_present {
                             console::Style::new().force_styling(true).blue()
                         } else {
@@ -327,7 +327,7 @@ fn single_results_at_review_widths_cover_names_repeats_aliases_and_unrequested_d
                         assert_eq!(
                             output.raw.replace('\r', ""),
                             format!(
-                                "{}{}{}{}{}\n",
+                                "\n{}{}{}{}{}\n",
                                 text.apply_to(format!("{symbol} {prefix}")),
                                 names.apply_to(name),
                                 text.apply_to(relation),
@@ -336,7 +336,7 @@ fn single_results_at_review_widths_cover_names_repeats_aliases_and_unrequested_d
                             )
                         );
                     } else {
-                        assert_eq!(output.plain(), sentence);
+                        assert_eq!(output.plain(), format!("\n{sentence}"));
                         assert!(!output.raw.contains('\x1b'), "{}", output.raw);
                     }
                     if already_present {
@@ -423,9 +423,12 @@ fn two_effective_results_at_review_widths_keep_grouping_including_one_added_one_
                 assert_eq!(
                     output.plain(),
                     if mode == "styled" {
-                        format!("{} {expected}", if label == "present" { "ℹ" } else { "✓" })
+                        format!(
+                            "\n{} {expected}",
+                            if label == "present" { "ℹ" } else { "✓" }
+                        )
                     } else {
-                        expected.into()
+                        format!("\n{expected}")
                     }
                 );
                 assert_eq!(output.raw.contains('\x1b'), mode == "styled");
@@ -472,7 +475,7 @@ fn all_terminal_mixed_success_and_noop_are_compact_with_normal_foreground_detail
         assert!(output.raw.contains(colour), "{}", output.raw);
         let plain = output.plain();
         let symbol = if noop { "ℹ" } else { "✓" };
-        assert!(plain.starts_with(&format!("{symbol} ")));
+        assert!(plain.starts_with(&format!("\n{symbol} ")));
         assert_eq!(plain.matches(symbol).count(), 1);
         assert!(!plain.contains(if noop { '✓' } else { 'ℹ' }));
         assert!(!plain.contains("layer.yaml"));
@@ -484,12 +487,12 @@ fn all_terminal_mixed_success_and_noop_are_compact_with_normal_foreground_detail
         } else {
             style.clone().green()
         };
-        let headline = output.raw.lines().next().unwrap();
+        let headline = output.raw.lines().nth(1).unwrap();
         assert!(
             headline.contains(&headline_style.bold().apply_to("app").to_string()),
             "destination name must be bold in the status colour: {headline:?}"
         );
-        for line in output.raw.lines().skip(1) {
+        for line in output.raw.lines().skip(2) {
             let plain_line = console::strip_ansi_codes(line);
             if let Some((label, count)) = plain_line.trim_end_matches('\r').rsplit_once(" (")
                 && ["Added", "Already present"].contains(&label)
@@ -512,12 +515,12 @@ fn all_terminal_mixed_success_and_noop_are_compact_with_normal_foreground_detail
         if label.starts_with("mixed") {
             assert_eq!(
                 plain,
-                "✓ Dependencies updated for app.\n\nAdded (2)\n  @example/shared-rules\n  tooling\n\nAlready present (1)\n  old\n"
+                "\n✓ Dependencies updated for app.\n\nAdded (2)\n  @example/shared-rules\n  tooling\n\nAlready present (1)\n  old\n"
             );
         } else {
             assert_eq!(
                 plain,
-                "ℹ No changes needed for app.\n\nAlready present (2)\n  @example/shared-rules\n  old\n"
+                "\nℹ No changes needed for app.\n\nAlready present (2)\n  @example/shared-rules\n  old\n"
             );
         }
         output.evidence(label);
@@ -581,7 +584,15 @@ fn grouped_noop_info_obeys_plain_controls_without_writes_or_stderr_output() {
         );
         let captured = fs::read_to_string(capture.path()).unwrap();
         let combined = format!("{}{captured}", output.raw).replace('\r', "");
-        assert_eq!(combined, expected, "{control}");
+        assert_eq!(
+            combined,
+            if matches!(control, "no-color" | "clicolor-zero" | "dumb") {
+                format!("\n{expected}")
+            } else {
+                expected.into()
+            },
+            "{control}"
+        );
         assert!(!combined.contains(['\x1b', 'ℹ', '✓']));
         if !control.contains("stdout") {
             assert!(
@@ -630,16 +641,23 @@ fn missing_current_layer_is_concise_in_styled_and_plain_terminals() {
             assert_eq!(output.status.exit_code(), 1);
             let plain = output.plain();
             if mode == "styled" {
-                assert_eq!(plain, format!("✕ {expected}"));
-                assert!(output.raw.lines().next().unwrap().contains("\x1b[31m"));
-                for line in output.raw.lines().skip(1) {
+                assert_eq!(plain, format!("\n✕ {expected}"));
+                assert!(output.raw.lines().nth(1).unwrap().contains("\x1b[31m"));
+                for line in output.raw.lines().skip(2) {
                     assert!(
                         !line.contains('\x1b'),
                         "details must stay neutral: {line:?}"
                     );
                 }
             } else {
-                assert_eq!(plain, expected);
+                assert_eq!(
+                    plain,
+                    if mode == "ci" {
+                        expected.into()
+                    } else {
+                        format!("\n{expected}")
+                    }
+                );
                 assert!(!output.raw.contains('\x1b'));
             }
             assert!(!plain.contains(&directory.display().to_string()));
@@ -667,10 +685,10 @@ fn all_terminal_errors_are_grouped_in_order_and_only_the_headline_is_red() {
     assert!(output.raw.contains("\x1b[31m"), "{}", output.raw);
     let plain = output.plain();
     assert!(
-        plain.starts_with("✕ Error: Dependency checks failed (4 errors).\n"),
+        plain.starts_with("\n✕ Error: Dependency checks failed (4 errors).\n"),
         "{plain}"
     );
-    for line in output.raw.lines().skip(1) {
+    for line in output.raw.lines().skip(2) {
         assert!(!line.contains('\x1b'));
     }
     let mut last = 0;
@@ -731,7 +749,14 @@ fn explicit_disables_ci_and_dumb_term_win_over_forced_colour_on_real_terminals()
             assert!(output.status.success());
             assert!(!output.raw.contains('\x1b'), "{label}: {}", output.raw);
             assert!(!output.plain().contains(['✓', 'ℹ']));
-            assert_eq!(output.plain(), "Added rules to app.\n");
+            assert_eq!(
+                output.plain(),
+                if label == "ci-force" {
+                    "Added rules to app.\n"
+                } else {
+                    "\nAdded rules to app.\n"
+                }
+            );
             output.evidence(&format!("single-{label}-added-{width}"));
             let output = fixture.run(
                 &["--non-interactive", "add", "../rules", "../rules"],
@@ -744,7 +769,11 @@ fn explicit_disables_ci_and_dumb_term_win_over_forced_colour_on_real_terminals()
             assert!(output.status.success(), "{}", output.plain());
             assert_eq!(
                 output.plain(),
-                "No changes needed: rules is already a dependency of app.\n"
+                if label == "ci-force" {
+                    "No changes needed: rules is already a dependency of app.\n"
+                } else {
+                    "\nNo changes needed: rules is already a dependency of app.\n"
+                }
             );
             assert!(!output.raw.contains('\x1b'));
             output.evidence(&format!("single-{label}-present-{width}"));
@@ -758,7 +787,11 @@ fn explicit_disables_ci_and_dumb_term_win_over_forced_colour_on_real_terminals()
             );
             assert!(!output.status.success());
             assert!(!output.raw.contains('\x1b'));
-            assert!(output.plain().starts_with("Error:"));
+            assert!(output.plain().starts_with(if label == "ci-force" {
+                "Error:"
+            } else {
+                "\nError:"
+            }));
         }
     }
 }
@@ -806,7 +839,7 @@ fn mixed_stream_redirection_stays_plain_despite_force_and_does_not_prompt() {
 }
 
 #[test]
-fn terminal_help_stays_plain_and_usage_failures_are_styled_without_discovery() {
+fn terminal_help_and_usage_failures_share_style_gates_without_discovery() {
     let fixture = Fixture::new();
     fs::write(fixture.app.join("layer.yaml"), "[").unwrap();
     fs::write(fixture.app.join("layer.json"), "{}").unwrap();
@@ -825,14 +858,31 @@ fn terminal_help_stays_plain_and_usage_failures_are_styled_without_discovery() {
         );
         assert_eq!(output.status.success(), success, "{}", output.plain());
         if success {
-            assert!(!output.raw.contains('\x1b'), "{}", output.raw);
+            assert_eq!(
+                output.raw.contains('\x1b'),
+                label == "help-40",
+                "{}",
+                output.raw
+            );
             assert!(!output.plain().contains("Error:"));
         } else {
             assert_eq!(output.status.exit_code(), 2);
             assert!(output.raw.contains("\x1b[31m"), "{}", output.raw);
-            assert!(output.plain().starts_with("✕ Error:"));
-            for line in output.raw.lines().skip(1) {
-                assert!(!line.contains('\x1b'), "{line:?}");
+            assert!(output.plain().starts_with("\n✕ Error:"));
+            let mut syntax = false;
+            for line in output.raw.lines().skip(2) {
+                let plain = console::strip_ansi_codes(line);
+                if plain.trim_start().starts_with("Usage:") {
+                    syntax = true;
+                }
+                if plain.trim().is_empty() || plain.trim_start().starts_with("Example:") {
+                    syntax = false;
+                }
+                if syntax {
+                    assert!(!line.contains("\x1b[31m"), "{line:?}");
+                } else {
+                    assert!(!line.contains('\x1b'), "{line:?}");
+                }
             }
         }
         assert!(!output.plain().contains("Warning:"));
@@ -862,7 +912,7 @@ fn narrow_terminals_and_long_scoped_names_keep_compact_results_and_full_names() 
         },
     );
     assert!(output.status.success());
-    assert_eq!(output.plain(), format!("✓ Added {name} to app.\n"));
+    assert_eq!(output.plain(), format!("\n✓ Added {name} to app.\n"));
     assert_eq!(output.plain().matches(&name).count(), 1);
     output.evidence("long-scoped-name-32");
     fixture.layer("conflict", &name);

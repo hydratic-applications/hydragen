@@ -308,6 +308,82 @@ mod tests {
     use super::*;
 
     #[test]
+    fn definition_locations_and_layer_level_inline_missing_answers_keep_attribution() {
+        let raw = "source\x1b[2J\n";
+        let at = AnswerLocation::Definition {
+            path: raw.into(),
+            pointer: "/questions/q".into(),
+        };
+        let model = failure(&QuestionFailure {
+            issues: vec![QuestionIssue {
+                layer_name: "rules".into(),
+                question_id: Some("q".into()),
+                source_path: None,
+                origin: None,
+                error: QuestionError::InvalidAnswer {
+                    location: at,
+                    source: AnswerValidationError::Resource {
+                        path: "/questions/q".into(),
+                        metric: "nodes",
+                        limit: 1,
+                        observed: 2,
+                    },
+                },
+            }],
+        });
+        let body = model.body();
+        assert!(body.contains(r"Question definition: 'source\x1b[2J\n' at /questions/q"));
+        assert!(body.contains("Resource: nodes; limit: 1; observed: 2."));
+        assert!(body.contains("Reduce the answer to fit"));
+        assert!(!body.contains('\x1b'));
+        assert_eq!(body.matches("No files were changed.").count(), 1);
+
+        let model = input_failure(
+            &QuestionFailure {
+                issues: vec![QuestionIssue {
+                    layer_name: "@scope/rules~test".into(),
+                    question_id: None,
+                    source_path: None,
+                    origin: None,
+                    error: QuestionError::Missing,
+                }],
+            },
+            &SuppliedAnswerOrigin::Inline,
+        );
+        let body = model.body();
+        assert!(body.starts_with("Missing answer for layer '@scope/rules~test'."));
+        assert!(body.contains("Inline --answers: /@scope~1rules~0test"));
+        assert!(body.contains("Inline input never falls back to files or questions"));
+        assert!(!body.contains("question '"));
+    }
+
+    #[test]
+    fn question_validator_setup_failure_keeps_internal_cause_and_rejects_answer_retry_advice() {
+        use hydragen::layer_manifest::{MetadataError, schema};
+        let error = DefinitionError {
+            path: "/questions/q".into(),
+            keyword: "setup".into(),
+            message: "validator\x1b[2J\nunavailable".into(),
+            kind: DefinitionErrorKind::Setup,
+        };
+        let source = MetadataError::Schema(schema::Error::Content(Box::new(schema::Violation {
+            instance_path: "/questions/q".into(),
+            schema_path: "".into(),
+            keyword: "setup".into(),
+            message: "validator unavailable".into(),
+            kind: schema::ViolationKind::QuestionDefinition(Box::new(error)),
+        })));
+        let model = super::super::content::metadata_diagnostic(&source, "source/layer.yaml");
+        let body = model.body();
+        assert!(body.starts_with("Internal question-validator error."));
+        assert!(body.contains("Field: /questions/q"));
+        assert!(body.contains(r"validator\x1b[2J\nunavailable"));
+        assert!(body.contains("changing valid answers will not resolve it"));
+        assert!(!body.contains("Correct the source question"));
+        assert!(!body.contains('\x1b'));
+    }
+
+    #[test]
     fn required_empty_diagnostic_names_presence_policy_and_preserves_saved_recovery() {
         let source = hydragen::questions::schema::compile(&serde_json::json!(true))
             .unwrap()

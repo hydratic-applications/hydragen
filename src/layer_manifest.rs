@@ -902,3 +902,121 @@ mod compatibility_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod coverage_contracts {
+    use super::*;
+    use serde_json::json;
+    use std::error::Error;
+
+    #[test]
+    fn unknown_required_property_retains_the_real_schema_violation() {
+        let definition = json!({"type": "object", "required": ["future_metadata"]});
+        let validator = jsonschema::options()
+            .with_draft(jsonschema::Draft::Draft202012)
+            .offline()
+            .build(&definition)
+            .unwrap();
+        let document = json!({"name": "app", "hydragen": "=0.1.0"});
+        let rejection = validator.validate(&document).unwrap_err();
+        let violation = schema::Violation::standard(rejection);
+        assert_eq!(
+            violation.kind,
+            schema::ViolationKind::Required {
+                property: "future_metadata".into(),
+            }
+        );
+        assert_eq!(violation.instance_path, "");
+        assert_eq!(violation.schema_path, "/required");
+        assert_eq!(violation.keyword, "required");
+
+        let original = schema::Error::Content(Box::new(violation));
+        let expected = original.clone();
+        let converted = MetadataError::from(original);
+        assert_eq!(converted, MetadataError::Schema(expected.clone()));
+        assert_eq!(
+            converted.source().unwrap().downcast_ref::<schema::Error>(),
+            Some(&expected)
+        );
+        assert_eq!(converted.to_string(), expected.to_string());
+        assert!(converted.to_string().contains("future_metadata"));
+        // The local schema above tests error adaptation, not new layer manifest
+        // acceptance rules or a change to the maintained required properties.
+        assert_eq!(schema::validate(&document), Ok(()));
+    }
+
+    #[test]
+    fn field_adapter_uses_schema_policy_without_normalizing_input() {
+        assert_eq!(validate_field("name", "valid-name"), Ok(()));
+        assert!(matches!(
+            validate_field("name", "UPPER"),
+            Err(MetadataError::InvalidName { .. })
+        ));
+        assert_eq!(
+            validate_field("description", " \t"),
+            Err(MetadataError::Blank {
+                field: "description"
+            })
+        );
+        let error = validate_field("unknown", "value").unwrap_err();
+        assert!(matches!(
+            &error,
+            MetadataError::Schema(schema::Error::Setup { .. })
+        ));
+        assert!(error.source().unwrap().is::<schema::Error>());
+        assert!(MetadataError::NotObject.source().is_none());
+    }
+
+    #[test]
+    fn extractor_refuses_author_shapes_that_cannot_fit_the_typed_view() {
+        // Extraction is defensive, not another content acceptance policy:
+        // normal loading rejects this document through the maintained schema.
+        let document = json!({"name": "app", "hydragen": "=0.1.0", "author": 42});
+        assert!(validate_document(&document).is_err());
+        let error = extract_metadata(&document).unwrap_err();
+        let MetadataError::Schema(schema::Error::Setup { message, detail }) = &error else {
+            panic!("an extraction mismatch is an internal setup failure");
+        };
+        assert!(message.starts_with("Validated author cannot be extracted:"));
+        assert!(detail.is_none());
+        assert!(error.source().unwrap().is::<schema::Error>());
+    }
+
+    #[test]
+    fn layer_manifest_and_encoding_errors_keep_only_real_error_sources() {
+        let io_error = LayerManifestError::Io {
+            action: "read layer manifest",
+            path: "layer\n.json".into(),
+            source: io::Error::other("failed\tread"),
+        };
+        assert_eq!(
+            io_error.to_string(),
+            r"Could not read layer manifest 'layer\n.json': failed\tread"
+        );
+        assert!(io_error.source().unwrap().is::<io::Error>());
+        let decode = LayerManifestError::Decode {
+            path: "layer.json".into(),
+            format: LayerManifestFormat::Json,
+            message: "invalid".into(),
+        };
+        assert!(decode.source().is_none());
+
+        let error = encode_document(
+            &json!({"name": "", "hydragen": "=0.1.0"}),
+            LayerManifestFormat::Yaml,
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), error.source().unwrap().to_string());
+        assert!(error.source().unwrap().is::<MetadataError>());
+        assert!(matches!(error, EncodeError::Metadata(_)));
+        let serialization = EncodeError::Serialization {
+            format: LayerManifestFormat::Toml,
+            message: "cannot\nrepresent".into(),
+        };
+        assert_eq!(
+            serialization.to_string(),
+            r"Could not serialise toml layer manifest: cannot\nrepresent"
+        );
+        assert!(serialization.source().is_none());
+    }
+}
