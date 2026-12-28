@@ -1528,7 +1528,22 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("external.schema.json");
         std::fs::write(&path, r#"{"type":"string"}"#).unwrap();
-        let existing_file_uri = format!("file://{}", path.display());
+        // A Windows path needs forward slashes and a leading slash before its
+        // drive letter. Encode spaces and other URI-sensitive path characters
+        // so this tests retrieval refusal, not malformed-reference rejection.
+        let native_path = path.to_str().unwrap().replace('\\', "/");
+        let mut existing_file_uri = String::from("file://");
+        if !native_path.starts_with('/') {
+            existing_file_uri.push('/');
+        }
+        for byte in native_path.bytes() {
+            if byte.is_ascii_alphanumeric() || b"/:-._~".contains(&byte) {
+                existing_file_uri.push(char::from(byte));
+            } else {
+                use std::fmt::Write as _;
+                write!(existing_file_uri, "%{byte:02X}").unwrap();
+            }
+        }
         for uri in [
             "http://unavailable.invalid/schema.json",
             "https://unavailable.invalid/schema.json",
@@ -1545,7 +1560,8 @@ mod tests {
             assert!(
                 error
                     .to_string()
-                    .contains("External schema retrieval is disabled")
+                    .contains("External schema retrieval is disabled"),
+                "{uri}: {error}"
             );
         }
     }

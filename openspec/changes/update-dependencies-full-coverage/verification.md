@@ -1,9 +1,39 @@
 # Verification record
 
-## PR closeout status — 2026-12-28
+## Windows CI follow-up — 2026-12-28
 
-The implementation scope is frozen for handoff. The dated sections below are
-historical evidence, not interchangeable results for the latest source state.
+PR [#25](https://github.com/hydratic-applications/hydragen/pull/25) was published
+at `31c4fd6`. Its first native Windows job
+[failed](https://github.com/hydratic-applications/hydragen/actions/runs/52206978561/job/161441644779)
+in two library tests, after 106 passed:
+
+- The offline-reference fixture constructed `file://` plus a native Windows
+  pathname. Backslashes and the missing slash before the drive letter made it
+  test malformed-reference rejection rather than disabled retrieval. The fixture
+  now constructs a slash-separated, percent-encoded file URI.
+- The read-only replacement fixture assumed staging-file deletion always fails
+  on Windows. This runner successfully removed the staging file. The test now
+  verifies read-only staging permissions and contents before replacement,
+  unchanged original contents/permissions after refusal, and consistency between
+  the cleanup result and remaining files. Both successful cleanup and a reported
+  failure with an intact staging file are valid outcomes. No production
+  replacement or permission-changing behaviour was added.
+
+These are bounded test corrections, not skips or retries. Native Windows must
+rerun on the follow-up commit; the combined job stopped before completing its
+stable/MSRV sequence. The coverage and line-number inventory below describe the
+pre-follow-up snapshot, not a fresh measurement of these edits.
+
+Follow-up local validation passed formatting, all 111 library tests on stable
+and Rust 1.89, and Windows-GNU all-targets checks on both compilers. The
+Windows-only test still requires hosted execution; no local native Windows pass
+is claimed. Existing deterministic cleanup-failure tests remain in place.
+
+## Pre-publication PR closeout status — 2026-12-28
+
+The implementation scope was frozen for handoff at this point. The dated sections
+below are historical evidence, not interchangeable results for the latest source
+state; the Windows CI follow-up above supersedes platform status here.
 
 - All 19 direct resolved dependencies match the latest stable non-yanked versions
   in the retained final registry observation. This includes jsonschema 0.68.0,
