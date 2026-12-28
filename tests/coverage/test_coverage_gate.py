@@ -923,14 +923,14 @@ class WorkflowTests(unittest.TestCase):
             "rustc +stable --version --verbose",
             "cargo +stable --version",
             "cargo +stable build --locked",
-            "cargo +stable test --locked",
+            "cargo +stable test --locked --no-fail-fast",
             'python -c \'import sys; sys.exit("MSRV checks require Python 3.11 or newer" if sys.version_info < (3, 11) else 0)\'',
             "$version = python scripts/check_rust_version.py --print-version",
             'rustup toolchain install "$env:MSRV" --profile minimal',
             'rustc "+$env:MSRV" --version --verbose',
             'cargo "+$env:MSRV" --version',
             'cargo "+$env:MSRV" build --locked',
-            'cargo "+$env:MSRV" test --locked',
+            'cargo "+$env:MSRV" test --locked --no-fail-fast',
         ])
         validation = steps[3]
         self.assertIn("        id: msrv\n", validation)

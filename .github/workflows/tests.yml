@@ -118,7 +118,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           cargo +stable build --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo +stable test --locked
+          cargo +stable test --locked --no-fail-fast
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Validate Python and the declared MSRV
@@ -151,5 +151,5 @@ jobs:
           $ErrorActionPreference = 'Stop'
           cargo "+$env:MSRV" build --locked
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo "+$env:MSRV" test --locked
+          cargo "+$env:MSRV" test --locked --no-fail-fast
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -57,6 +57,26 @@ Local formatting, library and binary unit suites passed on both compilers
 (111 library tests and 369 binary tests each, plus the existing child-only
 ignore). Windows-GNU all-targets checks also passed on both compilers.
 
+### Third native run
+
+At `0284b03`, the
+[Windows job](https://github.com/hydratic-applications/hydragen/actions/runs/52208781361/job/161447446619)
+passed all 108 library and 293 binary tests, including native process cleanup.
+It then failed three `add` integration tests (26 passed). These again assumed
+Unix separators or unprefixed selected paths. One also assumed that the invocation
+and canonical directory have identical spellings; Windows adds an extended path
+prefix, so the existing conservative diagnostic includes base context.
+
+The integration assertions now follow those native representations without
+changing product behaviour. Windows Cargo test commands use `--no-fail-fast`
+to report every test target in one run, while retaining the command's failing
+exit status, immediate PowerShell exit-code checks, normal test scheduling,
+and the existing job timeout. This is not a retry or permission to ignore failure.
+
+Local validation passed formatting, all 35 `add` integration tests on both
+compilers, all 58 coverage/workflow helper tests (including real diff-cover),
+and actionlint.
+
 ## Pre-publication PR closeout status — 2026-12-28
 
 The implementation scope was frozen for handoff at this point. The dated sections
