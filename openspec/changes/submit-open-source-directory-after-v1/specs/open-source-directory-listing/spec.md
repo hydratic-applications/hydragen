@@ -1,5 +1,63 @@
 ## ADDED Requirements
 
+### Requirement: Visitor readiness and voluntary trials precede broad promotion
+
+After the final-release gate, maintainers SHALL review the repository-to-example
+journey for a clear problem, intended audience, suitable alternatives, safe
+installation/trial, actual platform limits, file-change/adoption requirements,
+licensing, and support routes. Licensing guidance SHALL explain that using
+Hydragen does not, by itself, require independently authored projects or layers
+to use the GPL.
+
+Maintainers SHALL invite a few willing problem-matched developers through
+permitted routes to try the documented workflow without coaching before broad
+promotion. They SHALL record comprehension, completion, trade-offs, adoption
+barriers, and fixes. Trials SHALL NOT require endorsements or permit disclosure
+of identifiable feedback without permission. If volunteers are unavailable,
+maintainers SHALL record the evidence gap and an explicit defer/proceed decision
+instead of treating recruitment as an indefinite gate.
+
+#### Scenario: Trial users encounter confusing onboarding
+
+- **WHEN** voluntary trials identify material confusion or inability to complete
+  the documented workflow
+- **THEN** maintainers correct the example/onboarding or narrow unsupported claims
+  before broad promotion
+- **AND** no endorsement is required from participants
+
+#### Scenario: Volunteers cannot be recruited through permitted invitations
+
+- **WHEN** a bounded trial invitation effort does not produce willing participants
+- **THEN** the outcome, evidence gap, and cautious proceed or defer decision are recorded
+- **AND** no unsolicited recruitment or fabricated validation is substituted
+
+### Requirement: Outreach proceeds in reviewable waves with maintainable records
+
+Maintainers SHALL use a concise execution sheet linking to supporting research.
+Selected action records SHALL identify audience/problem, exact route, permission
+basis, content, owner, timing/status, cost/approval, and follow-up/stop condition.
+A small first wave SHALL have support capacity and a review point; feedback and
+material onboarding issues SHALL be reviewed before broader waves are approved.
+
+Each retained listing/badge SHALL have an upkeep owner and review trigger.
+Maintainers SHALL prefer canonical maintained documentation links where permitted
+and correct inaccurate listings or stale badges. They SHALL allow a channel to
+be retired when upkeep outweighs useful engagement, using supported withdrawal
+routes or stopping active promotion rather than automatically deleting independent
+third-party entries.
+
+#### Scenario: First-wave attention exposes an onboarding problem
+
+- **WHEN** the first-wave review finds material confusion or insufficient support capacity
+- **THEN** expansion is paused for correction, narrowed, or explicitly deferred
+- **AND** listing all researched candidates simultaneously is not required
+
+#### Scenario: A retained listing becomes inaccurate or burdensome
+
+- **WHEN** a release changes linked instructions or a channel's upkeep outweighs its value
+- **THEN** its owner records a correction, retention, or retirement decision
+- **AND** any README badge change follows normal review
+
 ### Requirement: Outreach prioritises the reuse problem over implementation language
 
 Maintainers SHALL prioritise audiences with repeated project setup and ongoing

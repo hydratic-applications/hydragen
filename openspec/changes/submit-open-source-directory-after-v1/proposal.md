@@ -47,6 +47,11 @@ status are discovery attributes, not the main reason to adopt Hydragen.
   when existing approaches remain appropriate. Do not promise Copier/Cookiecutter
   compatibility, automatic migration, conflict-free updates, or integrations
   unless actually implemented and verified.
+- Before broad promotion, check visitor readiness and invite a few willing
+  problem-matched developers to try the example without coaching. Use feedback to
+  improve onboarding, not to manufacture endorsements or demand testimonials.
+- Launch in small waves with review points, not everywhere at once. Use
+  `tasks.md` as the concise execution sheet and keep research as supporting detail.
 - Default to free routes. Paid review, launch, advertising, required backlinks,
   repository mirroring, and package publishing require separate explicit approval.
 - Review any approved listing before considering an optional README badge;
@@ -54,6 +59,8 @@ status are discovery attributes, not the main reason to adopt Hydragen.
 - Record submission outcomes and a lightweight post-launch review of available
   repository traffic, stars, feedback, and adoption signals without promising
   attribution, placement, or star growth.
+- Assign listing upkeep and allow low-value channels or obsolete badges to be
+  retired rather than become permanent obligations.
 - Preserve a manual follow-up checklist; add no automatic submission, release
   blocker, scheduled task, or README badge now.
 

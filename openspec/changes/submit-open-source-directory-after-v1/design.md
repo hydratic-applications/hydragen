@@ -207,6 +207,38 @@ explicit approval before accepting them. DevHunt's free listing is not its paid
 weekly launch. A source-hosting import is not a harmless directory registration.
 Do not approve new spending or distribution obligations by implication.
 
+### Check onboarding with willing users before broad promotion
+
+After the release gate, review the visitor's path from the repository introduction
+to a safe disposable example and useful support. It must explain the problem,
+intended audience, when existing approaches are preferable, actual installation
+and platform limits, file changes/adoption requirements, and where to ask for
+help. Retain accurate licensing guidance: using Hydragen does not, by itself,
+require independently authored projects or layers to use the GPL.
+
+Invite a few willing template authors or multi-repository maintainers through
+permitted invitations to try the documented example without coaching. Record
+whether they recognise the problem, can install and complete it, understand the
+trade-offs, and identify adoption barriers. Do not scrape competitor users,
+require endorsements, or publish identifiable feedback without permission.
+Fix material confusion before broad promotion. If trials cannot be arranged,
+record the recruitment outcome and evidence gap and explicitly decide whether
+to defer or proceed cautiously; do not create an indefinite recruitment gate.
+
+### Execute a small first wave from one operational sheet
+
+Use `tasks.md` as the entry point, with concise action records linked to supporting
+research rather than duplicated candidate lists or copied rules. Each selected
+action records its audience/problem, exact route and permission basis, content,
+owner, timing/status, and follow-up or stop condition.
+
+After the example and readiness review, select a small first wave of suitable
+discovery channels and, where permitted, one problem-specific community
+contribution. Reserve support time and a review point. Review feedback and
+correct onboarding before approving broader waves; do not launch everywhere
+simultaneously. Counts and timing are chosen at execution, not quotas or new
+product release requirements.
+
 ### Keep completion finite despite external queues
 
 For each selected eligible channel, record the submission date, public destination
@@ -221,6 +253,17 @@ Badge review occurs for approved listings before close-out, or transfers
 explicitly to a later follow-up if approval arrives later. This prevents the
 expanded scope from making archival depend on indefinite external queues.
 Keep PR #29 in draft until tasks are resolved and the change is archived.
+
+### Maintain useful listings and retire burdensome ones
+
+Assign an upkeep owner and review trigger, such as a release changing installation,
+capabilities, or canonical links. Prefer maintained documentation links to copied
+detailed install instructions where the service allows them. Request corrections
+to inaccurate listings and remove or correct stale README badges through normal
+review. Do not automatically remove independently maintained third-party entries.
+Where a channel supplies little useful engagement for its upkeep cost, record a
+decision to stop active promotion or request withdrawal through its supported
+process. Listing everywhere is not a permanent maintenance obligation.
 
 ### Treat badges as selective evidence, not the price of discovery
 

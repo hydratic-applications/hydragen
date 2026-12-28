@@ -1,56 +1,61 @@
-## 1. Release gate — deferred until final v1
+# Post-v1 execution sheet
 
-Research and planning are complete enough to retain this opportunity; execution
-below is not authorised now. Keep PR #29 in draft until tasks are resolved and
-the change is archived.
+Start here. [Design](design.md) owns decisions and safeguards;
+[audience research](audience-research.md) explains who to reach and why;
+[channel research](research.md) supplies routes, conditions, and sources.
+Do not copy those documents into each action.
 
-- [ ] 1.1 Record a publicly released final Hydragen v1.0.0 or later and its URL; stop if only development builds, prereleases, or an unreleased declaration exist.
-- [ ] 1.2 Confirm public repository access and a working, documented released-product example without changing repository visibility.
+**Deferred:** All execution below, including trial invitations, waits for a public
+final v1.0.0-or-later release. Keep PR #29 draft until tasks are resolved and this
+change is archived. No submission, contact, spending, or badge is authorised now.
 
-## 2. Refresh the channel register and approve the launch scope
+## 1. Establish release eligibility and visitor readiness
 
-- [ ] 2.1 Recheck sources and existing Hydragen listings for every candidate in `research.md`; add credible newly discovered channels and record owner, route, cost, current rules, prerequisites, date, and submit/defer/skip decision with reasons.
-- [ ] 2.2 Resolve developer/launch candidates individually: Terminal Trove, Console, DevHunt free listing, and a separate Show HN launch; assess AlternativeTo and TrustOpenSourceAlternative independently rather than making alternatives sites the centre of the plan.
-- [ ] 2.3 Resolve general open-source catalogues individually: LibHunt, Free Software Directory, OSS Directory, FOSS Atlas, Open Hub, freshcode, and FossHub; verify full eligibility, current route, audience fit, fees/exemptions, and content-licensing terms.
-- [ ] 2.4 Resolve each further conditional candidate: OpenAlternative, OpenSourceAlternative.to, SaaSHub, Product Hunt, awesome-cli-apps, awesome-rust, This Week in Rust, DEV Community, r/rust, and r/opensource; verify proprietary comparisons, thresholds, human-authorship requirements, and moderator rules rather than assuming eligibility.
-- [ ] 2.5 Use `audience-research.md` to prioritise problem-led audiences before generic/language-based exposure; record each audience's problem, existing workflow, evidence/hypothesis, demonstrated release capability, content/example, and permitted route.
-- [ ] 2.6 Resolve Copier discussions, Cookiecutter community, cruft-related template-maintainer audiences, projen/cdk.dev, CNCF platform engineering, PlatformEngineering.org, and conditional Backstage routes individually; recheck local rules and organiser permission rather than treating historical threads as promotion targets.
-- [ ] 2.7 Record approved destinations, public payloads, maintainer account use, and timing; obtain separate explicit approval for any spending, required backlink, or new hosting/distribution obligation, otherwise use free routes or defer.
+- [ ] 1.1 Record the qualifying final release/version/URL and public repository access; prereleases and source version bumps alone do not qualify, and visibility must not be changed to satisfy this task.
+- [ ] 1.2 Review the repository-to-example journey: problem, intended users, when existing tools are preferable, safe installation/trial, actual platform limits, file changes/adoption requirements, licensing, and support links. Explain that use alone does not require independent projects/layers to adopt the GPL.
+- [ ] 1.3 Prepare the factual release pack and reproducible initial-reuse/later-maintenance example, plus fair versioned comparisons; document limitations and do not invent migration, interoperability, integrations, or demonstrated savings.
+- [ ] 1.4 Invite a few willing problem-matched developers through permitted routes to try the example without coaching; record comprehension, completion, trade-offs, barriers, and resulting fixes. If trials are unavailable, record the gap and an explicit defer/proceed decision, without indefinite recruitment or endorsement requirements.
 
-## 3. Prepare accurate release-specific assets
+## 2. Select a manageable first wave
 
-- [ ] 3.1 Prepare canonical repository/release links, exact licence, short/long descriptions, audience, tested install instructions, actual platform support, limits, logo, terminal preview, and a reproducible example tied to the release.
-- [ ] 3.2 Review comparisons and all claims against the released product and foundations; omit invented proprietary replacements, unimplemented AI/agent integrations, and unsupported guarantees.
-- [ ] 3.3 Review repository description, topics, social preview, and entry-point links for discoverability; approve any metadata changes after the release gate without changing visibility.
-- [ ] 3.4 Record baseline stars and available aggregate traffic/referrers, evidence limitations, and owners/dates for approximately 7-day and 30-day observations; introduce no new invasive tracking or permissions.
-- [ ] 3.5 Prepare a problem-first guide and reproducible lifecycle example covering initial reuse, a shared improvement, project-specific differences, and subsequent adoption where released capabilities support them; defer unsupported claims rather than implement extra product features for promotion.
-- [ ] 3.6 Prepare evidence-backed comparisons with relevant released Copier, Cookiecutter/cruft, and other approaches on the same task, including when those tools remain preferable; record versions, assumptions, manual work, limits, and verified migration/interoperability boundaries.
+- [ ] 2.1 Refresh every researched candidate and credible new candidate; check existing listings, current rules/activity, costs, prerequisites, and source evidence. Record submit/defer/skip decisions with reasons, prioritising problem fit over language affinity.
+- [ ] 2.2 Create action records below for selected channels, with exact routes, permission basis, content, owners, timing, and stop/follow-up conditions; approve a small first wave and reserve support time and a review point.
+- [ ] 2.3 Approve public payloads and account use. Use free routes by default; obtain separate explicit approval for spending, required backlinks, mirrors, or distribution obligations. Do not treat research evidence or unclear community rules as permission.
+- [ ] 2.4 Record baseline stars and available aggregate traffic/referrers, plus owners/dates for roughly 7-day and 30-day observations; require no invasive tracking, new analytics permissions, or star quota.
 
-## 4. Submit and launch through approved routes
+## 3. Publish, share, learn, then expand
 
-- [ ] 4.1 Publish the approved problem-focused guide/example at a maintainer-owned canonical location before pursuing adjacent-community exposure.
-- [ ] 4.2 Share through approved owned/open submission routes and submit or update selected durable listings; record destination, date, owner, status, and review date without duplicate entries or badges up front.
-- [ ] 4.3 For selected adjacent communities, record the rule explicitly permitting the contribution or ask a moderator/organiser about the topic, affiliation, fit, and placement; wait for approval where needed, treat silence as no approval, and respect refusals.
-- [ ] 4.4 Have the maintainer write and submit approved human-only contributions; do not supply generated HN posts, AI-generated awesome-cli-apps PRs, LLM-written TWiR articles, or communication prohibited by Copier's AI policy.
-- [ ] 4.5 Execute permitted community contributions/demos with useful context, disclosure, and time for replies; answer current tool-specific questions primarily with that tool's supported approach, not a Hydragen pitch. Do not revive old support threads, scrape users, mislabel topics, send unsolicited promotions, buy/coordinate engagement, or solicit prohibited votes.
-- [ ] 4.6 Record per-channel acceptance, rejection, pending review, or deferral and follow-up ownership; do not force approval or resubmit to evade a decision.
+- [ ] 3.1 Publish the problem-focused guide/example at a maintainer-owned canonical location, then use the first wave's approved owned/open listing and launch routes; record dates, references, and status.
+- [ ] 3.2 For selected adjacent communities, use an explicitly permitted route or seek moderator/organiser agreement about topic, affiliation, fit, and placement; silence is not approval and refusals end that route.
+- [ ] 3.3 Have the maintainer write and submit human-only contributions under current local policies. Share useful context, disclose affiliation, and answer tool-specific questions primarily with that tool's supported approach; no support-thread promotion, scraping, unsolicited DMs, false topic labels, mass-posting, or bought/coordinated engagement.
+- [ ] 3.4 At the first-wave review point, record useful feedback, reported trials, onboarding problems, and support capacity; correct material confusion before approving later waves or explicitly stop/defer expansion.
+- [ ] 3.5 Resolve the remaining candidate decisions through later suitable waves or explicit deferrals/skips; record pending editorial outcomes with an owner and review date rather than forcing approval or reposting.
 
-## 5. Review listing accuracy and selective badges
+## 4. Review listings, badges, and upkeep
 
-- [ ] 5.1 Review each published listing's repository identity, links, licence, capability claims, and limits; request corrections where necessary.
-- [ ] 5.2 Record a selective badge decision for approved listings; omit badges without reader value and transfer later approvals to an explicitly owned follow-up.
-- [ ] 5.3 If a badge is selected, prepare a reviewed follow-up reconciling the then-current badge specification and checks with verified issued HTTPS URLs and accurate labels; assess compatibility where required.
-- [ ] 5.4 If selected, review actual README rendering, wrapping, link destination, image-failure readability, and first-time-reader clarity; preserve concise prose and keep badge access outside builds/tests/runtime.
+- [ ] 4.1 Verify published listings identify the correct repository and accurately describe links, licence, capabilities, and limits; request corrections and prefer canonical maintained documentation links where possible.
+- [ ] 4.2 Record selective badge decisions; for any chosen badge, reconcile current README badge specifications/checks in a reviewed follow-up, assess compatibility where required, and verify issued HTTPS URLs, bounded claims, accessibility, wrapping, and image-failure readability. Badge access must stay outside builds/tests/runtime.
+- [ ] 4.3 Assign listing/badge upkeep owners and review triggers. Record channels to retain, stop promoting, or request withdrawal from when useful engagement does not justify upkeep; remove/correct stale README badges through review, not automatic third-party deletion.
 
-## 6. Observe results and close this increment
+## 5. Observe and close
 
-- [ ] 6.1 Record available roughly 7-day and 30-day observations of stars, aggregate traffic, feedback, reported trials, and contributions, or assign explicit dated follow-ups for observations outside this increment; state attribution limits and unavailable data.
-- [ ] 6.2 Ensure every reviewed channel has a disposition and every pending review, deferred prerequisite, later badge decision, or measurement has an owner and trigger/date; closure requires no approval, placement, or star quota.
-- [ ] 6.3 Review whether problem-matched visitors reported trying the lifecycle example, identified unmet maintenance needs, or supplied useful feedback; distinguish those observations from stars or unverified channel-attribution claims before close-out.
-- [ ] 6.4 Validate final documentation and any separately implemented badge/check changes, archive the completed OpenSpec change, then mark PR #29 ready for review.
+- [ ] 5.1 Record available roughly 7-day/30-day observations of stars, aggregate traffic, voluntary trials, maintenance feedback, and contributions; state gaps and attribution limits or assign explicit dated follow-ups.
+- [ ] 5.2 Ensure each candidate has a disposition and each pending review, later eligibility/badge decision, measurement, and upkeep obligation has an owner and date/trigger. Acceptance, endorsements, and star growth are not closure gates.
+- [ ] 5.3 Validate final documentation and any separately implemented badge/check work, archive the resolved OpenSpec change, then mark PR #29 ready for review.
 
-## Follow-up evidence
+## Action record — repeat only for selected work
 
-Planning research is recorded in `research.md` and `audience-research.md`. No qualifying release, external
-submission, launch, metadata update, spending, approval, or badge decision is
-claimed. Record dated execution outcomes here or in a linked per-channel log.
+- **Audience / problem:**
+- **Destination / exact route:**
+- **Permission basis:** Current rule link or recorded moderator/organiser agreement.
+- **Content / example:** Link to approved assets; note human-authorship restrictions.
+- **Owner / timing / status:**
+- **Cost / approval:** Free by default; identify any separately approved condition.
+- **Outcome / next review / stop condition:**
+- **Upkeep owner / trigger:**
+
+## Execution evidence
+
+Not started. Research is retained in the linked supporting documents; no qualifying
+release, trial recruitment, external submission, contact, metadata update,
+spending, approval, or badge decision is claimed by planning completion.
