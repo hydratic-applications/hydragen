@@ -1,5 +1,6 @@
 //! Display-only path context. No filesystem observations or lexical `..` reduction.
 
+use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
 
 use crate::diagnostic_body::DiagnosticText as Text;
@@ -46,6 +47,10 @@ impl PathContext {
         if root.as_os_str().is_empty() || has_parent(root) {
             return None;
         }
+        let root = comparison_path(root);
+        let path = comparison_path(path);
+        let root = root.as_ref();
+        let path = path.as_ref();
         if let Ok(relative) = path.strip_prefix(root) {
             return Some(if relative.as_os_str().is_empty() {
                 PathBuf::from(".")
@@ -100,9 +105,55 @@ impl PathContext {
         self.root.as_deref().filter(|root| {
             self.invocation
                 .as_deref()
-                .is_some_and(|invocation| invocation != *root)
+                .is_some_and(|invocation| comparison_path(invocation) != comparison_path(root))
         })
     }
+}
+
+/// Compare ordinary Windows disk paths with canonical verbatim disk paths
+/// without filesystem access. This is only a display projection: ambiguous
+/// Win32 names, non-ASCII components, device paths and navigation stay opaque.
+fn comparison_path(path: &Path) -> Cow<'_, Path> {
+    #[cfg(windows)]
+    {
+        use std::path::Prefix;
+        let mut components = path.components();
+        if let Some(Component::Prefix(prefix)) = components.next()
+            && let Prefix::VerbatimDisk(drive) = prefix.kind()
+            && components.next() == Some(Component::RootDir)
+        {
+            let mut result = PathBuf::from(format!("{}:\\", char::from(drive)));
+            for component in components {
+                let Component::Normal(value) = component else {
+                    return Cow::Borrowed(path);
+                };
+                let Some(value) = value.to_str() else {
+                    return Cow::Borrowed(path);
+                };
+                // Deliberately bounded to ordinary ASCII names. No trimming,
+                // case folding, dot reduction or device-name interpretation.
+                let stem = value.split('.').next().unwrap_or("");
+                if value.is_empty()
+                    || value.ends_with(['.', ' '])
+                    || !value
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"-_. ".contains(&byte))
+                    || ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"]
+                        .iter()
+                        .any(|name| stem.eq_ignore_ascii_case(name))
+                    || (stem.len() == 4
+                        && (stem[..3].eq_ignore_ascii_case("COM")
+                            || stem[..3].eq_ignore_ascii_case("LPT"))
+                        && matches!(stem.as_bytes()[3], b'1'..=b'9'))
+                {
+                    return Cow::Borrowed(path);
+                }
+                result.push(value);
+            }
+            return Cow::Owned(result);
+        }
+    }
+    Cow::Borrowed(path)
 }
 
 fn has_parent(path: &Path) -> bool {
@@ -196,6 +247,48 @@ mod tests {
         assert_eq!(
             display(reference).to_string(),
             "/work/app/\\x1b[2J\\nliteral"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn canonical_disk_prefixes_share_only_unambiguous_display_context() {
+        let root = Path::new(r"\\?\C:\work\app");
+        let context = PathContext::new(Some(root), Some(Path::new(r"C:\work\app")));
+        assert!(context.base_context().is_none());
+        assert_eq!(
+            context.path(Path::new(r"C:\work\app"), PathRole::FileSystem),
+            "."
+        );
+        assert_eq!(
+            context.path(
+                Path::new(r"C:\work\app\src\answers.json"),
+                PathRole::FileSystem
+            ),
+            r"src\answers.json"
+        );
+        assert_eq!(
+            context.path(Path::new(r"C:\work\rules"), PathRole::ResolvedIdentity),
+            r"..\rules"
+        );
+        for path in [
+            r"\\?\C:\work\app\..",
+            r"\\?\C:\work\app\literal.",
+            r"\\?\C:\work\app\literal ",
+            r"\\?\C:\work\app\NUL.txt",
+            r"\\?\C:\work\app\COM1",
+            r"\\?\C:\work\app\配置",
+            r"\\?\UNC\server\share\app",
+            r"\\.\C:\work\app",
+        ] {
+            let path = Path::new(path);
+            assert_eq!(comparison_path(path), Cow::Borrowed(path));
+        }
+        let different = PathContext::new(Some(root), Some(Path::new(r"C:\work\app\src")));
+        assert_eq!(different.base_context(), Some(root));
+        assert_eq!(
+            context.path(Path::new(r"C:\work\application"), PathRole::FileSystem),
+            r"C:\work\application"
         );
     }
 

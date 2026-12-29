@@ -123,3 +123,35 @@ Local follow-up results on macOS:
 These targeted results are not a new full-suite execution or evidence of Windows
 execution. GitHub must verify the Windows-specific fixture branches and the full
 Linux and coverage jobs after publication.
+
+The fresh coverage run at `b7d2082` passed all tests, then stopped while validating
+the report: `src/removal_core_tests.rs` had no LLVM source record. That file is
+entirely a `cfg(test)` unit-test module, not production source. Move it unchanged
+apart from its introductory comment to `tests/support/removal_core_tests.rs`,
+retaining its original module context through the test-only path attribute.
+Do not exempt it in the coverage validator or change thresholds. All **37**
+relocated tests passed on both stable Rust and Rust 1.89.0; formatting passed.
+Runtime behaviour is unchanged, with impact **none** recorded in
+`changes/versioning/relocate-removal-unit-tests.json`. CI report validation and
+threshold results still need a fresh run after this relocation.
+
+The Testing workflow's Python source-filter regression independently caught the
+same misplaced test module; its expectation and the coverage validator remain
+unchanged. Windows rerun results confirmed that the native identity, filename,
+separator and CRLF fixture repairs passed, leaving four path-context integration
+failures. Canonicalizing the test working directory alone was insufficient:
+Windows still returns an ordinary disk prefix for the current directory while
+layer discovery retains the canonical verbatim disk prefix.
+
+The corrective production change is confined to diagnostic path comparison.
+For ordinary ASCII disk paths, compare the verbatim and ordinary native prefix
+forms without filesystem reads. Navigation, device/UNC paths, ambiguous trailing
+dots/spaces, reserved names and non-ASCII components retain conservative fallback;
+stored paths and filesystem operations never use the display projection. This
+patch has its own assessment, `compare-windows-diagnostic-prefixes`, and Windows
+tests for equal/nested roots, siblings, different volumes and unsafe fallbacks.
+
+After the prefix correction, macOS targeted checks passed **485 tests** with one
+existing ignored test, plus **4** path tests on Rust 1.89.0. All **3** Python
+source-filter compatibility tests passed after the relocation. Windows-specific
+execution and full report/threshold validation remain GitHub-runner work.

@@ -51,6 +51,17 @@ and compatible removal of unrelated invalid values.
 
 ## Compatibility Impact
 
+CI follow-up: Windows canonical disk paths and ordinary working-directory paths
+can differ only by the verbatim disk prefix. For diagnostic display, compare
+native components through a bounded projection of ordinary ASCII disk paths.
+Do not resolve aliases, change case, reduce navigation components, strip ambiguous
+trailing dots/spaces, or reinterpret device names, UNC paths or non-ASCII names.
+Those remain unchanged when native comparisons cannot establish context. This
+patch corrects layer-relative display and redundant base notes without changing
+filesystem operations, stored references, answer keys, streams or exits. Windows
+regressions exercise equal/nested roots, siblings, different volumes and
+conservative fallback; see `compare-windows-diagnostic-prefixes`.
+
 The package remains `0.1.0`; classify this increment as `development`.
 Consumers of this PR branch now need explicit supported `hydragen` declarations,
 as already required by `main`. Missing or unmet support cannot be treated as an
