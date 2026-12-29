@@ -458,7 +458,13 @@ mod tests {
         use hydragen::questions::{decode_inline_answers, prepare_questions};
 
         let root = tempfile::tempdir().unwrap();
-        let source_name = "rules space\x1b[2J\n";
+        // Windows cannot create control-containing filenames. Keep a spaced
+        // source there; hostile supplied keys below still exercise escaping.
+        let source_name = if cfg!(windows) {
+            "rules space"
+        } else {
+            "rules space\x1b[2J\n"
+        };
         let source = root.path().join(source_name);
         std::fs::create_dir(&source).unwrap();
         std::fs::write(

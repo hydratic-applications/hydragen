@@ -176,7 +176,11 @@ fn published_selectors_keep_full_version_and_batch_dedup_keeps_first_request_ord
 #[test]
 fn available_hostile_path_is_escaped_once_and_display_does_not_enter_apply_proof() {
     let root = tempfile::tempdir().unwrap();
-    let reference = "./raw\x1b[2J\n\t\u{202e} folder";
+    let reference = if cfg!(windows) {
+        "./raw\u{202e} folder"
+    } else {
+        "./raw\x1b[2J\n\t\u{202e} folder"
+    };
     write(
         &root.path().join(&reference[2..]),
         json!({"hydragen":"=0.1.0", "name":"rules"}),

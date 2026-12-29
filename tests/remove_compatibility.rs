@@ -88,7 +88,10 @@ fn required_name_lookup_refuses_unsupported_source_but_exact_display_is_optional
         let error = String::from_utf8(refused.stderr).unwrap();
         assert_eq!(refused.status.code(), Some(1), "{error}");
         assert!(refused.stdout.is_empty());
-        assert!(error.contains("source/layer.json"), "{error}");
+        assert!(
+            error.contains(&Path::new("source").join("layer.json").display().to_string()),
+            "{error}"
+        );
         assert!(error.contains("hydragen"), "{error}");
         assert!(error.contains("No files were changed."), "{error}");
         assert!(!error.contains("must-not-compile"), "{error}");

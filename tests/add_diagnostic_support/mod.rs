@@ -109,6 +109,7 @@ impl Case {
         let root = tempfile::tempdir().unwrap();
         let app = root.path().join("app");
         fs::create_dir(&app).unwrap();
+        let app = fs::canonicalize(app).unwrap();
         fs::write(app.join("layer.yaml"), "name: app\nhydragen: =0.1.0\n").unwrap();
         let mut case = Self {
             label,

@@ -4,7 +4,7 @@ use std::process::{Command, Output};
 
 fn run(directory: &Path, arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_hydragen"))
-        .current_dir(directory)
+        .current_dir(fs::canonicalize(directory).unwrap())
         .args(arguments)
         .env("CI", "true")
         .output()

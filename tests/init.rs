@@ -14,7 +14,9 @@ use support::tempdir;
 
 fn command(directory: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_hydragen"));
-    command.current_dir(directory).stdin(Stdio::null());
+    command
+        .current_dir(fs::canonicalize(directory).unwrap())
+        .stdin(Stdio::null());
     command
 }
 

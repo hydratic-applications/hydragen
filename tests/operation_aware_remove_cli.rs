@@ -356,7 +356,7 @@ fn invalid_source_name_blocks_name_lookup_but_not_exact_selection() {
     let error = String::from_utf8(output.stderr).unwrap();
     assert!(!output.status.success());
     assert!(error.starts_with("Error: Could not remove 'pub':"));
-    assert!(error.contains("source/layer.json"));
+    assert!(error.contains(&Path::new("source").join("layer.json").display().to_string()));
     assert!(error.contains("lowercase"));
     assert!(diagnostic_assert_support::contains(
         &error,

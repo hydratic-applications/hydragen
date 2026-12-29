@@ -876,6 +876,19 @@ mod tests {
         diagnostic(&failure(vec![(origin, error)]), Path::new("/work/app")).body()
     }
 
+    // Rooted POSIX paths are not absolute on Windows. These fixtures exercise
+    // resolved identity paths, so give them a native absolute base on each host.
+    fn work_path(suffix: &str) -> PathBuf {
+        let root = if cfg!(windows) { "C:/work" } else { "/work" };
+        Path::new(root).join(suffix)
+    }
+
+    fn native_failure(errors: Vec<(SourceOrigin, DependencyError)>) -> AddFailure {
+        let mut result = failure(errors);
+        result.directory = Some(work_path("app"));
+        result
+    }
+
     fn missing() -> DependencyError {
         DependencyError::LayerManifest(Arc::new(LayerManifestError::Missing {
             directory: "/work/layer-b".into(),
@@ -974,7 +987,7 @@ mod tests {
     fn cycle_chain_disambiguates_equal_names_with_paths() {
         use hydragen::dependencies::CycleLayer;
         let model = diagnostic(
-            &failure(vec![(
+            &native_failure(vec![(
                 argument(0, "../b"),
                 DependencyError::LocalCycle {
                     source: "shared".into(),
@@ -982,31 +995,31 @@ mod tests {
                     chain: vec![
                         CycleLayer {
                             name: "app".into(),
-                            directory: "/work/app".into(),
+                            directory: work_path("app"),
                         },
                         CycleLayer {
                             name: "shared".into(),
-                            directory: "/work/b".into(),
+                            directory: work_path("b"),
                         },
                         CycleLayer {
                             name: "shared".into(),
-                            directory: "/work/c".into(),
+                            directory: work_path("c"),
                         },
                         CycleLayer {
                             name: "app".into(),
-                            directory: "/work/app".into(),
+                            directory: work_path("app"),
                         },
                     ],
                 },
             )]),
-            Path::new("/work/app"),
+            &work_path("app"),
         );
         assert_family(&model);
-        assert!(
-            model
-                .body()
-                .contains("Cycle: app -> shared (../b) -> shared (../c) -> app")
-        );
+        assert!(model.body().contains(&format!(
+            "Cycle: app -> shared ({}) -> shared ({}) -> app",
+            Path::new("..").join("b").display(),
+            Path::new("..").join("c").display()
+        )));
     }
 
     #[test]
@@ -1016,7 +1029,7 @@ mod tests {
             source: "b".into(),
             destination: "app".into(),
             edge: Some(Box::new(LocalEdge {
-                directory: "/work/c".into(),
+                directory: work_path("c"),
                 reference: "../d".into(),
                 index: 2,
                 target: Some("/work/d".into()),
@@ -1030,7 +1043,7 @@ mod tests {
                 },
             ))),
         };
-        let mut failure = failure(vec![(argument(0, "../b"), error)]);
+        let mut failure = native_failure(vec![(argument(0, "../b"), error)]);
         failure.discoveries.push(LayerManifestDiscovery {
             directory: "/work/d".into(),
             candidates: vec![LayerManifestCandidate {
@@ -1038,11 +1051,14 @@ mod tests {
                 format: LayerManifestFormat::Json,
             }],
         });
-        let model = diagnostic(&failure, Path::new("/work/app"));
+        let model = diagnostic(&failure, &work_path("app"));
         assert_family(&model);
         let text = model.body();
         assert!(text.contains("Source '../b'"));
-        assert!(text.contains("Dependency 3: '../d' declared in '../c'."));
+        assert!(text.contains(&format!(
+            "Dependency 3: '../d' declared in '{}'.",
+            Path::new("..").join("c").display()
+        )));
         assert!(text.contains("'/work/d/layer.json'"));
         assert!(!text.contains("../b/layer.json"));
     }
@@ -2196,17 +2212,17 @@ mod tests {
                 (argument(3, "../incoming"), "Requested source path"),
                 (existing(3, "../incoming"), "Declared source path"),
             ] {
-                for previous_directory in [None, Some(PathBuf::from("/work/previous/source"))] {
-                    let errors = failure(vec![(
+                for previous_directory in [None, Some(work_path("previous/source"))] {
+                    let errors = native_failure(vec![(
                         origin.clone(),
                         DependencyError::NameConflict {
                             name: "@example/shared-config".into(),
                             previous: previous.clone(),
                             previous_directory: previous_directory.clone(),
-                            directory: Some("/work/requested/source".into()),
+                            directory: Some(work_path("requested/source")),
                         },
                     )]);
-                    let model = diagnostic(&errors, Path::new("/work/app/nested"));
+                    let model = diagnostic(&errors, &work_path("app/nested"));
                     assert_family(&model);
                     let text = model.body();
                     assert!(
@@ -2219,11 +2235,17 @@ mod tests {
                         origin_label(&previous, &ambiguous_labels(&errors)).plain()
                     )));
                     if previous_directory.is_some() {
-                        assert!(text.contains(&format!("{previous_label}: ../previous/source")));
+                        assert!(text.contains(&format!(
+                            "{previous_label}: {}",
+                            Path::new("..").join("previous").join("source").display()
+                        )));
                     } else {
                         assert!(!text.contains(previous_label));
                     }
-                    assert!(text.contains(&format!("{incoming_label}: ../requested/source")));
+                    assert!(text.contains(&format!(
+                        "{incoming_label}: {}",
+                        Path::new("..").join("requested").join("source").display()
+                    )));
                     assert!(text.contains("unique name, different from the current layer"));
                     assert!(text.contains("existing declarations are not replaced"));
                     assert!(!text.contains("hydragen upgrade"));
@@ -2765,24 +2787,34 @@ mod tests {
     fn missing_identity_evidence_does_not_claim_an_existing_declaration_is_redundant() {
         for (previous_directory, directory) in [
             (None, None),
-            (Some(PathBuf::from("/work/same")), None),
-            (None, Some(PathBuf::from("/work/same"))),
+            (Some(work_path("same")), None),
+            (None, Some(work_path("same"))),
         ] {
-            let previous_path = previous_directory
-                .as_ref()
-                .map(|_| "Existing source path: ../same".to_string());
-            let incoming_path = directory
-                .as_ref()
-                .map(|_| "Declared source path: ../same".to_string());
-            let text = body(
-                existing(1, "shared@1.2.3"),
-                DependencyError::NameConflict {
-                    name: "shared".into(),
-                    previous: existing(0, "shared@1.2.3"),
-                    previous_directory,
-                    directory,
-                },
-            );
+            let previous_path = previous_directory.as_ref().map(|_| {
+                format!(
+                    "Existing source path: {}",
+                    Path::new("..").join("same").display()
+                )
+            });
+            let incoming_path = directory.as_ref().map(|_| {
+                format!(
+                    "Declared source path: {}",
+                    Path::new("..").join("same").display()
+                )
+            });
+            let text = diagnostic(
+                &native_failure(vec![(
+                    existing(1, "shared@1.2.3"),
+                    DependencyError::NameConflict {
+                        name: "shared".into(),
+                        previous: existing(0, "shared@1.2.3"),
+                        previous_directory,
+                        directory,
+                    },
+                )]),
+                &work_path("app"),
+            )
+            .body();
             assert!(
                 text.contains("Remove or correct the conflicting existing dependency declarations")
             );
@@ -2810,22 +2842,19 @@ mod tests {
     fn different_typed_directory_identities_keep_both_paths_even_when_their_escaped_text_collides()
     {
         for (previous, incoming) in [
-            (PathBuf::from("/work/first"), PathBuf::from("/work/second")),
-            (
-                PathBuf::from("/work/raw\npath"),
-                PathBuf::from(r"/work/raw\npath"),
-            ),
+            (work_path("first"), work_path("second")),
+            (work_path("raw\npath"), work_path(r"raw\npath")),
         ] {
             assert_ne!(previous, incoming);
             let previous_text = display(
                 Path::new("..")
-                    .join(previous.strip_prefix("/work").unwrap())
+                    .join(previous.strip_prefix(work_path("")).unwrap())
                     .display(),
             )
             .to_string();
             let incoming_text = display(
                 Path::new("..")
-                    .join(incoming.strip_prefix("/work").unwrap())
+                    .join(incoming.strip_prefix(work_path("")).unwrap())
                     .display(),
             )
             .to_string();
@@ -2835,7 +2864,7 @@ mod tests {
                     "exercise a visible escaping collision"
                 );
             }
-            let errors = failure(vec![(
+            let errors = native_failure(vec![(
                 existing(1, "../incoming"),
                 DependencyError::NameConflict {
                     name: "shared".into(),
@@ -2844,7 +2873,7 @@ mod tests {
                     directory: Some(incoming),
                 },
             )]);
-            let model = diagnostic(&errors, Path::new("/work/app"));
+            let model = diagnostic(&errors, &work_path("app"));
             assert_family(&model);
             let text = model.body();
             assert!(text.contains(&format!("Existing source path: {previous_text}")));
@@ -2881,18 +2910,23 @@ mod tests {
                 "Requested source path",
             ),
         ] {
-            let text = body(
-                origin,
-                DependencyError::NameConflict {
-                    name: "shared".into(),
-                    previous,
-                    previous_directory: Some("/work/same".into()),
-                    directory: Some("/work/same".into()),
-                },
-            );
-            assert!(text.contains(&format!("{previous_label}: ../same")));
-            assert!(text.contains(&format!("{incoming_label}: ../same")));
-            assert_eq!(text.matches("../same").count(), 2);
+            let text = diagnostic(
+                &native_failure(vec![(
+                    origin,
+                    DependencyError::NameConflict {
+                        name: "shared".into(),
+                        previous,
+                        previous_directory: Some(work_path("same")),
+                        directory: Some(work_path("same")),
+                    },
+                )]),
+                &work_path("app"),
+            )
+            .body();
+            let relative = Path::new("..").join("same").display().to_string();
+            assert!(text.contains(&format!("{previous_label}: {relative}")));
+            assert!(text.contains(&format!("{incoming_label}: {relative}")));
+            assert_eq!(text.matches(&relative).count(), 2);
             assert!(!text.contains("Both declarations refer to the same layer directory."));
             assert!(!text.contains("redundant existing dependency declaration"));
         }

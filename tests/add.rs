@@ -135,7 +135,7 @@ fn run_os(
     let stderr = tempfile::NamedTempFile::new().unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_hydragen"));
     command
-        .current_dir(directory)
+        .current_dir(fs::canonicalize(directory).unwrap())
         .args(arguments)
         .stdin(Stdio::null())
         .stdout(stdout.reopen().unwrap())

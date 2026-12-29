@@ -316,6 +316,7 @@ fn new_prose_labels_and_plain_body_delivery_cannot_bypass_shared_composition() {
             let path = entry.unwrap().path();
             if path.extension().is_some_and(|ext| ext == "rs") {
                 let source = fs::read_to_string(&path).unwrap();
+                let source = source.replace("\r\n", "\n");
                 let production = source.split("#[cfg(test)]\nmod tests").next().unwrap();
                 assert_eq!(
                     prose_bypasses(production),
@@ -347,6 +348,7 @@ fn new_prose_labels_and_plain_body_delivery_cannot_bypass_shared_composition() {
         "src/diagnostic_paths.rs",
     ] {
         let source = fs::read_to_string(root.join(filename)).unwrap();
+        let source = source.replace("\r\n", "\n");
         let production = source.split("#[cfg(test)]\nmod tests").next().unwrap();
         assert!(
             prose_bypasses(production).is_empty(),

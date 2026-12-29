@@ -84,3 +84,42 @@ merge. Execution was on Apple Silicon macOS, using serial tests, one Cargo build
 job, stable Rust and Rust 1.89.0. Python 3.14 used an isolated environment with
 `jsonschema==4.25.1`. Linux/Windows and default-parallel execution were not run.
 The compatibility evaluator is a repository check, not a publishing gate.
+
+## CI follow-up: portable diagnostic fixtures
+
+The first GitHub run failed despite the macOS results above. Stable Linux,
+minimum-Rust Linux, and coverage all stopped at the same duplicate-warning test:
+it required `layer.yaml and layer.json.` on one physical line. The warning's
+path length changes the wrapping point between hosts. A 20-column terminal
+reproduced this locally. The corrected test uses the existing literal-preserving
+prose comparison at 20, 40, and 80 columns, retaining warning count, ordering,
+severity colours, and structured-style checks.
+
+Windows exposed separate test portability problems: rooted POSIX fixture paths
+were not absolute Windows identities, expected filesystem paths used POSIX
+separators, filesystem fixtures contained characters Windows forbids, and the
+source guard did not recognize a CRLF-delimited test-module boundary. Some child
+fixtures also mixed the temporary directory's short alias with its canonical
+spelling. The follow-up uses native absolute identity fixtures and native path
+expectations, canonical fixture working directories, Windows-valid hostile
+Unicode filenames, and newline normalization only in the source-inspection test.
+Hostile supplied answer keys remain covered on all hosts; POSIX control-containing
+filenames remain covered where they can actually be created.
+
+Production code, runtime path interpretation, schemas, historical corpus,
+evaluator expectations, and support policy are unchanged. No tests are removed.
+Compatibility impact is **none**, recorded separately in
+`changes/versioning/fix-wrapped-duplicate-warning-test.json` and
+`changes/versioning/fix-windows-diagnostic-fixtures.json`.
+
+Local follow-up results on macOS:
+
+- The interactive-add target and presentation guard: **24 passed**.
+- The wrapping regression on Rust 1.89.0: **1 passed**.
+- The nine affected unit/integration targets after portability edits:
+  **597 passed, 0 failed, 1 existing ignored**.
+- Formatting and whitespace checks passed.
+
+These targeted results are not a new full-suite execution or evidence of Windows
+execution. GitHub must verify the Windows-specific fixture branches and the full
+Linux and coverage jobs after publication.
