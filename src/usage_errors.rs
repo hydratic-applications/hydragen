@@ -481,7 +481,7 @@ mod tests {
             ),
             (
                 vec!["hydragen", "init", "--format", "yam"],
-                "Error: Invalid value 'yam' for '--format <FORMAT>'.\n\n  Possible values: yaml, yml, toml, json, jsonc\n  Tip: Did you mean 'yaml'?\n\n  Usage: hydragen init [OPTIONS]\n  Example: hydragen init --format yaml\n\n  For more information, try 'hydragen init --help'.\n",
+                "Error: Invalid value 'yam' for '--format <FORMAT>'.\n\n  Possible values: yaml, yml, toml, json, or jsonc\n  Tip: Did you mean 'yaml'?\n\n  Usage: hydragen init [OPTIONS]\n  Example: hydragen init --format yaml\n\n  For more information, try 'hydragen init --help'.\n",
             ),
         ] {
             let (error, command) = failure(&arguments);
@@ -498,8 +498,8 @@ mod tests {
             ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
         );
         let text = render(error, &command, plain());
-        assert!(text.contains("Commands: init, add"), "{text}");
-        assert!(!text.contains("Commands: init, add, help"), "{text}");
+        assert!(text.contains("Commands: init or add"), "{text}");
+        assert!(!text.contains("Commands: init, add, or help"), "{text}");
         assert!(!text.contains("Options:"));
         assert!(!text.contains("Build projects from shared layers"));
         assert!(text.ends_with("For more information, try 'hydragen --help'.\n"));
@@ -514,7 +514,7 @@ mod tests {
                 vec![
                     "Error: Invalid value 'jsno'",
                     "--format <FORMAT>",
-                    "yaml, yml, toml, json, jsonc",
+                    "yaml, yml, toml, json, or jsonc",
                     "json",
                     "Tip:",
                 ],
@@ -573,7 +573,7 @@ mod tests {
                 plain.contains(r"'parent\x1b[2J\ncommand' requires a command."),
                 "{plain}"
             );
-            assert!(plain.contains("Commands: init, add"));
+            assert!(plain.contains("Commands: init or add"));
             assert!(!plain.contains("subcommand"));
 
             // Opaque framework details are data, not application-authored copy.
@@ -882,7 +882,7 @@ mod tests {
                     ),
                     (K::SuggestedValue, V::String("yaml".into())),
                 ],
-                vec!["Possible values: yaml, json", "Tip: Did you mean 'yaml'?"],
+                vec!["Possible values: yaml or json", "Tip: Did you mean 'yaml'?"],
             ),
             (
                 E::InvalidSubcommand,
@@ -898,7 +898,7 @@ mod tests {
                     K::InvalidArg,
                     V::Strings(vec!["<FIRST>".into(), "<SECOND>".into()]),
                 )],
-                vec!["Required arguments: <FIRST>, <SECOND>"],
+                vec!["Required arguments: <FIRST> and <SECOND>"],
             ),
             (
                 E::MissingSubcommand,
@@ -909,7 +909,7 @@ mod tests {
                         V::Strings(vec!["init".into(), "add".into()]),
                     ),
                 ],
-                vec!["requires a command.", "Commands: init, add"],
+                vec!["requires a command.", "Commands: init or add"],
             ),
             (E::InvalidUtf8, vec![], vec!["Invalid UTF-8 was detected"]),
             (
@@ -1038,7 +1038,7 @@ mod tests {
             (V::String("--left".into()), "cannot be used multiple times."),
             (
                 V::Strings(vec!["--one".into(), "--two".into()]),
-                "Conflicting arguments: '--one', '--two'",
+                "Conflicting arguments: '--one' and '--two'",
             ),
             (V::None, "cannot be used with other arguments."),
         ] {
@@ -1053,9 +1053,57 @@ mod tests {
         let text = render(error, &command, plain());
         assert_family(&text);
         assert!(text.starts_with("Error: A value is required for '--format <FORMAT>'."));
-        assert!(text.contains("Possible values: yaml, yml, toml, json, jsonc"));
+        assert!(text.contains("Possible values: yaml, yml, toml, json, or jsonc"));
         assert!(text.contains("Usage: hydragen init [OPTIONS]"));
         assert!(text.contains("'hydragen init --help'."));
+    }
+
+    #[test]
+    fn inline_diagnostic_lists_distinguish_joint_requirements_and_alternatives() {
+        use ContextKind as K;
+        use ContextValue as V;
+        let command = command();
+        let items = || vec!["first".into(), "second\nvalue".into(), "third".into()];
+        for (kind, fields, expected) in [
+            (
+                ErrorKind::MissingRequiredArgument,
+                vec![(K::InvalidArg, V::Strings(items()))],
+                r"Required arguments: first, second\nvalue, and third",
+            ),
+            (
+                ErrorKind::ArgumentConflict,
+                vec![
+                    (K::InvalidArg, V::String("--left".into())),
+                    (K::PriorArg, V::Strings(items())),
+                ],
+                r"Conflicting arguments: 'first', 'second\nvalue', and 'third'",
+            ),
+            (
+                ErrorKind::InvalidValue,
+                vec![
+                    (K::InvalidArg, V::String("--value".into())),
+                    (K::InvalidValue, V::String("bad".into())),
+                    (K::ValidValue, V::Strings(items())),
+                ],
+                r"Possible values: first, second\nvalue, or third",
+            ),
+            (
+                ErrorKind::UnknownArgument,
+                vec![
+                    (K::InvalidArg, V::String("--bad".into())),
+                    (K::SuggestedArg, V::Strings(items())),
+                ],
+                r"Tip: Did you mean 'first', 'second\nvalue', or 'third'?",
+            ),
+        ] {
+            let mut error = clap::Error::new(kind).with_cmd(&command);
+            for (key, value) in fields {
+                error.insert(key, value);
+            }
+            let text = render(error, &command, plain());
+            assert!(text.contains(expected), "{text}");
+            assert!(!text.contains("Could not parse"));
+        }
     }
 
     #[test]

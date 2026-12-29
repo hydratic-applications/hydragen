@@ -1,0 +1,15 @@
+{
+  "id": "merge-main-self-add-conflicts",
+  "impact": "none",
+  "rationale": "Integrate main's add-completion and inline-list presentation changes into the local self-add/cycle branch. The only textual conflict is in tests/add.rs; keep both the exact persisted-answer assertion from main and the explicit no-transitive-answer assertion from this branch. No new production behaviour is introduced by conflict resolution, and no source reference, answer, exit status, stream, or filesystem safety expectation is weakened.",
+  "contracts": [
+    "Preserve main's compact add-completion wording and exact persisted answers alongside direct-only answer collection and new-edge local cycle checks"
+  ],
+  "evidence": [
+    "tests/add.rs",
+    "tests/interactive_add.rs",
+    "tests/interactive_questions.rs",
+    "tests/dependencies.rs",
+    "tests/compatibility/corpus.json"
+  ]
+}

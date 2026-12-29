@@ -2196,7 +2196,7 @@ mod tests {
                 ("Skip".into(), String::new(), AuthorAction::Skip),
             ],
             summaries: vec![
-                "project metadata, Git".into(),
+                "project metadata and Git".into(),
                 "local account".into(),
                 String::new(),
             ],
@@ -2214,11 +2214,11 @@ mod tests {
         };
         assert_eq!(
             render(true, "Alex", first_hint),
-            "│  ● Alex (project metadata, Git)\n"
+            "│  ● Alex (project metadata and Git)\n"
         );
         assert_eq!(
             render(false, "Alex", first_hint),
-            "│  ○ Alex (project metadata, Git)\n"
+            "│  ○ Alex (project metadata and Git)\n"
         );
         assert_eq!(
             render(true, "Morgan", "system account name"),
@@ -2327,7 +2327,7 @@ mod tests {
         let variants = [
             (AuthorAction::Candidate(0), "Git"),
             (AuthorAction::Candidate(0), "GitHub organisation"),
-            (AuthorAction::Candidate(0), "Git, GitHub organisation"),
+            (AuthorAction::Candidate(0), "Git and GitHub organisation"),
             (AuthorAction::Candidate(0), "project metadata"),
             (AuthorAction::EnterAnother, ""),
             (AuthorAction::Skip, ""),

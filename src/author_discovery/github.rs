@@ -874,7 +874,7 @@ mod tests {
         );
         assert_eq!(ranked[0].name, "Team");
         assert!(ranked[0].eligible);
-        assert_eq!(ranked[0].summary, "GitHub organisation, GitHub remote");
+        assert_eq!(ranked[0].summary, "GitHub organisation and GitHub remote");
         assert_eq!(ranked[0].emails, baseline[1].emails);
         assert_eq!(ranked[0].urls, baseline[1].urls);
         assert!(ranked[1].emails.is_empty());

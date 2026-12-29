@@ -15,6 +15,61 @@ struct Fixture {
     app: PathBuf,
 }
 
+#[test]
+fn inline_answer_lists_use_conjunctions_and_oxford_commas_for_inline_and_file_input() {
+    for (count, names) in [
+        (1, "tooling"),
+        (2, "tooling and rules"),
+        (3, "tooling, rules, and ui"),
+        (4, "tooling, rules, ui, and docs"),
+    ] {
+        for file in [false, true] {
+            let fixture = Fixture::new();
+            let layers = ["tooling", "rules", "ui", "docs"];
+            let references = ["../tooling", "../rules", "../ui", "../docs"];
+            let mut supplied = serde_json::Map::new();
+            for name in &layers[..count] {
+                question_source(&fixture, name, json!({"q": {"type": "boolean"}}));
+                supplied.insert((*name).into(), json!({"q": false}));
+            }
+            fixture.current(
+                LayerManifestFormat::Json,
+                &json!({
+                    "name": "app", "hydragen": "=0.1.0",
+                    "dependencies": &references[..count]
+                })
+                .to_string(),
+            );
+            let answers = serde_json::Value::Object(supplied);
+            let inline = answers.to_string();
+            let input = if file {
+                fs::write(fixture.app.join("answers.json"), &inline).unwrap();
+                "answers.json"
+            } else {
+                inline.as_str()
+            };
+            let mut args = vec!["add"];
+            args.extend_from_slice(&references[..count]);
+            args.push(references[0]); // Repeat does not create another list item.
+            args.extend(["--answers", input]);
+            let output = fixture.run(&args);
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            assert!(output.stderr.is_empty());
+            assert_eq!(
+                text(&output.stdout),
+                format!("Saved answers for {names} to app.\n")
+            );
+            let stored = hydragen::discover(&fixture.app)
+                .unwrap()
+                .load()
+                .unwrap()
+                .document;
+            assert_eq!(stored["answers"], answers);
+            assert_eq!(stored["dependencies"], json!(&references[..count]));
+        }
+    }
+}
+
 impl Fixture {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
@@ -563,7 +618,7 @@ fn discovery_warnings_are_once_per_directory_before_selected_failure_without_fal
             2,
             "{error}"
         );
-        assert_eq!(error.matches("layer.yaml, layer.json.").count(), 2);
+        assert_eq!(error.matches("layer.yaml and layer.json.").count(), 2);
         assert!(error.contains("layer.yaml takes priority"));
         if malformed {
             assert!(error.rfind("Warning:").unwrap() < error.find("Error:").unwrap());
@@ -1072,10 +1127,7 @@ fn answer_file_combines_typed_values_with_saved_answers_and_uses_invocation_base
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert!(output.stderr.is_empty());
     assert_plain(&output);
-    assert_eq!(
-        text(&output.stdout),
-        "Added rules to app.\n\nAnswers saved (1)\n  rules\n"
-    );
+    assert_eq!(text(&output.stdout), "Added rules to app.\n");
     let document = hydragen::discover(&fixture.app)
         .unwrap()
         .load()
@@ -1108,7 +1160,7 @@ fn answer_only_update_is_success_then_saved_falsy_answers_are_a_true_noop() {
     fs::write(&input, r#"{"rules":{"q":null}}"#).unwrap();
     let output = fixture.run(&["add", "../rules", "--answers", input.to_str().unwrap()]);
     assert!(output.status.success(), "{}", text(&output.stderr));
-    assert_eq!(text(&output.stdout), "Saved answers for rules in app.\n");
+    assert_eq!(text(&output.stdout), "Saved answers for rules to app.\n");
     assert!(output.stderr.is_empty());
     let original = fs::read(&path).unwrap();
     let before = fs::metadata(&path).unwrap();
@@ -1327,7 +1379,7 @@ fn answer_groups_follow_explicit_requests_and_do_not_collect_unrequested_or_tran
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert_eq!(
         text(&output.stdout),
-        "Dependencies updated for app.\n\nAdded (2)\n  b\n  a\n\nAnswers saved (2)\n  b\n  a\n"
+        "Dependencies updated for app.\n\nAdded (2)\n  b\n  a\n"
     );
     let document = hydragen::discover(&fixture.app)
         .unwrap()
@@ -1340,6 +1392,10 @@ fn answer_groups_follow_explicit_requests_and_do_not_collect_unrequested_or_tran
     );
     assert!(document["answers"].get("unrequested").is_none());
     assert!(document["answers"].get("transitive").is_none());
+    assert_eq!(
+        document["answers"],
+        json!({"a":{"q":false},"b":{"z":0,"a":""}})
+    );
     // Reuse references but remove answers to cover a multi-source answer-only update.
     let mut document = document;
     document.as_object_mut().unwrap().remove("answers");
@@ -1348,10 +1404,98 @@ fn answer_groups_follow_explicit_requests_and_do_not_collect_unrequested_or_tran
     fs::remove_file(fixture._root.path().join("transitive/layer.yaml")).unwrap();
     let output = fixture.run(&args);
     assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "Saved answers for b and a to app.\n");
+    let stored = hydragen::discover(&fixture.app)
+        .unwrap()
+        .load()
+        .unwrap()
+        .document;
+    assert_eq!(stored["dependencies"], document["dependencies"]);
     assert_eq!(
-        text(&output.stdout),
-        "Dependencies updated for app.\n\nAlready present (2)\n  b\n  a\n\nAnswers saved (2)\n  b\n  a\n"
+        stored["answers"],
+        json!({"a":{"q":false},"b":{"z":0,"a":""}})
     );
+    assert!(output.stderr.is_empty());
+    assert_plain(&output);
+}
+
+#[test]
+fn subset_answer_saves_and_mixed_additions_report_changes_without_answer_groups() {
+    for mixed in [false, true] {
+        for route in ["inline", "file"] {
+            let fixture = Fixture::new();
+            let sources = [
+                question_source(&fixture, "rules", json!({"q":true,"r":true})),
+                question_source(&fixture, "tooling", json!({"q":true})),
+                question_source(&fixture, "optional", json!({"q":{"optional":true}})),
+            ];
+            let source_bytes = sources.map(|path| (path.clone(), fs::read(path).unwrap()));
+            fixture.layer("new", "new");
+            fixture.current(
+                LayerManifestFormat::Json,
+                &json!({
+                    "name":"app", "hydragen":"=0.1.0",
+                    "dependencies":["../rules","../tooling","../optional"],
+                    "answers":{"tooling":{"q":false}}
+                })
+                .to_string(),
+            );
+            let input = r#"{"rules":{"q":null,"r":0}}"#;
+            let path = fixture._root.path().join("answers.json");
+            fs::write(&path, input).unwrap();
+            let argument = if route == "file" {
+                path.to_str().unwrap()
+            } else {
+                input
+            };
+            let mut args = vec![
+                "add",
+                "../tooling",
+                "../rules",
+                "../optional",
+                "../rules/./",
+            ];
+            if mixed {
+                args.push("../new");
+            }
+            args.extend(["--answers", argument]);
+            let output = run(
+                &fixture.app,
+                &args,
+                &[("CI", "true"), ("CLICOLOR_FORCE", "1")],
+            );
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            assert!(output.stderr.is_empty());
+            assert_plain(&output);
+            assert_eq!(
+                text(&output.stdout),
+                if mixed {
+                    "Dependencies updated for app.\n\nAdded (1)\n  new\n\nAlready present (3)\n  tooling\n  rules\n  optional\n"
+                } else {
+                    "Saved answers for rules to app.\n"
+                }
+            );
+            let stored = hydragen::discover(&fixture.app)
+                .unwrap()
+                .load()
+                .unwrap()
+                .document;
+            assert_eq!(
+                stored["answers"],
+                json!({"tooling":{"q":false},"rules":{"q":null,"r":0}})
+            );
+            let mut dependencies = vec!["../rules", "../tooling", "../optional"];
+            if mixed {
+                dependencies.push("../new");
+            }
+            assert_eq!(stored["dependencies"], json!(dependencies));
+            for (path, bytes) in source_bytes {
+                assert_eq!(fs::read(path).unwrap(), bytes);
+            }
+            assert_eq!(fs::read_to_string(path).unwrap(), input);
+            assert_eq!(fs::read_dir(&fixture.app).unwrap().count(), 1);
+        }
+    }
 }
 
 #[test]
@@ -1447,10 +1591,7 @@ fn inline_answers_save_typed_values_then_reuse_saved_answers_without_rewriting()
     let input = " \t\r\n {\"rules\":{\"q\":[null,false,0,\"\",{\"nested\":[\" exact \",{}]}]}}\r\n";
     let output = fixture.run(&["add", "../rules", "--answers", input]);
     assert!(output.status.success(), "{}", text(&output.stderr));
-    assert_eq!(
-        text(&output.stdout),
-        "Added rules to app.\n\nAnswers saved (1)\n  rules\n"
-    );
+    assert_eq!(text(&output.stdout), "Added rules to app.\n");
     assert!(output.stderr.is_empty());
     let document = hydragen::discover(&fixture.app)
         .unwrap()
@@ -1649,10 +1790,7 @@ fn cli_accepts_non_utf8_answer_path_even_when_its_first_native_byte_is_a_brace()
         return;
     }
     assert!(output.status.success(), "{}", text(&output.stderr));
-    assert_eq!(
-        text(&output.stdout),
-        "Added rules to app.\n\nAnswers saved (1)\n  rules\n"
-    );
+    assert_eq!(text(&output.stdout), "Added rules to app.\n");
     assert_eq!(
         fs::read_to_string(fixture.app.join(&spelling)).unwrap(),
         r#"{"rules":{"q":false}}"#

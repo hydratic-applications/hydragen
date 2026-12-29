@@ -810,7 +810,7 @@ fn help_explains_defaults_and_optional_metadata_without_writes() {
                 "yaml, yml, toml, json, jsonc",
                 "Format defaults to yaml (layer.yaml)",
                 "Any input flag",
-                "Guided Author offers project-declared authors first; other suggestions can come from Git, local accounts and optional GitHub lookups",
+                "Guided Author offers project-declared authors first; other suggestions can come from Git, local accounts, and optional GitHub lookups",
                 "with grouped source hints",
                 "Choose a name, Enter another author, or Skip",
                 "With no suggestions or after Enter another author, use an empty optional input; empty text and Skip omit author",
@@ -1553,7 +1553,7 @@ fn duplicate_refusal_warns_once_in_priority_order_before_error() {
         assert_eq!(stderr.matches("Warning:").count(), 1, "{stderr}");
         assert!(stderr.starts_with("Warning: Multiple layer manifests"));
         assert!(stderr.contains(&*directory.path().canonicalize().unwrap().to_string_lossy()));
-        assert!(stderr.contains("layer.yaml, layer.yml, layer.toml, layer.json, layer.jsonc."));
+        assert!(stderr.contains("layer.yaml, layer.yml, layer.toml, layer.json, and layer.jsonc."));
         assert!(stderr.contains("layer.yaml takes priority"));
         assert!(
             stderr.contains(
@@ -1638,7 +1638,7 @@ fn invalid_format_values_are_clap_errors_not_paths_or_prompts() {
         );
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(2));
-        assert!(stderr.contains("yaml, yml, toml, json, jsonc"));
+        assert!(stderr.contains("yaml, yml, toml, json, or jsonc"));
         assert!(!stderr.contains("Warning:"));
         assert!(!stderr.contains("already exists"));
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);

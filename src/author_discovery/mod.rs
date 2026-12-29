@@ -189,7 +189,7 @@ pub(crate) mod testing {
         assert!(publisher.corroborate_origin("github.com", "fixture-org"));
         let frozen = context.choices_for_tests().unwrap();
         assert!(frozen[0].eligible);
-        assert_eq!(frozen[0].summary, "GitHub organisation, GitHub remote");
+        assert_eq!(frozen[0].summary, "GitHub organisation and GitHub remote");
         context.close_for_tests();
         assert!(!publisher.corroborate_origin("github.com", "another"));
         assert_eq!(context.choices_for_tests().unwrap(), frozen);
@@ -553,7 +553,17 @@ fn contextual_choices(records: Vec<Record>, origin: Option<repository::Origin>) 
             } else {
                 format!(" on {}", source.0)
             };
-            choice.summary.push_str(&format!(", GitHub remote{suffix}"));
+            // Rebuild from typed sources, not by splitting the rendered summary:
+            // the final conjunction changes when the context marker is appended.
+            let mut summaries = Vec::new();
+            for record in &choice.records {
+                let summary = record.source.summary();
+                if !summaries.contains(&summary) {
+                    summaries.push(summary);
+                }
+            }
+            summaries.push(format!("GitHub remote{suffix}"));
+            choice.summary = hydragen::inline_list::Conjunction::And.join(&summaries);
             choice.hint = join_source_hints(&[
                 choice.hint.clone(),
                 format!("GitHub origin association{suffix}"),
@@ -632,7 +642,7 @@ fn choices(mut records: Vec<Record>) -> Vec<Choice> {
     }
     for ((choice, hints), summaries) in result.iter_mut().zip(hints).zip(summaries) {
         choice.hint = join_source_hints(&hints);
-        choice.summary = summaries.join(", ");
+        choice.summary = hydragen::inline_list::Conjunction::And.join(&summaries);
         choice.emails = contact_choices(&choice.records, true);
         choice.urls = contact_choices(&choice.records, false);
     }
@@ -672,18 +682,13 @@ fn contact_choices(records: &[Record], email: bool) -> Vec<ContactChoice> {
     }
     for ((choice, hints), summaries) in result.iter_mut().zip(hints).zip(summaries) {
         choice.hint = join_source_hints(&hints);
-        choice.summary = summaries.join(", ");
+        choice.summary = hydragen::inline_list::Conjunction::And.join(&summaries);
     }
     result
 }
 
 fn join_source_hints(hints: &[String]) -> String {
-    match hints {
-        [] => String::new(),
-        [hint] => hint.clone(),
-        [first, second] => format!("{first} and {second}"),
-        [earlier @ .., last] => format!("{}, and {last}", earlier.join(", ")),
-    }
+    hydragen::inline_list::Conjunction::And.join(hints)
 }
 
 #[cfg(test)]
@@ -787,7 +792,7 @@ mod tests {
             if choice.name == "Team" {
                 assert_eq!(
                     choice.summary,
-                    "Git, GitHub organisation, GitHub organisation on elsewhere.example, GitHub remote"
+                    "Git, GitHub organisation, GitHub organisation on elsewhere.example, and GitHub remote"
                 );
                 assert!(choice.hint.ends_with("GitHub origin association"));
                 assert!(choice.eligible);
@@ -926,7 +931,7 @@ mod tests {
         );
         assert_eq!(
             choices[1].summary,
-            "project metadata, GitHub organisation on work.example, GitHub remote on work.example"
+            "project metadata, GitHub organisation on work.example, and GitHub remote on work.example"
         );
         assert!(
             choices[1]
@@ -1031,7 +1036,7 @@ mod tests {
         assert_eq!(selected.emails[1].kind, AuthorProvenanceKind::Mixed);
         assert_eq!(
             selected.emails[1].summary,
-            "project metadata, Git, GitHub organisation"
+            "project metadata, Git, and GitHub organisation"
         );
         assert_eq!(selected.emails[2].kind, AuthorProvenanceKind::Identity);
         assert_eq!(selected.emails[2].summary, "Git");
@@ -1132,7 +1137,7 @@ mod tests {
         let email = &groups[0].emails[0];
         assert_eq!(
             email.summary,
-            "project metadata, Git, GitHub, GitHub on work.example, GitHub organisation on work.example, GitHub organisation on other.example"
+            "project metadata, Git, GitHub, GitHub on work.example, GitHub organisation on work.example, and GitHub organisation on other.example"
         );
         assert!(email.hint.contains("Cargo.toml package.authors email"));
         assert!(email.hint.contains("GIT_AUTHOR_EMAIL"));
@@ -1336,7 +1341,7 @@ mod tests {
         assert_eq!(choice.name, "Team");
         assert_eq!(
             choice.summary,
-            "project metadata, Git, GitHub, local account, GitHub organisation"
+            "project metadata, Git, GitHub, local account, and GitHub organisation"
         );
         assert!(choice.eligible);
         assert_eq!(choice.kind, AuthorProvenanceKind::Mixed);
@@ -1364,7 +1369,7 @@ mod tests {
             context.publish("Alex Morgan", source).unwrap();
         }
         let choices = context.choices_for_tests().unwrap();
-        assert_eq!(choices[0].summary, "Git, GitHub, local account");
+        assert_eq!(choices[0].summary, "Git, GitHub, and local account");
         assert_eq!(
             choices[0].hint,
             "Git global user.name, GitHub profile alex-morgan, and system account name"
@@ -1398,7 +1403,7 @@ mod tests {
             let grouped = context.choices_for_tests().unwrap();
             assert_eq!(
                 grouped[0].summary,
-                format!("GitHub{suffix}, GitHub organisation{suffix}")
+                format!("GitHub{suffix} and GitHub organisation{suffix}")
             );
             assert!(!grouped[0].hint.contains("unsafe"));
             assert_eq!(grouped[0].kind, AuthorProvenanceKind::Mixed);

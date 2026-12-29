@@ -325,6 +325,30 @@ otherwise representable update.
 
 ## CLI development
 
+### List presentation
+
+Choose the layout before punctuation for every current and future command.
+Use inline lists for short, simple items in a sentence or compact annotation.
+Use newline/vertical lists when readers need to scan or compare individual items,
+see counted outcome groups, or read long entries or per-item explanations.
+Preserve native vertical selectors, help sections, counted dependency groups,
+and source-grouped failures. Natural terminal wrapping is not a substitute for
+deliberate vertical structure. No universal item-count cutoff is prescribed.
+
+For application-owned inline enumerations, use `a and b` for two items and
+`a, b, and c` for three or more (the Oxford comma). Alternatives use `or`:
+`a or b` or `a, b, or c`. Apply the same rule in sentences, labelled inventories,
+and parenthesised source annotations, in styled and plain output. Use the shared
+`inline_list::Conjunction` formatter for dynamic lists; select the conjunction
+from the message's meaning, never by parsing rendered English. Preserve item
+order, existing deduplication, quoting, escaping, and emphasis; conjunctions and
+commas are not part of name-only bold emphasis. One item stays unchanged and
+callers omit empty sections. Do not apply English joining to syntax, paths,
+priority chains, machine-oriented output, persisted data, or opaque third-party
+diagnostic text.
+
+### General CLI review
+
 Follow the [DX value](FOUNDATIONS.md#guiding-values): beauty, enjoyment,
 functionality, and ease of use are equally important CLI design goals. Review
 help, prompts, results, and errors together, including plain output. Consider
@@ -394,7 +418,8 @@ a logo or product/version banner. Introduce guided work once with a concise
 operation sentence through native cliclack logging: init uses `Initialise a layer`;
 add uses `Add <requested names> to <destination name>` from the verified,
 deduplicated plan, in request order, not paths or unrequested dependencies.
-Batch names are comma-separated. This describes intent, not completed work.
+Batch names follow the shared inline-list grammar. This describes intent, not
+completed work.
 One-shot actions use compact feedback without an extra introduction; preserve
 explicit help/version. Keep terminal presentation outside
 the layer manifest and filesystem logic, and use supported cliclack theme hooks
@@ -601,8 +626,9 @@ Derive summaries from accepted typed sources, not
 English hint parsing: combine project files as `project metadata`, Git environment
 and configuration as `Git`, account and username fallbacks as `local account`, and
 keep `GitHub` profile and `GitHub organisation` evidence separate. Deduplicate
-display families in first-source order and join with comma-space, without a final
-`and`. Append `GitHub remote` after the corroborated Author group's existing
+display families in first-source order and join with the shared inline-list
+grammar, including `and` and the Oxford comma. Append `GitHub remote` after the
+corroborated Author group's existing
 families, with the normal Enterprise-host suffix; its internal hint identifies
 `origin`, never the raw remote URL, repository path, credentials or configuration
 path. This context marker supplies no contact and must never appear in email/URL
@@ -889,10 +915,17 @@ Only byte-identical canonical all-repeat success reports no changes needed.
 Formatting-only updates use green success and explicitly report that the layer
 manifest was formatted, without claiming a new dependency or answer. Keep this
 typed actual outcome separate from semantic dependency/answer counts.
-Answer-only updates must report recorded answers, not a no-op. Guided completion uses the cliclack
-session on stderr without a duplicate stdout result. Keep per-group first-appearance
-order, shared plain/styled status rules, and stderr warnings/errors. Present
-failures through the diagnostic reference's direct-single or ordered-source-group
+When references are added, keep the dependency result without an additional
+answer-saving summary, even if answers are saved for an already-present
+dependency. Answer-only updates use `Saved answers for <names> to <destination>.`
+with only layers receiving new answers, once each in request order, joined with
+the shared inline-list grammar; omit reference outcome lists. Use green success
+and bold names where eligible. Never append a counted `Answers saved` block or
+list answer payloads.
+Apply this wording to guided and unguided execution alike. Guided completion uses
+the cliclack session on stderr without a duplicate stdout result. Keep per-group
+first-appearance order, shared plain/styled status rules, and stderr warnings/errors.
+Present failures through the diagnostic reference's direct-single or ordered-source-group
 structure, preserving actionable path context and deduplicated warnings before
 dependent failures.
 

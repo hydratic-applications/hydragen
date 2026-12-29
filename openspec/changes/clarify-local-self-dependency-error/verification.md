@@ -154,3 +154,25 @@ Follow-up logs use the `wording-` prefix and `wording-terminal/` directory under
 the local evidence directory above. The full-suite and lint results earlier in
 this record precede this text-only refinement; no second full-suite or strict
 lint pass is claimed.
+
+## Integration with main for PR #32
+
+Merged main at `c7c15998004971007b919deab6377eca700be0d3`, matching the base
+commit independently reported by GitHub. The single textual conflict was in
+`tests/add.rs`: retained both main's exact persisted-answer assertion and this
+branch's explicit assertion that transitive answers are absent. Main's compact
+answer-save results and grammatical inline-list changes remain intact.
+
+Validation of the merged result on the same local stable toolchain:
+
+- `cargo fmt --all -- --check`: passed.
+- `cargo test --locked --no-fail-fast`: **1,019 passed, 0 failed, 1 existing
+  child-driver ignored**.
+- Compatibility helpers and synthetic histories: **39 passed**.
+- All maintained assessment records are schema-valid; all **11 current
+  semantic cases passed**.
+- No unresolved paths or conflict markers remain; staged whitespace checks pass.
+
+No lint, platform/MSRV matrix, or historical PR evaluator rerun is claimed for
+this conflict-resolution increment. The local logs are under
+`/private/var/folders/p9/02qtjw2138dd0jbmmjb0k45r0000gp/T/opencode/hydragen-cycle-merge-validation/`.

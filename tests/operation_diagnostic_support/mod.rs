@@ -520,7 +520,9 @@ impl Case {
             );
             assert_eq!(text.matches("Warning:").count(), 1, "{text}");
             assert!(text.find("Warning:").unwrap() < error, "{text}");
-            assert!(text.contains("layer.yaml, layer.yml, layer.toml, layer.json, layer.jsonc."));
+            assert!(
+                text.contains("layer.yaml, layer.yml, layer.toml, layer.json, and layer.jsonc.")
+            );
             assert!(text.contains("layer.yaml takes priority"));
             assert!(text.contains("Tip: Layer manifests are not merged"));
         }

@@ -112,8 +112,8 @@ fn duplicate_warning(discovery: &LayerManifestDiscovery) -> Option<String> {
         .candidates
         .iter()
         .map(|candidate| candidate.format.filename())
-        .collect::<Vec<_>>()
-        .join(", ");
+        .collect::<Vec<_>>();
+    let names = hydragen::inline_list::Conjunction::And.join(&names);
     let selected = discovery.selected()?.format.filename();
     let priority = LayerManifestFormat::ALL
         .map(LayerManifestFormat::filename)
@@ -678,7 +678,7 @@ mod tests {
             .diagnostic(Severity::Warning, &warning)
         );
         assert!(output.starts_with("Warning: Multiple layer manifests"));
-        assert!(output.contains("layer.yaml, layer.json."));
+        assert!(output.contains("layer.yaml and layer.json."));
         assert!(output.contains("layer.yaml takes priority"));
         assert!(
             output
@@ -687,6 +687,18 @@ mod tests {
         assert_eq!(output.matches("Warning:").count(), 1);
         assert!(!output.contains("Using"));
         assert!(!output.contains('\x1b'));
+    }
+
+    #[test]
+    fn duplicate_filename_inventory_uses_oxford_comma_without_changing_priority_syntax() {
+        let directory = tempfile::tempdir().unwrap();
+        for name in ["layer.yaml", "layer.toml", "layer.json"] {
+            fs::write(directory.path().join(name), "").unwrap();
+        }
+        let discovery = hydragen::discover(directory.path()).unwrap();
+        let warning = duplicate_warning(&discovery).unwrap();
+        assert!(warning.contains(": layer.yaml, layer.toml, and layer.json."));
+        assert!(warning.contains("layer.yaml > layer.yml > layer.toml > layer.json > layer.jsonc"));
     }
 
     #[test]
@@ -765,7 +777,7 @@ mod tests {
             )
             .unwrap();
             let warning = observation_warning(&created).unwrap();
-            assert!(warning.contains("layer.yaml, layer.json."));
+            assert!(warning.contains("layer.yaml and layer.json."));
             assert!(warning.contains("layer.yaml takes priority"));
             assert_eq!(warning.matches("Multiple layer manifests found").count(), 1);
             assert!(!warning.contains("another process"));
