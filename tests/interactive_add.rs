@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 mod add_diagnostic_support;
 mod add_pty_support;
@@ -881,8 +881,25 @@ fn narrow_terminals_and_long_scoped_names_keep_compact_results_and_full_names() 
     fixture.layer("conflict", &name);
     let existing = fs::canonicalize(fixture.root.path().join("rules")).unwrap();
     let requested = fs::canonicalize(fixture.root.path().join("conflict")).unwrap();
-    let existing_label = format!("Existing source path: {}", existing.display());
-    let requested_label = format!("Requested source path: {}", requested.display());
+    let parent = fixture
+        .app
+        .canonicalize()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_owned();
+    let existing_label = format!(
+        "Existing source path: {}",
+        Path::new("..")
+            .join(existing.strip_prefix(&parent).unwrap())
+            .display()
+    );
+    let requested_label = format!(
+        "Requested source path: {}",
+        Path::new("..")
+            .join(requested.strip_prefix(&parent).unwrap())
+            .display()
+    );
     let original = fs::read(fixture.app.join("layer.yaml")).unwrap();
     for width in [32, 80] {
         let output = fixture.run(

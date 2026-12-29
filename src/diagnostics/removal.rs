@@ -12,152 +12,69 @@ use hydragen::diagnostic_text::display;
 use hydragen::removal::{RemovalError, RemovalFailure, RemoveApplicationError, RemoveFailure};
 
 use crate::diagnostic_body::{Diagnostic, Row, SourceGroup, SourceHeading};
+use crate::diagnostic_paths::{PathContext, PathRole};
 
 /// The outcome token proves replacement, including when warning delivery fails.
+#[cfg(test)]
 pub(crate) fn report_completed(
     outcome: &hydragen::removal::RemovalOutcome<'_>,
     presentation: crate::presentation::Presentation,
     invocation: &crate::presentation::InvocationOutput,
     stderr: &mut impl io::Write,
 ) {
-    if let Some(warning) = completed_warning(outcome) {
+    report_completed_in(
+        outcome,
+        presentation,
+        invocation,
+        &PathContext::selected(&outcome.plan().current().path),
+        stderr,
+    );
+}
+
+pub(crate) fn report_completed_in(
+    outcome: &hydragen::removal::RemovalOutcome<'_>,
+    presentation: crate::presentation::Presentation,
+    invocation: &crate::presentation::InvocationOutput,
+    paths: &PathContext,
+    stderr: &mut impl io::Write,
+) {
+    if let Some(mut warning) = completed_warning(outcome) {
+        paths.explain(&mut warning);
         super::report_warning_to(&warning, presentation, invocation, stderr);
     }
 }
 
 fn completed_warning(outcome: &hydragen::removal::RemovalOutcome<'_>) -> Option<Diagnostic> {
-    use hydragen::layer_manifest::schema::{FindingReason, InspectionLimit, SchemaRule};
-    use hydragen::removal::AnswerRetentionReason;
     let plan = outcome.plan();
-    let mut model =
-        Diagnostic::new("Removal completed; some saved data or configuration needs attention.");
-    model.details.field(
-        "Layer manifest:",
-        display(plan.current().path.display()).to_string(),
-    );
-    let mut rows = Vec::new();
-    // Retentions are independent of final validity, and must survive budget exhaustion.
-    for retention in plan.retentions() {
-        let reason = match &retention.reason {
-            AnswerRetentionReason::OpaqueContainer => {
-                "saved answers were left unchanged because answers is not an object; no answer cleanup was performed."
-            }
-            AnswerRetentionReason::UnknownSurvivingDeclarations { .. } => {
-                "all saved answers were left unchanged because surviving declarations have unknown answer ownership."
-            }
-            AnswerRetentionReason::SharedWithSurvivors { .. } => {
-                "saved answers were left unchanged because a surviving declaration also owns this group."
-            }
-            AnswerRetentionReason::Unmatched => {
-                "saved answers were left unchanged because this group has no matching dependency declaration."
-            }
-        };
-        rows.push(Row::field(
-            "Retained:",
-            format!("'{}': {reason}", display(retention.location())),
-        ));
-    }
-    for finding in plan.inspection().remaining_findings() {
-        let reason = match &finding.reason {
-            FindingReason::Schema { rule, .. } => match rule {
-                SchemaRule::NonBlank => "a non-blank value is required.",
-                SchemaRule::Name => "the layer name does not meet the name rules.",
-                SchemaRule::Type => "the value has an invalid type.",
-                SchemaRule::Format => "the value has an invalid format.",
-                SchemaRule::Required => "a required field is missing.",
-                SchemaRule::Other => "the value does not meet the layer manifest schema.",
-            },
-            FindingReason::SharedAnswerKey { .. } => "multiple declarations share an answer key.",
-            FindingReason::UnmatchedAnswer { .. } => {
-                "a saved answer group has no proven matching declaration."
-            }
-            FindingReason::QuestionDefinition => "a question definition is invalid.",
-            FindingReason::QuestionProfile => {
-                "a question uses an unsupported schema feature or reference."
-            }
-            FindingReason::QuestionResource => "question inspection exceeded a resource limit.",
-        };
-        rows.push(Row::field(
-            "Remaining issue:",
-            format!(
-                "'{}' at '{}': {reason}",
-                display(finding.path.display()),
-                display(&finding.location)
-            ),
-        ));
-    }
-    let mut incomplete = false;
-    for limitation in plan.inspection().remaining_limitations() {
-        let reason = match limitation.reason {
-            InspectionLimit::SourceQuestionsNotInspected => continue,
-            InspectionLimit::Budget => "the invocation-wide inspection budget was exhausted.",
-            InspectionLimit::QuestionInspection => {
-                "intended question inspection could not be completed."
-            }
-        };
-        incomplete = true;
-        rows.push(Row::field(
-            "Not fully checked:",
-            format!("'{}': {reason}", display(limitation.path.display())),
-        ));
-    }
-    if rows.is_empty() {
+    let limitations = plan.cleanup_limitations();
+    if limitations.is_empty() {
         return None;
     }
-    let omitted = rows.len().saturating_sub(32);
-    model.details.rows(rows.into_iter().take(32).collect());
+    let mut model = Diagnostic::new(
+        "Removal completed; unresolved surviving ownership prevented some saved-answer cleanup.",
+    );
+    model.details.field(
+        "Layer manifest:",
+        PathContext::selected(&plan.current().path)
+            .path(&plan.current().path, PathRole::FileSystem),
+    );
+    // Core facts retain original declaration indices for proof. Do not present
+    // those indices as locations in the document after removal.
+    model.details.rows(limitations.iter().take(32).map(|limitation| {
+        Row::field(
+            "Retained answer group:",
+            format!(
+                "'{}': saved values were retained because an unresolved surviving declaration may also own this group.",
+                display(limitation.location()),
+            ),
+        )
+    }).collect());
+    let omitted = limitations.len().saturating_sub(32);
     if omitted > 0 {
-        model.details.field("Additional notices:", format!("{omitted} retention, configuration or inspection notices omitted; details are not fully reported."));
-        // Retained-data facts must remain explicit even if individual locations overflow.
-        model.details.field("Saved answers retained:", format!("{} retention decisions; saved values covered by these decisions were left unchanged.", plan.retentions().len()));
-        for (label, count) in [
-            (
-                "unmatched groups",
-                plan.retentions()
-                    .iter()
-                    .filter(|r| matches!(r.reason, AnswerRetentionReason::Unmatched))
-                    .count(),
-            ),
-            (
-                "groups shared with surviving declarations",
-                plan.retentions()
-                    .iter()
-                    .filter(|r| {
-                        matches!(r.reason, AnswerRetentionReason::SharedWithSurvivors { .. })
-                    })
-                    .count(),
-            ),
-            (
-                "whole-container retentions due to unknown surviving ownership",
-                plan.retentions()
-                    .iter()
-                    .filter(|r| {
-                        matches!(
-                            r.reason,
-                            AnswerRetentionReason::UnknownSurvivingDeclarations { .. }
-                        )
-                    })
-                    .count(),
-            ),
-            (
-                "opaque answers containers",
-                plan.retentions()
-                    .iter()
-                    .filter(|r| matches!(r.reason, AnswerRetentionReason::OpaqueContainer))
-                    .count(),
-            ),
-        ] {
-            if count > 0 {
-                model
-                    .details
-                    .field("Retention reason:", format!("{count} {label}."));
-            }
-        }
-    }
-    if incomplete {
-        model
-            .details
-            .push("Removal completed, but remaining configuration was not fully checked.".into());
+        model.details.field(
+            "Additional cleanup limitations:",
+            format!("{omitted} more selected answer groups were retained because surviving ownership is unresolved."),
+        );
     }
     Some(model)
 }
@@ -241,16 +158,18 @@ pub(super) fn diagnostic(error: &RemoveCommandError) -> Diagnostic {
                 }
                 model
             };
-            if let Some(directory) = &failure.directory
-                && directory != invocation
-                && failure.errors.iter().any(|problem| {
-                    matches!(problem.error, RemovalError::UnavailableIdentity { .. })
-                })
-            {
-                model.details.insert(
-                    0,
-                    format!("Paths are relative to '{}'.", display(directory.display())),
-                );
+            if failure.errors.iter().any(|problem| {
+                matches!(
+                    problem.error,
+                    RemovalError::UnavailableIdentity { .. }
+                        | RemovalError::Uninterpretable { .. }
+                        | RemovalError::UnclassifiedDeclaration { .. }
+                        | RemovalError::Candidate(_)
+                        | RemovalError::Prerequisite(_)
+                )
+            }) {
+                PathContext::new(failure.directory.as_deref(), Some(invocation))
+                    .explain(&mut model);
             }
             model.state = Some("No files were changed.".into());
             task_first(model, requests)
@@ -289,7 +208,7 @@ pub(super) fn diagnostic(error: &RemoveCommandError) -> Diagnostic {
                 Some("Check the output destination before running the command again.".into());
             model.state = Some(format!(
                 "The layer manifest '{}' was already updated; do not assume removal failed.",
-                display(path.display())
+                PathContext::selected(path).path(path, PathRole::FileSystem)
             ));
             model
         }
@@ -363,9 +282,11 @@ fn selection(problem: &RemovalFailure, context: &AddFailure, single: bool) -> Di
                     "The dependencies field is not an array."
                 }
             });
-            model
-                .details
-                .field("Layer manifest:", display(path.display()).to_string());
+            model.details.field(
+                "Layer manifest:",
+                PathContext::new(context.directory.as_deref(), None)
+                    .path(path, PathRole::FileSystem),
+            );
             model.correction = Some(
                 match container {
                     hydragen::removal::RemovalContainer::Root => {
@@ -390,7 +311,8 @@ fn selection(problem: &RemovalFailure, context: &AddFailure, single: bool) -> Di
             {
                 model.details.field(
                     "Layer manifest:",
-                    display(selected.path.display()).to_string(),
+                    PathContext::new(context.directory.as_deref(), None)
+                        .path(&selected.path, PathRole::FileSystem),
                 );
             }
             model
@@ -500,7 +422,7 @@ mod tests {
         let path = root.path().join("layer.json");
         std::fs::write(
             &path,
-            r#"{"name":"app","dependencies":["./absent"],"answers":{"legacy":{"q":"private"}}}"#,
+            r#"{"name":"app","dependencies":["./absent",42],"answers":{"./absent":{"q":"private"}}}"#,
         )
         .unwrap();
         let plan = hydragen::removal::prepare_remove(root.path(), &["./absent".into()]).unwrap();
@@ -522,34 +444,44 @@ mod tests {
         assert_eq!(outcome.state(), hydragen::removal::RemovalState::Replaced);
         let saved: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        assert!(saved.get("dependencies").is_none());
-        assert_eq!(saved["answers"]["legacy"]["q"], "private");
+        assert_eq!(saved["dependencies"], serde_json::json!([42]));
+        assert_eq!(saved["answers"]["./absent"]["q"], "private");
     }
 
     #[test]
-    fn many_retentions_are_bounded_but_cleanup_reasons_and_completed_state_remain_visible() {
+    fn relevant_cleanup_notices_are_bounded_without_truncating_core_facts() {
         let root = tempfile::tempdir().unwrap();
         let groups: serde_json::Map<String, serde_json::Value> = (0..80)
             .map(|i| {
                 (
-                    format!("legacy{i}"),
+                    format!("./source{i}"),
                     serde_json::json!({"secret":"saved-payload-do-not-print"}),
                 )
             })
             .collect();
+        let requests: Vec<String> = (0..80).map(|i| format!("./source{i}")).collect();
+        let mut declarations: Vec<serde_json::Value> = requests
+            .iter()
+            .cloned()
+            .map(serde_json::Value::String)
+            .collect();
+        declarations.push(serde_json::json!(false));
         std::fs::write(
             root.path().join("layer.json"),
-            serde_json::json!({"name":"app","dependencies":["./absent"],"answers":groups})
+            serde_json::json!({"name":"app","dependencies":declarations,"answers":groups})
                 .to_string(),
         )
         .unwrap();
-        let plan = hydragen::removal::prepare_remove(root.path(), &["./absent".into()]).unwrap();
+        let plan = hydragen::removal::prepare_remove(root.path(), &requests).unwrap();
+        assert_eq!(plan.cleanup_limitations().len(), 80);
         let outcome = hydragen::removal::apply_remove(&plan).unwrap();
         let model = completed_warning(&outcome).unwrap();
         let message = model.body();
-        assert!(message.contains("80 retention decisions"));
-        assert!(message.contains("saved answers were left unchanged"));
-        assert!(message.contains("not fully checked"));
+        assert_eq!(message.matches("Retained answer group:").count(), 32);
+        assert!(message.contains("48 more selected answer groups"));
+        assert!(message.contains("Removal completed"));
+        assert!(!message.contains("not fully checked"));
+        assert_eq!(message.matches("layer.json").count(), 1);
         assert!(!message.contains("saved-payload-do-not-print"));
         assert!(message.lines().count() < 90, "{message}");
         let styled = model.render_severity(
@@ -559,7 +491,7 @@ mod tests {
             },
             crate::presentation::Severity::Warning,
         );
-        assert!(styled.contains("\x1b[36mRetained:"));
+        assert!(styled.contains("\x1b[36mRetained answer group:"));
         assert!(!styled.contains("\x1b[36m'/answers/"));
     }
 
@@ -596,7 +528,7 @@ mod tests {
         assert!(message.contains(&safe), "{message}");
         assert!(message.contains("read source identity"));
         assert!(message.contains("exact stored dependency references"));
-        assert!(message.contains("Paths are relative to '/work/app'"));
+        assert!(message.contains("Paths are relative to layer root '/work/app'"));
         assert!(!message.contains('\x1b'));
         assert!(!message.contains('\u{202e}'));
         assert!(!message.contains("hydragen init"));

@@ -328,7 +328,7 @@ impl Case {
                         strings(&["add", "../rules", "--answers", r#"{"../rules":{"q":null}}"#]);
                     case.summary = format!(
                         "Could not safely edit toml layer manifest '{}'.",
-                        shown(&fs::canonicalize(&case.app).unwrap().join("layer.toml"))
+                        case.layer_path(&case.app.join("layer.toml"))
                     );
                     case.facts.extend(strings(&[
                         "Details:",
@@ -342,7 +342,7 @@ impl Case {
                     std::os::unix::fs::symlink(".git", case.app.join(".git")).unwrap();
                     case.summary = format!(
                         "Could not inspect repository marker '{}'.",
-                        shown(&fs::canonicalize(&case.app).unwrap().join(".git"))
+                        case.layer_path(&case.app.join(".git"))
                     );
                     case.facts
                         .extend(strings(&["Cause:", "operating-system cause"]));
@@ -353,7 +353,7 @@ impl Case {
                         case.add_fixture("name: app\n");
                         case.summary = format!(
                             "Could not create a sibling staging file at '{}'.",
-                            shown(&fs::canonicalize(&case.app).unwrap())
+                            case.layer_path(&case.app)
                         );
                         case.facts.extend(strings(&[
                             "Cause:",
@@ -474,7 +474,18 @@ impl Case {
     }
 
     fn selected(&self) -> String {
-        shown(&fs::canonicalize(&self.app).unwrap().join("layer.yaml"))
+        self.layer_path(&self.app.join("layer.yaml"))
+    }
+
+    fn layer_path(&self, path: &Path) -> String {
+        let relative = path
+            .strip_prefix(&self.app)
+            .expect("fixture target is in its layer");
+        shown(if relative.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            relative
+        })
     }
 
     pub fn assert_output(&self, text: &str) {

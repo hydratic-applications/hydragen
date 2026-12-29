@@ -11,10 +11,7 @@ use std::sync::Arc;
 
 use crate::dependencies::{self, DependencyError, SourceOrigin};
 use crate::diagnostic_text::display;
-use crate::layer_manifest::schema::{
-    self, AnswerKey, AssociationObservation, InspectionBudget, InspectionPhase, InspectionReport,
-    Reference,
-};
+use crate::layer_manifest::schema::{self, AnswerKey, AssociationObservation, Reference};
 use crate::layer_manifest::{
     self, DecodedLayerManifest, LayerManifestDiscovery, LayerManifestError, MetadataError,
 };
@@ -45,7 +42,7 @@ pub struct RemovePlan {
     retentions: Vec<AnswerRetention>,
     expected: serde_json::Value,
     candidate: String,
-    inspection: InspectionReport,
+    cleanup_limitations: Vec<SelectedCleanupLimitation>,
 }
 
 impl RemovePlan {
@@ -79,8 +76,8 @@ impl RemovePlan {
     pub fn candidate(&self) -> &str {
         &self.candidate
     }
-    pub fn inspection(&self) -> &InspectionReport {
-        &self.inspection
+    pub fn cleanup_limitations(&self) -> &[SelectedCleanupLimitation] {
+        &self.cleanup_limitations
     }
     pub fn state(&self) -> RemovalState {
         RemovalState::Prepared
@@ -114,6 +111,28 @@ pub struct AnswerRetention {
     /// None identifies the complete opaque answers container.
     pub key: Option<String>,
     pub reason: AnswerRetentionReason,
+}
+
+/// An existing canonical answer member whose otherwise permitted deletion is
+/// withheld solely because surviving declarations have unresolved ownership.
+/// Contains original declaration indices, never saved answer payloads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectedCleanupLimitation {
+    /// Canonical schema-derived key of an existing answers-object member.
+    pub key: AnswerKey,
+    /// Every proven owner, all selected, in original zero-based declaration order.
+    pub selected_owner_indices: Vec<usize>,
+    /// Unclassified surviving declarations, in original zero-based array order.
+    pub unknown_survivor_indices: Vec<usize>,
+}
+
+impl SelectedCleanupLimitation {
+    pub fn location(&self) -> String {
+        format!(
+            "/answers/{}",
+            self.key.as_str().replace('~', "~0").replace('/', "~1")
+        )
+    }
 }
 
 impl AnswerRetention {
@@ -256,7 +275,6 @@ impl IdentityCache {
         reference: &str,
         discoveries: &mut Vec<LayerManifestDiscovery>,
         current: &DecodedLayerManifest,
-        budget: &mut InspectionBudget,
     ) -> Result<String, DependencyError> {
         let path = dependencies::local_path(base, reference)?;
         let directory = dependencies::directory_identity(&path)?;
@@ -275,27 +293,7 @@ impl IdentityCache {
             } else {
                 layer_manifest::observe(&discovery).map_err(Arc::new)?
             };
-            let name = projected_name(&observed).map_err(Arc::new)?;
-            // A source file may itself be a symlink to the destination, even in
-            // another directory. Canonical file identity deduplicates that case.
-            let is_destination = observed.path == current.path
-                || fs::canonicalize(&observed.path).is_ok_and(|path| path == current.path);
-            if !is_destination {
-                budget
-                    .inspect(
-                        &observed.path,
-                        InspectionPhase::Source,
-                        &observed.document,
-                        false,
-                    )
-                    .map_err(|source| {
-                        Arc::new(LayerManifestError::Metadata {
-                            path: observed.path.clone(),
-                            source: source.into(),
-                        })
-                    })?;
-            }
-            Ok(name)
+            projected_name(&observed).map_err(Arc::new)
         });
         result
             .as_ref()
@@ -332,8 +330,8 @@ pub fn prepare_remove(invocation: &Path, requests: &[String]) -> Result<RemovePl
     prepare_with(
         invocation,
         requests,
-        |base, reference, discoveries, current, budget| {
-            cache.observe(base, reference, discoveries, current, budget)
+        |base, reference, discoveries, current| {
+            cache.observe(base, reference, discoveries, current)
         },
     )
 }
@@ -346,7 +344,6 @@ fn prepare_with(
         &str,
         &mut Vec<LayerManifestDiscovery>,
         &DecodedLayerManifest,
-        &mut InspectionBudget,
     ) -> Result<String, DependencyError>,
 ) -> Result<RemovePlan, RemoveFailure> {
     let prerequisite = |directory, discoveries, origin, error| RemoveFailure {
@@ -426,22 +423,6 @@ fn prepare_with(
             DependencyError::Schema(error),
         )
     })?;
-    let mut budget = InspectionBudget::default();
-    budget
-        .inspect(
-            &current.path,
-            InspectionPhase::Original,
-            &current.document,
-            true,
-        )
-        .map_err(|error| {
-            prerequisite(
-                Some(directory.clone()),
-                discoveries.clone(),
-                SourceOrigin::Current,
-                DependencyError::Schema(error),
-            )
-        })?;
     let destination = match projected_name(&current) {
         Ok(name) => RemovalDestination::Name(name),
         Err(
@@ -507,13 +488,7 @@ fn prepare_with(
         match classified {
             Reference::Published { name, .. } => names[index] = Some(name.into()),
             Reference::Local(_) if needs_names => {
-                match identity(
-                    &directory,
-                    reference,
-                    &mut discoveries,
-                    &current,
-                    &mut budget,
-                ) {
+                match identity(&directory, reference, &mut discoveries, &current) {
                     Ok(name) => names[index] = Some(name),
                     Err(error) if is_setup(&error) => {
                         return Err(prerequisite(Some(directory), discoveries, origin, error));
@@ -606,6 +581,8 @@ fn prepare_with(
         .collect();
     let (answer_deletions, retentions) =
         plan_answers(&current.document, &associations, &selected_indices);
+    let cleanup_limitations =
+        selected_cleanup_limitations(&current.document, &associations, &selected_indices);
     let mut plan = RemovePlan {
         current,
         directory,
@@ -617,28 +594,48 @@ fn prepare_with(
         retentions,
         expected: serde_json::Value::Null,
         candidate: String::new(),
-        inspection: InspectionReport::default(),
+        cleanup_limitations,
     };
     plan.expected = expected_document(&plan).map_err(|error| candidate_failure(&plan, error))?;
     plan.candidate = layer_manifest::edit::remove_dependencies(&plan)
         .map_err(|error| candidate_failure(&plan, error))?;
-    budget
-        .inspect(
-            &plan.current.path,
-            InspectionPhase::Remaining,
-            &plan.expected,
-            true,
-        )
-        .map_err(|error| {
-            prerequisite(
-                Some(plan.directory.clone()),
-                plan.discoveries.clone(),
-                SourceOrigin::Current,
-                DependencyError::Schema(error),
-            )
-        })?;
-    plan.inspection = budget.finish();
     Ok(plan)
+}
+
+fn selected_cleanup_limitations(
+    document: &serde_json::Value,
+    associations: &AssociationObservation,
+    selected: &HashSet<usize>,
+) -> Vec<SelectedCleanupLimitation> {
+    let Some(groups) = document
+        .get("answers")
+        .and_then(serde_json::Value::as_object)
+    else {
+        return Vec::new();
+    };
+    let unknown_survivor_indices: Vec<_> = associations
+        .occurrences
+        .iter()
+        .filter(|entry| entry.key.is_none() && !selected.contains(&entry.index))
+        .map(|entry| entry.index)
+        .collect();
+    if unknown_survivor_indices.is_empty() {
+        return Vec::new();
+    }
+    groups
+        .keys()
+        .filter_map(|key| {
+            let (canonical, owners) = associations.owners.get_key_value(key.as_str())?;
+            if owners.is_empty() || owners.iter().any(|owner| !selected.contains(&owner.index)) {
+                return None;
+            }
+            Some(SelectedCleanupLimitation {
+                key: canonical.clone(),
+                selected_owner_indices: owners.iter().map(|owner| owner.index).collect(),
+                unknown_survivor_indices: unknown_survivor_indices.clone(),
+            })
+        })
+        .collect()
 }
 
 fn candidate_failure(plan: &RemovePlan, error: layer_manifest::edit::EditError) -> RemoveFailure {
@@ -767,7 +764,11 @@ pub(crate) fn expected_document(
         return Err(refusal());
     }
     let (deletions, retentions) = plan_answers(&plan.current.document, &associations, &indices);
-    if deletions != plan.answer_deletions || retentions != plan.retentions {
+    if deletions != plan.answer_deletions
+        || retentions != plan.retentions
+        || selected_cleanup_limitations(&plan.current.document, &associations, &indices)
+            != plan.cleanup_limitations
+    {
         return Err(refusal());
     }
     let mut expected = plan.current.document.clone();
@@ -885,7 +886,7 @@ mod tests {
         let plan = prepare_with(
             root.path(),
             &requests(&["../missing", r"C:\foreign", "../missing", "@team/ui@1.2.3"]),
-            |_, _, _, _, _| panic!("no path interpretation/canonicalization/discovery/read"),
+            |_, _, _, _| panic!("no path interpretation/canonicalization/discovery/read"),
         )
         .unwrap();
         assert_eq!(
@@ -919,7 +920,7 @@ mod tests {
         let failure = prepare_with(
             root.path(),
             &requests(&["./first", "pub", "shared"]),
-            |_, reference, _, _, _| {
+            |_, reference, _, _| {
                 visited.push(reference.to_owned());
                 if reference == "./first" {
                     Err(DependencyError::NotDirectory {
@@ -951,7 +952,7 @@ mod tests {
             r#"{"name":"app","dependencies":["./source"]}"#,
         )
         .unwrap();
-        let failure = prepare_with(root.path(), &requests(&["name"]), |_, _, _, _, _| {
+        let failure = prepare_with(root.path(), &requests(&["name"]), |_, _, _, _| {
             Err(DependencyError::LayerManifest(Arc::new(
                 LayerManifestError::Metadata {
                     path: "source/layer.json".into(),
@@ -1000,7 +1001,7 @@ mod tests {
         let failure = prepare_with(
             root.path(),
             &requests(&["unknown"]),
-            |base, reference, _, _, _| {
+            |base, reference, _, _| {
                 Err(DependencyError::Io {
                     action: "read source identity",
                     path: base.join(reference),

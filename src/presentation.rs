@@ -164,7 +164,19 @@ impl Presentation {
         output
     }
 
+    #[cfg(test)]
     pub fn remove_completion(self, plan: &hydragen::removal::RemovePlan) -> String {
+        self.remove_completion_in(
+            plan,
+            &crate::diagnostic_paths::PathContext::selected(&plan.current().path),
+        )
+    }
+
+    pub(crate) fn remove_completion_in(
+        self,
+        plan: &hydragen::removal::RemovePlan,
+        paths: &crate::diagnostic_paths::PathContext,
+    ) -> String {
         use hydragen::diagnostic_text::display;
         let labels: Vec<String> = plan
             .selected()
@@ -174,7 +186,11 @@ impl Presentation {
         let destination = match plan.destination() {
             hydragen::removal::RemovalDestination::Name(name) => display(name).to_string(),
             hydragen::removal::RemovalDestination::LayerManifest(path) => {
-                format!("layer manifest '{}'", display(path.display()))
+                format!(
+                    "layer manifest '{}'",
+                    crate::diagnostic_paths::PathContext::selected(path)
+                        .path(path, crate::diagnostic_paths::PathRole::FileSystem)
+                )
             }
         };
         let green = self.style().green();
@@ -183,29 +199,42 @@ impl Presentation {
         } else {
             "Removed "
         };
-        if let [label] = labels.as_slice() {
-            return format!(
+        let mut output = if let [label] = labels.as_slice() {
+            format!(
                 "{}{}{}{}{}\n",
                 green.apply_to(prefix),
                 green.clone().bold().apply_to(label),
                 green.apply_to(" from "),
                 green.clone().bold().apply_to(destination),
                 green.apply_to(".")
+            )
+        } else {
+            let mut output = format!(
+                "{}{}{}\n\n{}{}",
+                green.apply_to(format!("{prefix}layers from ")),
+                green.clone().bold().apply_to(destination),
+                green.apply_to("."),
+                crate::help::diagnostic_counted_label("Removed", labels.len(), self.decorated),
+                crate::help::diagnostic_label(":", self.decorated)
             );
+            for label in labels {
+                output.push_str("\n  ");
+                output.push_str(&label);
+            }
+            output.push('\n');
+            output
+        };
+        if matches!(
+            plan.destination(),
+            hydragen::removal::RemovalDestination::LayerManifest(_)
+        ) && let Some(root) = paths.base_context()
+        {
+            output.push_str(&format!(
+                "\n  {} {}\n",
+                crate::help::diagnostic_label("Layer root:", self.decorated),
+                display(root.display()),
+            ));
         }
-        let mut output = format!(
-            "{}{}{}\n\n{}{}",
-            green.apply_to(format!("{prefix}layers from ")),
-            green.clone().bold().apply_to(destination),
-            green.apply_to("."),
-            crate::help::diagnostic_counted_label("Removed", labels.len(), self.decorated),
-            crate::help::diagnostic_label(":", self.decorated)
-        );
-        for label in labels {
-            output.push_str("\n  ");
-            output.push_str(&label);
-        }
-        output.push('\n');
         output
     }
 
@@ -405,6 +434,60 @@ impl Severity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fallback_completion_context_is_neutral_typed_and_only_added_for_nested_unnamed_layers() {
+        let root = tempfile::tempdir().unwrap();
+        let nested = root.path().join("src");
+        std::fs::create_dir(&nested).unwrap();
+        for name in [serde_json::json!(false), serde_json::json!("app")] {
+            let path = root.path().join("layer.json");
+            std::fs::write(
+                &path,
+                serde_json::json!({
+                    "name": name, "dependencies": ["./absent"]
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let plan =
+                hydragen::removal::prepare_remove(root.path(), &["./absent".into()]).unwrap();
+            for decorated in [false, true] {
+                let presentation = Presentation {
+                    decorated,
+                    basic: false,
+                };
+                let paths = crate::diagnostic_paths::PathContext::new(
+                    plan.current().path.parent(),
+                    Some(&nested),
+                );
+                let output = presentation.remove_completion_in(&plan, &paths);
+                let plain = console::strip_ansi_codes(&output);
+                if name == false {
+                    let shown_root = hydragen::diagnostic_text::display(
+                        plan.current().path.parent().unwrap().display(),
+                    )
+                    .to_string();
+                    let label = crate::help::diagnostic_label("Layer root:", decorated);
+                    assert!(
+                        output.contains(&format!("\n\n  {label} {shown_root}\n")),
+                        "{output:?}"
+                    );
+                    assert_eq!(plain.matches("Layer root:").count(), 1);
+                    assert!(plain.contains("from layer manifest 'layer.json'."));
+                    crate::diagnostic_body::assert_neutral_supporting(&output);
+                    assert!(
+                        !presentation
+                            .remove_completion(&plan)
+                            .contains("Layer root:")
+                    );
+                } else {
+                    assert!(!plain.contains("Layer root:"));
+                    assert!(plain.ends_with("Removed ./absent from app.\n"));
+                }
+            }
+        }
+    }
 
     #[test]
     fn invocation_gap_is_once_across_streams_and_claimed_before_any_failed_attempt() {

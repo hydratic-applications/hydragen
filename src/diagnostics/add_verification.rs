@@ -11,6 +11,7 @@ use hydragen::layer_manifest::MetadataError;
 use hydragen::layer_manifest::{LayerManifestError, schema};
 
 use crate::diagnostic_body::{Diagnostic, SourceGroup, SourceHeading};
+use crate::diagnostic_paths::{PathContext, PathRole};
 
 use super::content::{
     DECLARED_REFERENCE_CORRECTION, known_reference_rule, metadata_diagnostic, schema_details,
@@ -38,14 +39,27 @@ pub(super) fn diagnostic(failure: &AddFailure, invocation: &Path) -> Diagnostic 
             failure.errors.len()
         ))
     };
-    if let Some(base) = &failure.directory
-        && base != invocation
-        && failure.errors.iter().any(needs_base)
+    if failure.errors.iter().any(needs_base)
+        || failure.errors.iter().any(|problem| match &problem.error {
+            DependencyError::LayerManifest(source) => match source.as_ref() {
+                LayerManifestError::Missing { .. } => false,
+                LayerManifestError::Io { path, .. }
+                | LayerManifestError::NotRegular { path }
+                | LayerManifestError::Decode { path, .. }
+                | LayerManifestError::Metadata { path, .. } => failure
+                    .directory
+                    .as_ref()
+                    .is_some_and(|root| path.starts_with(root)),
+            },
+            DependencyError::Io { path, .. } => failure
+                .directory
+                .as_ref()
+                .is_some_and(|root| path.starts_with(root)),
+            DependencyError::CurrentSymlink { .. } | DependencyError::NameConflict { .. } => true,
+            _ => false,
+        })
     {
-        model.details.insert(
-            0,
-            format!("Paths are relative to '{}'.", display(base.display())),
-        );
+        PathContext::new(failure.directory.as_deref(), Some(invocation)).explain(&mut model);
     }
     if !single {
         for problem in &failure.errors {
@@ -174,13 +188,21 @@ fn origin_label(origin: &SourceOrigin, ambiguous: &HashSet<String>) -> SourceHea
 /// Only derive a selected filename from a source spelling when an existing
 /// observation confirms that exact selected path. Never inspect or normalise it.
 fn selected_path(path: &Path, origin: &SourceOrigin, failure: &AddFailure) -> String {
+    let paths = PathContext::new(failure.directory.as_deref(), None);
+    if failure
+        .directory
+        .as_ref()
+        .is_some_and(|root| path.starts_with(root))
+    {
+        return paths.path(path, PathRole::FileSystem);
+    }
     if let Some(reference) = reference(origin)
         && observed_selection(path, failure)
         && let Some(filename) = path.file_name()
     {
         return display(Path::new(reference).join(filename).display()).to_string();
     }
-    display(path.display()).to_string()
+    paths.path(path, PathRole::FileSystem)
 }
 
 fn observed_selection(path: &Path, failure: &AddFailure) -> bool {
@@ -297,7 +319,8 @@ pub(super) fn adapt(
             }) {
                 directory_text(path, origin)
             } else {
-                display(path.display()).to_string()
+                PathContext::new(failure.directory.as_deref(), None)
+                    .path(path, PathRole::FileSystem)
             };
             io_diagnostic(action, &shown, source, false)
         }
@@ -334,7 +357,8 @@ pub(super) fn adapt(
         DependencyError::CurrentSymlink { path } => {
             let mut model = Diagnostic::new(format!(
                 "Cannot edit symlinked current layer manifest '{}'.",
-                display(path.display())
+                PathContext::new(failure.directory.as_deref(), None)
+                    .path(path, PathRole::FileSystem)
             ));
             model.correction = Some("Use a regular layer manifest file instead; the link and its target have not been changed.".into());
             model
@@ -406,9 +430,11 @@ pub(super) fn adapt(
                         SourceOrigin::Existing { .. } => "Existing source path:",
                         SourceOrigin::Argument { .. } => "Earlier source path:",
                     };
-                    model
-                        .details
-                        .field(label, display(path.display()).to_string());
+                    model.details.field(
+                        label,
+                        PathContext::new(failure.directory.as_deref(), None)
+                            .path(path, PathRole::ResolvedIdentity),
+                    );
                 }
                 if let Some(path) = directory {
                     let label = if matches!(origin, SourceOrigin::Existing { .. }) {
@@ -416,9 +442,11 @@ pub(super) fn adapt(
                     } else {
                         "Requested source path:"
                     };
-                    model
-                        .details
-                        .field(label, display(path.display()).to_string());
+                    model.details.field(
+                        label,
+                        PathContext::new(failure.directory.as_deref(), None)
+                            .path(path, PathRole::ResolvedIdentity),
+                    );
                 }
             }
             model.details.push(
@@ -792,7 +820,7 @@ mod tests {
                 // Path's lexical equality recognises a trailing '.', without any
                 // filesystem work. Unknown aliases remain conservatively explicit.
                 assert_eq!(
-                    text.contains("Paths are relative to '/work/app'."),
+                    text.contains("Paths are relative to layer root '/work/app'."),
                     Path::new(invocation) != Path::new("/work/app"),
                     "{text}"
                 );
@@ -846,11 +874,11 @@ mod tests {
                 Some(PathBuf::from("/work/stored")),
                 true,
             ),
-            (existing(0, "shared@1.2.3"), None, false),
+            (existing(0, "shared@1.2.3"), None, true),
             (
                 SourceOrigin::Current,
                 Some(PathBuf::from("/work/app")),
-                false,
+                true,
             ),
         ] {
             let errors = failure(vec![(
@@ -871,7 +899,7 @@ mod tests {
             )]);
             let text = diagnostic(&errors, Path::new("/work/app/nested")).body();
             assert_eq!(
-                text.contains("Paths are relative to '/work/app'."),
+                text.contains("Paths are relative to layer root '/work/app'."),
                 needed,
                 "{text}"
             );
@@ -886,7 +914,10 @@ mod tests {
         let model = diagnostic(&errors, Path::new("/different-invocation"));
         assert_family(&model);
         let text = model.body();
-        assert!(text.contains(&format!("Paths are relative to '{}'.", display(raw))));
+        assert!(text.contains(&format!(
+            "Paths are relative to layer root '{}'.",
+            display(raw)
+        )));
         assert!(!text.contains('\u{202e}'));
         errors.directory = None;
         let text = diagnostic(&errors, Path::new("/different-invocation")).body();
@@ -1118,7 +1149,7 @@ mod tests {
         let model = diagnostic(&failure, &app);
         assert_family(&model);
         let text = model.body();
-        assert!(text.contains(&format!("'{}'", display(selected.display()))));
+        assert!(text.contains("'layer.yaml'"));
         assert!(text.contains("The selected current layer manifest is not a regular file."));
         assert!(!text.contains("symlink"));
         assert!(text.contains("Lower-priority files and parent layers are not fallbacks."));
@@ -1641,12 +1672,12 @@ mod tests {
                         "Conflicting source: {}",
                         origin_label(&previous, &ambiguous_labels(&errors)).plain()
                     )));
-                    if let Some(path) = previous_directory {
-                        assert!(text.contains(&format!("{previous_label}: {}", path.display())));
+                    if previous_directory.is_some() {
+                        assert!(text.contains(&format!("{previous_label}: ../previous/source")));
                     } else {
                         assert!(!text.contains(previous_label));
                     }
-                    assert!(text.contains(&format!("{incoming_label}: /work/requested/source")));
+                    assert!(text.contains(&format!("{incoming_label}: ../requested/source")));
                     assert!(text.contains("unique name, different from the current layer"));
                     assert!(text.contains("existing declarations are not replaced"));
                     assert!(!text.contains("hydragen upgrade"));
@@ -1781,9 +1812,7 @@ mod tests {
             assert_family(&model);
             let text = model.body();
             assert!(text.starts_with(expected), "{text}");
-            assert!(
-                text.contains(&display(selected.canonicalize().unwrap().display()).to_string())
-            );
+            assert!(text.contains("'layer.yaml'"));
             assert!(!text.contains("Dependency checks failed"));
             assert!(!text.contains("Source '../unused'"));
             assert!(!text.contains("hydragen init"));
@@ -1811,7 +1840,7 @@ mod tests {
             text.starts_with("Invalid dependency reference in layer manifest '"),
             "{text}"
         );
-        assert!(text.contains(&display(path.canonicalize().unwrap().display()).to_string()));
+        assert!(text.contains("'layer.yaml'"));
         assert!(text.contains("Field: /dependencies/0"));
         assert!(text.contains("./ or ../"));
         assert!(text.contains("absolute path"));
@@ -1889,7 +1918,7 @@ mod tests {
                 })),
             );
             assert!(
-                text.starts_with("Invalid layer manifest '/work/app/layer.yaml'."),
+                text.starts_with("Invalid layer manifest 'layer.yaml'."),
                 "{field} {value}: {text}"
             );
             assert!(
@@ -1919,7 +1948,7 @@ mod tests {
             })),
         );
         assert!(text.starts_with("Internal layer manifest schema error."));
-        assert!(text.contains("Layer manifest: '/work/app/layer.yaml'"));
+        assert!(text.contains("Layer manifest: 'layer.yaml'"));
         assert!(text.contains(&format!(
             "Field: {}\nConstraint: ({}): {}",
             display(&known.instance_path),
@@ -1963,7 +1992,7 @@ mod tests {
             "Invalid dependency reference in layer manifest '{}'.",
             Path::new("../alias/./dependency").join("layer.yaml").display()
         )));
-        assert!(text.contains("Paths are relative to '/work/app'."));
+        assert!(text.contains("Paths are relative to layer root '/work/app'."));
         assert!(text.contains("Field: /dependencies/12"));
         assert!(text.contains(DECLARED_REFERENCE_CORRECTION));
         assert!(!text.contains("opaque value"));
@@ -2138,10 +2167,7 @@ mod tests {
             assert!(text.contains("Tip: Remove or correct the existing dependency declaration that uses the current layer's reserved name"), "{text}");
             assert!(text.contains(&format!("Existing dependency '{reference}'")));
             assert!(text.contains("Conflicting source: Current layer"));
-            assert!(text.contains(&format!(
-                "Current layer path: {}",
-                display(root.path().canonicalize().unwrap().display())
-            )));
+            assert!(text.contains("Current layer path: ."));
             assert!(!text.contains("Choose a source"));
             assert!(!text.contains("redundant existing dependency declaration"));
             assert_eq!(fs::read_to_string(&path).unwrap(), original);
@@ -2157,10 +2183,10 @@ mod tests {
         ] {
             let previous_path = previous_directory
                 .as_ref()
-                .map(|path| format!("Existing source path: {}", display(path.display())));
+                .map(|_| "Existing source path: ../same".to_string());
             let incoming_path = directory
                 .as_ref()
-                .map(|path| format!("Declared source path: {}", display(path.display())));
+                .map(|_| "Declared source path: ../same".to_string());
             let text = body(
                 existing(1, "shared@1.2.3"),
                 DependencyError::NameConflict {
@@ -2204,8 +2230,18 @@ mod tests {
             ),
         ] {
             assert_ne!(previous, incoming);
-            let previous_text = display(previous.display()).to_string();
-            let incoming_text = display(incoming.display()).to_string();
+            let previous_text = display(
+                Path::new("..")
+                    .join(previous.strip_prefix("/work").unwrap())
+                    .display(),
+            )
+            .to_string();
+            let incoming_text = display(
+                Path::new("..")
+                    .join(incoming.strip_prefix("/work").unwrap())
+                    .display(),
+            )
+            .to_string();
             if previous_text.contains(r"\n") {
                 assert_eq!(
                     previous_text, incoming_text,
@@ -2267,9 +2303,9 @@ mod tests {
                     directory: Some("/work/same".into()),
                 },
             );
-            assert!(text.contains(&format!("{previous_label}: /work/same")));
-            assert!(text.contains(&format!("{incoming_label}: /work/same")));
-            assert_eq!(text.matches("/work/same").count(), 2);
+            assert!(text.contains(&format!("{previous_label}: ../same")));
+            assert!(text.contains(&format!("{incoming_label}: ../same")));
+            assert_eq!(text.matches("../same").count(), 2);
             assert!(!text.contains("Both declarations refer to the same layer directory."));
             assert!(!text.contains("redundant existing dependency declaration"));
         }
@@ -2311,7 +2347,17 @@ mod tests {
         let errors =
             hydragen::dependencies::prepare_add(&linked, &["../dependency".into()]).unwrap_err();
         let text = diagnostic(&errors, &linked).body();
-        assert!(text.contains(&display(linked.join("layer.yaml").display()).to_string()));
+        assert!(text.contains("Cannot edit symlinked current layer manifest 'layer.yaml'."));
+        assert_eq!(
+            errors.directory.as_deref(),
+            Some(linked.canonicalize().unwrap().as_path())
+        );
+        assert!(
+            fs::symlink_metadata(linked.join("layer.yaml"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
         assert!(text.contains("Use a regular layer manifest file instead"));
         assert_eq!(
             fs::read_to_string(app.join("layer.yaml")).unwrap(),

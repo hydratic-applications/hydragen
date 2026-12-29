@@ -129,16 +129,25 @@ useful choice over existing approaches.
    the cause is unknown, and retain useful locations, independent failures, and
    an accurate account of any work already completed.
 
-   Check configuration for problems, but make blocking validation depend on the
-   requested operation. If an operation can be completed safely without the whole
-   layer manifest being valid, warn about the issues and proceed. If it depends on
-   validity that cannot be established, explain why and stop. Developers should
-   not have to repair unrelated configuration before performing a safe change,
+   Make blocking validation depend on the requested operation. If an operation
+   can be completed safely without the whole layer manifest being valid, proceed;
+   warn only about relevant limitations or consequences of that work, not unrelated
+   pre-existing configuration defects. If it depends on validity that cannot be
+   established, explain why and stop. Developers should not have to repair
+   unrelated configuration before performing a safe change,
    especially one that helps repair the configuration itself. Proceeding must not
    silently discard data, guess ambiguous relationships, or imply that the
-   remaining configuration is valid. Warnings should identify useful issue
-   locations and, once a dedicated checking command is available, direct developers
-   to it for a complete report.
+   remaining configuration is valid. Comprehensive diagnosis is separate from
+   routine operations; a dedicated checking command remains future work.
+   Report primary success before relevant post-write warnings, while retaining
+   truthful failures if reporting itself fails.
+
+   Express filesystem locations in the established layer's context: prefer
+   `layer.yaml` or another path relative to that layer's root over repeating its
+   absolute directory. Running from a nested directory does not change that base.
+   Make the base clear when needed, and retain absolute paths where necessary to
+   distinguish an outside location or support recovery. Display must not change
+   stored references, filesystem identity or metadata values.
 
    Introduce guided work with one concise sentence describing the operation,
    such as “Add layer-a to layer-b”, rather than a logo, product/version banner or
@@ -320,7 +329,9 @@ that answers remain compatible when the selected version changes.
 Stopping a declared direct relationship also removes saved answers proven to
 belong only to the relationships being stopped: those choices are not an
 independent store for later reuse. Shared or uncertain ownership requires
-preserving the values and explaining what remains, not guessing what to delete.
+preserving the values, not guessing what to delete. Explain retained data only
+when it represents a demonstrated limitation of cleanup for the selected
+relationships; an unrelated preserved group is not itself a warning.
 This is distinct from deleting source content or reconciling the consumer's
 contributions and workspace; changing the declaration alone does neither.
 
@@ -798,15 +809,28 @@ the new reference-based key, even though the developer was trying to end the rel
 That unexpected validation error made a straightforward removal feel unrelated
 to the task and could force manual edits before the tool would help.
 
-Hydragen's agreed policy is to warn and continue whenever the requested change
-can be established safely without complete validity, preserving unrelated values.
-Only issues that prevent safe interpretation or execution should block it. If
-answer ownership is uncertain, retain those values and explain why cleanup was
-withheld rather than block an otherwise safe declaration removal. In this example,
-removing `../layer-a` should leave the older `layer-a` answer group unchanged with
-an explicit warning, not silently migrate or discard it. This distinction lets
-developers repair configuration while still seeing outstanding problems; successful removal
-does not certify the rest of the layer manifest.
+Hydragen's agreed policy is to continue whenever the requested change can be
+established safely without complete validity, preserving unrelated values.
+Only issues that prevent safe interpretation, selection, preservation or execution
+should block it. This refines the earlier warn-and-proceed direction: warnings
+should explain actual limitations or consequences of the requested work, not turn
+every operation into a report of unrelated configuration problems.
+
+In this example, removing by the uniquely established name should leave the older
+`layer-a` answer group unchanged and simply report `Removed layer-a from layer-b.`
+It should not infer ownership, migrate or discard that group, or warn merely that
+it remains. A known shared answer group still used by a surviving dependency
+likewise needs preservation, not a warning that cleanup was incomplete. Where an
+existing selected canonical group cannot be deleted because a surviving
+declaration's ownership is unknown, explain that specific limitation after success.
+Success does not certify the rest of the layer manifest.
+
+The same task can become noisy if output repeats the layer's absolute directory
+beside `layer.yaml`, again beside its answer location, and again in a completed-work
+sentence before the actual success. Prefer one clear layer context and relevant
+locations, with success primary. For a command run in `layer-b/src`, a displayed
+`layer.yaml` still refers to the layer-b root, not `src`; explain that base when
+needed rather than changing it to match the invocation directory.
 
 ### Intentional local changes and partially shared files
 

@@ -8,6 +8,7 @@ use hydragen::questions::{
 };
 
 use crate::diagnostic_body::{Diagnostic, Row, SourceGroup, SourceHeading};
+use crate::diagnostic_paths::{PathContext, PathRole};
 
 pub(super) fn definition_details(error: &DefinitionError, model: &mut Diagnostic) {
     model.details.rows(vec![
@@ -35,10 +36,11 @@ pub(super) fn definition_details(error: &DefinitionError, model: &mut Diagnostic
     });
 }
 
-pub(super) fn file(error: &AnswerFileError) -> Diagnostic {
+pub(super) fn file_in(error: &AnswerFileError, paths: &PathContext) -> Diagnostic {
     let mut model = match error {
         AnswerFileError::Read { path, source } => {
-            let mut model = super::operations::io_failure("read answer file", path, source);
+            let mut model =
+                super::operations::io_failure_in("read answer file", path, source, paths);
             if source.kind() == std::io::ErrorKind::InvalidData {
                 model.correction = Some("Save the answer file as UTF-8 strict JSON.".into());
             }
@@ -47,7 +49,7 @@ pub(super) fn file(error: &AnswerFileError) -> Diagnostic {
         AnswerFileError::Decode { path, message } => {
             let mut model = Diagnostic::new(format!(
                 "Could not decode strict-JSON answer file '{}'.",
-                display(path.display())
+                paths.path(path, PathRole::FileSystem)
             ));
             model
                 .details
@@ -61,7 +63,7 @@ pub(super) fn file(error: &AnswerFileError) -> Diagnostic {
         AnswerFileError::Shape { path, source } => {
             let mut model = Diagnostic::new(format!(
                 "Invalid answer map in '{}'.",
-                display(path.display())
+                paths.path(path, PathRole::FileSystem)
             ));
             super::content::schema_details(source, &mut model);
             if !matches!(
@@ -71,9 +73,10 @@ pub(super) fn file(error: &AnswerFileError) -> Diagnostic {
                 model.correction = Some("Use a JSON object mapping effective requested answer keys to question/value objects, without an 'answers' wrapper. Local keys use the exact retained dependency path; correct the reported field.".into());
             } else {
                 model.summary = "Internal layer manifest schema error.".into();
-                model
-                    .details
-                    .prepend_field("Answer file:", format!("'{}'", display(path.display())));
+                model.details.prepend_field(
+                    "Answer file:",
+                    format!("'{}'", paths.path(path, PathRole::FileSystem)),
+                );
             }
             model
         }
@@ -113,19 +116,31 @@ pub(super) fn inline(error: &InlineAnswerError) -> Diagnostic {
     model
 }
 
-fn location(location: &AnswerLocation) -> Row {
+fn location(location: &AnswerLocation, paths: &PathContext) -> Row {
     match location {
         AnswerLocation::Saved { path, pointer } => Row::field(
             "Saved answer:",
-            format!("'{}' at {}", display(path.display()), display(pointer)),
+            format!(
+                "'{}' at {}",
+                paths.path(path, PathRole::FileSystem),
+                display(pointer)
+            ),
         ),
         AnswerLocation::File { path, pointer } => Row::field(
             "Answer file:",
-            format!("'{}' at {}", display(path.display()), display(pointer)),
+            format!(
+                "'{}' at {}",
+                paths.path(path, PathRole::FileSystem),
+                display(pointer)
+            ),
         ),
         AnswerLocation::Definition { path, pointer } => Row::field(
             "Question definition:",
-            format!("'{}' at {}", display(path.display()), display(pointer)),
+            format!(
+                "'{}' at {}",
+                paths.path(path, PathRole::FileSystem),
+                display(pointer)
+            ),
         ),
         AnswerLocation::Collected { pointer } => {
             Row::field("Collected answer:", display(pointer).to_string())
@@ -150,7 +165,7 @@ fn identity(issue: &QuestionIssue) -> String {
     }
 }
 
-fn issue(issue: &QuestionIssue, origin: &SuppliedAnswerOrigin) -> Diagnostic {
+fn issue(issue: &QuestionIssue, origin: &SuppliedAnswerOrigin, paths: &PathContext) -> Diagnostic {
     let identity = identity(issue);
     let supplied = match origin {
         SuppliedAnswerOrigin::Inline => "Inline --answers",
@@ -192,7 +207,7 @@ fn issue(issue: &QuestionIssue, origin: &SuppliedAnswerOrigin) -> Diagnostic {
     if let Some(path) = &issue.source_path {
         model.details.field(
             "Source layer manifest:",
-            format!("'{}'", display(path.display())),
+            format!("'{}'", paths.path(path, PathRole::FileSystem)),
         );
     }
     match &issue.error {
@@ -200,7 +215,7 @@ fn issue(issue: &QuestionIssue, origin: &SuppliedAnswerOrigin) -> Diagnostic {
             location: at,
             source,
         } => {
-            model.details.row(location(at));
+            model.details.row(location(at, paths));
             match source {
                 AnswerValidationError::RequiredEmpty(violation) => {
                     super::content::constraint_details(violation, &violation.message, &mut model);
@@ -250,15 +265,15 @@ fn issue(issue: &QuestionIssue, origin: &SuppliedAnswerOrigin) -> Diagnostic {
         QuestionError::Conflict { saved, supplied } => {
             model
                 .details
-                .rows(vec![location(saved), location(supplied)]);
+                .rows(vec![location(saved, paths), location(supplied, paths)]);
             model.correction = Some("Supply the recorded value or omit that supplied entry; add does not replace saved answers.".into());
         }
         QuestionError::UnknownAnswerKey { location: at } => {
-            model.details.row(location(at));
+            model.details.row(location(at, paths));
             model.correction = Some("Use the exact retained dependency path for a requested local source, or remove this supplied group. Only effective explicitly requested answer keys accept supplied answers; alias arguments do not change a saved key.".into());
         }
         QuestionError::UnknownQuestion { location: at } => {
-            model.details.row(location(at));
+            model.details.row(location(at, paths));
             model.correction = Some("Remove or correct this supplied key using the requested source's declared question identifiers.".into());
         }
         QuestionError::Missing => {
@@ -270,7 +285,7 @@ fn issue(issue: &QuestionIssue, origin: &SuppliedAnswerOrigin) -> Diagnostic {
                 };
                 model
                     .details
-                    .row(location(&AnswerLocation::Inline { pointer }));
+                    .row(location(&AnswerLocation::Inline { pointer }, paths));
             }
             model.correction = Some(match origin {
                 SuppliedAnswerOrigin::File(_) => "Complete the strict-JSON map supplied with --answers VALUE. File input never falls back to questions; saved valid answers are reused.",
@@ -289,23 +304,37 @@ fn issue(issue: &QuestionIssue, origin: &SuppliedAnswerOrigin) -> Diagnostic {
     model
 }
 
+#[cfg(test)]
 pub(super) fn failure(failure: &QuestionFailure) -> Diagnostic {
-    input_failure(failure, &SuppliedAnswerOrigin::Collected)
+    failure_in(failure, &PathContext::default())
 }
 
+pub(super) fn failure_in(failure: &QuestionFailure, paths: &PathContext) -> Diagnostic {
+    input_failure_in(failure, &SuppliedAnswerOrigin::Collected, paths)
+}
+
+#[cfg(test)]
 pub(super) fn input_failure(
     failure: &QuestionFailure,
     origin: &SuppliedAnswerOrigin,
 ) -> Diagnostic {
+    input_failure_in(failure, origin, &PathContext::default())
+}
+
+pub(super) fn input_failure_in(
+    failure: &QuestionFailure,
+    origin: &SuppliedAnswerOrigin,
+    paths: &PathContext,
+) -> Diagnostic {
     let mut model = if let [problem] = failure.issues.as_slice() {
-        issue(problem, origin)
+        issue(problem, origin, paths)
     } else {
         let mut model = Diagnostic::new(format!(
             "Dependency checks failed ({} errors).",
             failure.issues.len()
         ));
         for problem in &failure.issues {
-            let content = issue(problem, origin);
+            let content = issue(problem, origin, paths);
             model.groups.push(SourceGroup {
                 label: SourceHeading::new("Source", Some(identity(problem))),
                 summary: content.summary,

@@ -116,7 +116,7 @@ fn prompt_free_plain_and_styled_remove_results_errors_and_help_at_review_widths(
 }
 
 #[test]
-fn retained_legacy_answers_warn_after_removal_with_neutral_labels_and_no_tip() {
+fn retained_legacy_answers_are_silent_with_only_the_named_result() {
     let root = tempfile::tempdir().unwrap();
     let app = root.path().join("layer-b");
     fs::create_dir(&app).unwrap();
@@ -146,35 +146,115 @@ fn retained_legacy_answers_warn_after_removal_with_neutral_labels_and_no_tip() {
             output.evidence(&format!("remove-orphan-{width}-{environment:?}"));
             assert_eq!(output.status.exit_code(), 0);
             let plain = output.plain();
-            assert!(
-                plain.contains("saved answers were left unchanged"),
-                "{plain:?}"
-            );
-            assert!(plain.contains("/answers/layer-a"));
-            assert!(plain.contains("Removal completed"));
-            assert!(plain.contains("Removed layer-a from layer-b."));
-            assert!(!plain.contains("No files were changed."));
-            assert!(plain.find("Warning:").unwrap() < plain.find("Removed layer-a").unwrap());
-            assert!(!plain.contains("\n\n✓ Removed"));
-            assert!(!plain.contains("Tip:"));
-            if decorated {
-                for label in ["Layer manifest:", "Retained:", "Remaining issue:"] {
-                    assert!(
-                        output
-                            .raw
-                            .contains(&format!("\x1b[1m\x1b[36m{label}\x1b[0m ")),
-                        "{:?}",
-                        output.raw
-                    );
-                }
+            let gap = if environment.iter().any(|(name, _)| *name == "CI") {
+                ""
             } else {
-                assert!(!output.raw.contains('\x1b'), "{:?}", output.raw);
-            }
+                "\n"
+            };
+            assert_eq!(
+                plain,
+                format!(
+                    "{gap}{}Removed layer-a from layer-b.\n",
+                    if decorated { "✓ " } else { "" }
+                )
+            );
+            assert_eq!(output.raw.contains('\x1b'), decorated);
             no_session(&plain);
             let value: serde_json::Value =
                 serde_saphyr::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
             assert!(value.get("dependencies").is_none());
             assert_eq!(value["answers"]["layer-a"]["variant"], "primary");
+        }
+    }
+}
+
+#[test]
+fn relevant_cleanup_warning_follows_primary_result_and_other_preservation_is_quiet() {
+    use serde_json::json;
+    let root = tempfile::tempdir().unwrap();
+    for width in [40, 80] {
+        for (environment, decorated) in [(vec![], true), (vec![("NO_COLOR", "1")], false)] {
+            for (document, selection, warns) in [
+                (
+                    json!({"name":"app","dependencies":["./absent",false],"answers":{"./absent":{"q":"private-payload"}}}),
+                    "./absent",
+                    true,
+                ),
+                (
+                    json!({"name":"app","dependencies":["./absent",false],"answers":{"legacy":{"q":"private-payload"}}}),
+                    "./absent",
+                    false,
+                ),
+                (
+                    json!({"name":"app","dependencies":["./absent"],"answers":["private-payload"]}),
+                    "./absent",
+                    false,
+                ),
+                (
+                    json!({"name":"app","dependencies":["pub@1.0.0","pub@2.0.0"],"answers":{"pub":{"q":"private-payload"}}}),
+                    "pub@1.0.0",
+                    false,
+                ),
+                (
+                    json!({"name":"app","author":42,"dependencies":["./absent"],"questions":{"q":{"$ref":"https://example.invalid/private-payload"}}}),
+                    "./absent",
+                    false,
+                ),
+            ] {
+                fs::write(root.path().join("layer.json"), document.to_string()).unwrap();
+                let output = run(
+                    root.path(),
+                    &["remove", selection],
+                    Settings {
+                        width,
+                        environment: &environment,
+                        ..Settings::default()
+                    },
+                );
+                let plain = output.plain();
+                assert_eq!(output.status.exit_code(), 0, "{plain}");
+                assert!(plain.starts_with("\n"), "{plain:?}");
+                assert!(!plain.starts_with("\n\n"), "{plain:?}");
+                assert_eq!(plain.contains("Warning:"), warns, "{plain}");
+                if warns {
+                    assert!(
+                        plain.find("Removed ./absent from app.").unwrap()
+                            < plain.find("Warning:").unwrap(),
+                        "{plain}"
+                    );
+                    assert!(plain.contains("Removal completed; unresolved surviving ownership"));
+                    assert!(plain.contains("/answers/.~1absent"));
+                    assert_eq!(plain.matches("layer.json").count(), 1);
+                    assert!(
+                        !plain.contains("/dependencies/1"),
+                        "original indices are not post-write locations"
+                    );
+                    if decorated {
+                        for label in ["Layer manifest:", "Retained answer group:"] {
+                            assert!(
+                                output
+                                    .raw
+                                    .contains(&diagnostic_style_support::authored_label(label)),
+                                "{:?}",
+                                output.raw
+                            );
+                        }
+                    }
+                }
+                assert!(!plain.contains("private-payload"));
+                assert!(!plain.contains("not fully checked"));
+                assert_eq!(output.raw.contains('\x1b'), decorated);
+                no_session(&plain);
+                let saved: serde_json::Value =
+                    serde_json::from_slice(&fs::read(root.path().join("layer.json")).unwrap())
+                        .unwrap();
+                if let Some(answers) = document.get("answers") {
+                    assert_eq!(&saved["answers"], answers);
+                }
+                if let Some(questions) = document.get("questions") {
+                    assert_eq!(&saved["questions"], questions);
+                }
+            }
         }
     }
 }

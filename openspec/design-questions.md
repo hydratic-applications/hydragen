@@ -109,25 +109,45 @@ design everything upfront.
       initial always-prompt-free rule and is not implemented. See the
       [route decision](changes/guide-dependency-removal/design.md#select-the-route-before-project-access)
       and [selection design](changes/guide-dependency-removal/design.md#make-selection-deliberate-and-native).
-     - **Agreed operation-specific validation policy:** Check
-      configuration, but warn and continue when the requested operation can be
-      completed safely without full validity; error and stop when its required
-      facts cannot be established. Do not silently discard data or guess ambiguous
-      answer ownership. Once a checking command exists, warnings should direct
-      developers to it; its name and interface remain undecided. This supersedes
-      blanket full-validity gating as a product rule, not the schema's definition
-       of valid content. The bounded remove contract uses all-occurrence exact
-       selection, conservative retention of legacy/shared/opaque/uncertain answers,
-       a complete name universe for name lookup, exact decoded preservation proof
-       and explicit post-success warnings. Generic strict loading, validation,
-       encoding, add and init remain unchanged; this is not implementation across
-       all operations. The implementation and CLI integration passed full stable
-       and Rust 1.89.0 suites; see the
-       [verification evidence and limits](changes/validate-removal-prerequisites/verification.md)
-       and the
+     - **Agreed operation-specific validation policy:** Continue when the requested
+       operation can be completed safely without full validity; error and stop when
+       its required facts cannot be established. Do not silently discard data or
+       guess ambiguous answer ownership. The approved reporting refinement below
+       limits warnings to relevant operation limitations/consequences, not every
+       remaining defect. Once a checking command exists, relevant warnings should
+       direct developers to it; its name and interface remain undecided. This
+       supersedes blanket full-validity gating as a product rule, not the schema's
+       definition of valid content. The implemented bounded remove contract uses
+       all-occurrence exact selection, conservative retention of
+       legacy/shared/opaque/uncertain answers, a complete name universe for name
+       lookup and exact decoded preservation proof. Its broad warning/inspection
+       policy is superseded by the implemented reporting refinement below. Generic
+       strict loading, validation, encoding, add and init remain unchanged; this is not
+       implementation across all operations. The earlier implementation and CLI
+       integration passed full stable and Rust 1.89.0 suites; see the
+       [verification evidence and limits](changes/validate-removal-prerequisites/verification.md),
        [removal prerequisite decision](changes/validate-removal-prerequisites/design.md),
-      [product scenario](../FOUNDATIONS.md#repairing-configuration-without-unrelated-blockers)
-      and [guided-removal design boundary](changes/guide-dependency-removal/design.md#respect-the-operation-specific-validation-policy).
+       [product scenario](../FOUNDATIONS.md#repairing-configuration-without-unrelated-blockers)
+       and [guided-removal design boundary](changes/guide-dependency-removal/design.md#respect-the-operation-specific-validation-policy).
+     - **Implemented operation-focused diagnostic refinement:**
+       All CLI commands default filesystem path display to the established layer
+       root, not a nested invocation or an absolute self path. Keep unchanged
+       references distinct from displayed paths and metadata, with meaningful
+       outside/base/absolute recovery context. Report primary success before
+       relevant post-write warnings; preserve streams, exits, best-effort
+       diagnostics and already-written failure states. Unmatched legacy groups,
+       known surviving shared ownership and opaque answers alone are silent;
+       warn only for demonstrated selected-cleanup limitations. Stop removal's
+       broad warning-only content/own-question audits, not required schema setup,
+       selection, ownership or exact preservation checks. This supersedes broad
+       remaining-finding/retention reporting and advisory inspection in the
+       implemented prerequisite increment, not its historical verification or
+        schema authority. See the
+        [shared decisions and relevance matrix](changes/focus-operation-diagnostics/design.md#decisions)
+        and [verification evidence and limits](changes/focus-operation-diagnostics/verification.md).
+       No checking command is implemented or named. The separate guided-removal
+       proposal has been reconciled with this reporting baseline but remains
+       unimplemented; its picker and interaction decisions are unchanged.
 3. **Files and tool dependency.** Are shared files committed into a consumer's
    repository, or created or linked by Hydragen when needed? What project layout
    does this require? Can collaborators and continuous integration (CI) build,

@@ -357,10 +357,11 @@ hydragen remove ../shared-config @team/rules@1.2.0
 Remove never prompts or asks for confirmation. It deletes selected declarations.
 Whole saved answer groups are deleted only when all their possible owners are
 proven selected.
-Legacy or uncertain answers stay unchanged, with an explicit warning after success.
-For example, removing `../layer-a` retains an unmatched old `answers.layer-a`
-group rather than guessing that it belongs to that path. Re-adding does not
-restore deleted answers.
+Legacy or uncertain answers stay unchanged. For example, removing `../layer-a`
+silently retains an unmatched old `answers.layer-a` group rather than guessing
+that it belongs to that path. Success comes before relevant post-write warnings;
+preserved data alone does not warrant a warning. Re-adding does not restore
+deleted answers.
 Source directories, project and workspace files, and contributions are untouched;
 removal does not check whether contributions still work without the dependency.
 
@@ -378,7 +379,7 @@ is ambiguous, use exact stored references instead. Identical references form one
 selection; different references sharing a name remain ambiguous. Any unsafe or
 unknown selection rejects the whole batch without changing declarations, answers
 or formatting. Unrelated metadata or question problems do not block a safely
-proven removal; success warns about remaining issues rather than certifying validity.
+proven removal. Success does not certify remaining configuration.
 Repeated selections within one invocation are removed once.
 
 Like add, remove uses the nearest enclosing layer manifest. If that file cannot
@@ -386,6 +387,9 @@ be safely read or interpreted, it does not try another filename or an ancestor
 layer. See the [answer cleanup reference](docs/layer-questions.md#removing-a-dependency-and-its-answers)
 for detailed cleanup and retention rules. Results use the destination's valid
 name, or its actual selected layer manifest path when no valid name is available.
+Diagnostic filesystem paths default to the selected layer's root, not a nested
+invocation directory, with base context or necessary absolute recovery paths
+where needed. Stored references remain unchanged.
 
 ## Output and automation
 
@@ -431,9 +435,9 @@ name. Unscoped names and scopes cannot start with `.` or `_`; the name after a
 scope can. Whitespace, uppercase, and other characters are rejected, never silently
 rewritten. These rules apply to init name flags, guided Name input, completed
 directory-derived suggestions, and strict layer manifest loading. Remove can
-preserve an invalid destination name with a warning; it does not make that name
-valid. Existing invalid names need deliberate correction. A layer's declared name
-is separate from its directory name and the fixed layer manifest filename.
+preserve an invalid destination name without an unrelated warning; it does not
+make that name valid. Existing invalid names need deliberate correction. A layer's
+declared name is separate from its directory name and the fixed layer manifest filename.
 
 Author accepts an object with a required non-blank `name` and optional `email` and
 `url`, or a non-blank string, including npm shorthand. When author is supplied,
@@ -502,7 +506,8 @@ Add and remove update only the selected current layer manifest, which must be a
 regular file, not a symlink. Dependency and answer-input files are read only.
 Failed prerequisites or preservation checks, cancellation, help and version leave
 files untouched. Add still requires full validity; remove can preserve unrelated
-invalid values while warning about them.
+invalid values without reporting unrelated configuration findings. It still
+requires safe selection, answer ownership and exact preservation.
 Updates use a hidden staging file beside the layer manifest and atomic replacement,
 preserving file permissions. Handled failures before replacement leave the original
 intact; cleanup failures identify any staging file left behind. Replacement changes

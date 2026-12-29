@@ -10,6 +10,15 @@ before an operation runs; operational failures concern accepted commands, such a
 loading or writing a layer manifest. Both use shared compact composition. Guided
 field rejection and cancellation retain cliclack interaction, not compact layout.
 
+## Operation-focused reporting
+
+The repository implementation uses shared layer-context paths, operation-relevant
+warnings and primary completion before relevant post-write warnings. The
+[`focus-operation-diagnostics` design](../openspec/changes/focus-operation-diagnostics/design.md)
+records the rationale and the earlier policy it supersedes. These reporting rules
+do not change schema validity, strict add/init acceptance, streams or failure-state
+guarantees, and success is not a whole-configuration validity certificate.
+
 ## Compact status meanings
 
 - **Success — green `✓`:** An affirmative completion, such as adding a dependency.
@@ -28,7 +37,8 @@ updates use success styling. A semantic repeat is not a no-op if canonical
 formatting changed the layer manifest. Successful removal uses success styling:
 every successful invocation removes at least one selected declaration group.
 Answer members are deleted only with proven all-selected ownership; uncertain
-data remains with explicit warnings after replacement. Only the compact headline uses the status colour,
+data remains unchanged. Warn only for a demonstrated selected-cleanup limitation,
+not retention alone. Only the compact headline uses the status colour,
 including single-result name emphasis. Compact result section labels (`Added`,
 `Already present`, `Removed` and recorded-answer headings) use help's neutral
 bold-cyan style, with their existing dim counts. Items remain normal foreground.
@@ -197,10 +207,22 @@ already explains the search without identifying a file to fix.
 Prefer original supplied or stored references when they identify sources clearly;
 keep paths to invalid, unreadable or conflicting files. Relative dependency paths
 resolve from the declaring layer manifest's directory, not the invocation
-directory. Show `Paths are relative to '<base>'.` only when the base is not already
-evident or known to equal invocation. Use available context, never extra filesystem
-work for formatting; unknown alias identity calls for conservative base context,
-not assumed equality.
+directory. Diagnostic filesystem paths in an established layer context default to
+paths relative to that layer's root: `layer.yaml` for its selected layer manifest,
+not its absolute path. Init uses its established target directory. A command run
+in `layer-b/src` does not make `src` the base for `layer.yaml` or `../layer-a`.
+State the layer-root/base context once when needed to interpret those locations;
+do not repeat the absolute root beside each row.
+
+Use a meaningful relative spelling for an outside path only when native path
+components and existing base/identity facts support it. Keep absolute paths where
+different volumes/roots, alias uncertainty or real-path recovery require them.
+Before a root is established, retain honest supplied/known context. Do not add
+filesystem/canonicalization/network work for display, cancel symlink-sensitive
+components blindly, strip string prefixes, or rewrite opaque causes.
+Share typed base/path-role facts across commands instead of remove-only formatting.
+Stored/supplied references and answer keys retain their exact spelling even when
+absolute; metadata URLs, schema data and answer payloads are not filesystem paths.
 
 Reference spelling is not identity: different paths can resolve to one directory.
 For two existing declarations with known equal identities, retain both labels and
@@ -258,8 +280,8 @@ lookup is blocked by an unavailable local identity, offer the exact-reference
 route rather than requiring source repair or initialisation just to remove it.
 Only content issues that prevent safe interpretation, selection, preservation or
 execution block remove. Unrelated metadata/questions and invalid answer
-associations can remain with warnings. Do not recommend automatic migration or
-orphan sweeping: legacy, opaque, shared and uncertain answer data are retained
+associations can remain unchanged without unrelated warnings. Do not recommend
+automatic migration or orphan sweeping: legacy, opaque, shared and uncertain answer data are retained
 unless whole-member deletion is proven safe.
 
 Unknown/ambiguous selections fail the whole batch without changes, including
@@ -291,20 +313,43 @@ Review adjacent warnings for consistent terms, labels and safe display. Retain
 stderr and deduplication for discovery warnings before dependent failures; do not
 add parser help, branding or a new success style.
 
-Removal's retained-data, remaining-configuration and inspection-limit warnings
-are different: deliver them only after actual replacement, before normal
-completion. Each independently states that removal completed, identifies the
-layer manifest and useful member/container location, and explains what remains or
-was not fully checked. Retention reasons remain relevant even if removal resolved
-a shared-key collision. Use safe typed reasons, never saved answer payloads,
-nested payload-bearing validator messages or schema/enum fragments. Bounded or
-incomplete inspection must be explicit and must not limit necessary safety checks.
-Intentional name-only source scope is not curtailed intended inspection: not
-compiling dynamic source questions alone must not trigger a warning or imply a
-known defect. An otherwise valid named source with questions gets normal
-completion without a scope-only warning, but no full-source certification.
-Do not suggest an unimplemented checking command or certify remaining validity.
-Failed preparation or replacement must not emit queued completed-retention warnings.
+### Relevant operation warnings
+
+All commands warn about actual limitations or consequences of the requested work,
+not unrelated pre-existing configuration defects or an unrequested audit's limits.
+No warning is required merely because some data was preserved:
+
+- An unmatched legacy answer group has no proven selected owner: preserve silently.
+  The name-selected legacy example reports only `Removed layer-a from layer-b.`
+- A shared group with a known surviving owner remains associated with that declaration:
+  preserve silently, not as incomplete cleanup or a warning about a resolved collision.
+- An unknown surviving declaration warrants a cleanup warning only when an existing
+  object member at a schema-derived selected key has a proven selected owner, no
+  known surviving owner, and that uncertainty prevents otherwise permitted deletion.
+  Identify the member and uncertainty; do not claim exclusive selected ownership.
+- Opaque answers alone cannot establish a selected group or ownership: preserve
+  silently, without claiming that selected answers remain.
+- Unrelated metadata, source/destination questions, association defects and
+  unrequested inspection limits are not operation warnings. Removal does not run
+  broad content/own-question audits just to populate them.
+
+Keep required schema setup, guarded decoding, classification, name projection,
+ownership, representability and exact preservation proof; required checks finish
+or block. Shared validity rules and strict callers do not change. Duplicate
+discovery and post-create duplicate-check limitations remain relevant because
+they affect actual selection or the creation consequence.
+
+After successful mutation, attempt primary completion write/flush first, then
+relevant post-write warnings on stderr. Keep pre-use selection warnings before
+dependent failures. Program order is not guaranteed receipt order across streams.
+Each post-write warning remains independently truthful about completion and the
+specific limitation, without repeating the success paragraph or path on every row.
+Use safe typed reasons/locations, never saved payloads, nested validator messages
+or schema/enum fragments. Bound relevant notices to 32 invocation-wide and describe
+omitted relevant consequences, not “remaining configuration not fully checked.”
+Do not advertise an unimplemented checking command or certify remaining validity.
+Failed preparation, replacement or fallible completion reporting suppresses queued
+routine post-write warnings; completion failure still reports already-updated state.
 
 ## Mutation and reporting state
 
@@ -447,6 +492,9 @@ fallbacks use shared composition, not framework debug field names as the interfa
 When adding an error or known variant:
 
 - Supply a concrete typed problem, affected source/file/field and relevant base.
+- Use shared layer-root-relative path context when established; keep references,
+  identity and metadata distinct. For warnings, identify the actual operation
+  limitation/consequence rather than treating all retained data as noteworthy.
 - Preserve useful causes and provide cause-specific recovery when it helps.
 - Does each stated cause or rule apply to this actual input, and does the next
   action address it? Omit unrelated constraints, retain independent known failures,

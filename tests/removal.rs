@@ -442,7 +442,7 @@ fn canonical_removal_has_independent_native_output_expectations() {
 }
 
 #[test]
-fn own_invalid_question_definitions_are_preserved_with_typed_inspection_findings() {
+fn own_invalid_question_definitions_are_preserved_without_advisory_audits() {
     let root = tempfile::tempdir().unwrap();
     write_json(
         root.path(),
@@ -452,15 +452,73 @@ fn own_invalid_question_definitions_are_preserved_with_typed_inspection_findings
         }),
     );
     let plan = prepare_remove(root.path(), &requests(&["./missing"])).unwrap();
-    assert!(!plan.inspection().is_complete());
-    assert!(plan.inspection().findings.iter().any(|finding| matches!(
-        finding.reason,
-        layer_manifest::schema::FindingReason::QuestionDefinition
-    )));
+    assert!(plan.cleanup_limitations().is_empty());
     apply_remove(&plan).unwrap();
     assert_eq!(
         serde_json::from_slice::<Value>(&fs::read(root.path().join("layer.json")).unwrap())
             .unwrap(),
         json!({"name":"app","questions":{"invalid":{"type":"not-a-type"}}})
     );
+}
+
+#[test]
+fn selected_cleanup_limitations_and_invalid_survivors_roundtrip_in_every_format() {
+    for (format, text) in [
+        (
+            Format::Yaml,
+            "dependencies: ['./gone', 'bad']\nanswers: {'./gone': false, legacy: 7}\nquestions: {invalid: {type: not-a-type}}\n",
+        ),
+        (
+            Format::Yml,
+            "dependencies: ['./gone', 'bad']\nanswers: {'./gone': false, legacy: 7}\nquestions: {invalid: {type: not-a-type}}\n",
+        ),
+        (
+            Format::Toml,
+            "dependencies=['./gone','bad']\nanswers={'./gone'=false,legacy=7}\nquestions.invalid.type='not-a-type'\n",
+        ),
+        (
+            Format::Json,
+            r#"{"dependencies":["./gone","bad"],"answers":{"./gone":false,"legacy":7},"questions":{"invalid":{"type":"not-a-type"}}}"#,
+        ),
+        (
+            Format::Jsonc,
+            r#"{"dependencies":["./gone","bad"],"answers":{"./gone":false,"legacy":7},"questions":{"invalid":{"type":"not-a-type"}},/* discard */}"#,
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(format.filename());
+        fs::write(&path, text).unwrap();
+        let plan = prepare_remove(root.path(), &requests(&["./gone"])).unwrap();
+        assert_eq!(plan.cleanup_limitations().len(), 1);
+        let fact = &plan.cleanup_limitations()[0];
+        assert_eq!(fact.key.as_str(), "./gone");
+        assert_eq!(fact.selected_owner_indices, [0]);
+        assert_eq!(fact.unknown_survivor_indices, [1]);
+        assert!(plan.answer_deletions().is_empty());
+        let outcome = apply_remove(&plan).unwrap();
+        assert_eq!(
+            outcome.plan().cleanup_limitations(),
+            plan.cleanup_limitations()
+        );
+        // Decode the written native output independently, without imposing the
+        // strict full-document validity gate on deliberately retained defects.
+        let text = fs::read_to_string(&path).unwrap();
+        let actual: Value = match format {
+            Format::Yaml | Format::Yml => serde_saphyr::from_str(&text).unwrap(),
+            Format::Toml => {
+                serde_json::to_value(toml::from_str::<toml::Table>(&text).unwrap()).unwrap()
+            }
+            // Canonical JSONC output is the pretty JSON subset.
+            Format::Json | Format::Jsonc => serde_json::from_str(&text).unwrap(),
+        };
+        assert_eq!(
+            actual,
+            json!({
+                "dependencies":["bad"], "answers":{"./gone":false,"legacy":7},
+                "questions":{"invalid":{"type":"not-a-type"}}
+            }),
+            "{format}"
+        );
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+    }
 }

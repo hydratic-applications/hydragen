@@ -4,9 +4,9 @@
 
 The CLI MUST provide `hydragen remove [<layer> ...]`, removing only selected
 direct declaration occurrences and safely owned saved answer members according
-to the ownership requirement. It MUST preserve uncertain/unrelated data with
-explicit outcome reporting rather than guess ownership. Explicit selections
-MUST execute without prompts or confirmation. No selections MUST use
+to the ownership requirement. It MUST preserve uncertain/unrelated data rather
+than guess ownership, reporting only operation-relevant limitations/consequences.
+Explicit selections MUST execute without prompts or confirmation. No selections MUST use
 `guided-dependency-removal` when interaction is eligible; otherwise they MUST
 return a missing-selection usage error before project access.
 
@@ -64,38 +64,60 @@ presentation and single-result name emphasis when eligible, and equivalent plain
 wording without icons or ANSI otherwise. The empty-list
 outcome MUST follow guided-dependency-removal's informational no-op policy.
 Destination MUST be its schema-valid name if available, otherwise its actual
-selected layer manifest path, without an invented replacement name.
+selected layer manifest path displayed through shared layer-context rules,
+without an invented replacement name.
 
-After actual successful replacement, removal MUST attempt best-effort stderr
-warnings for retained data, remaining destination/read-source findings and
-genuinely curtailed intended inspection before normal completion. Every such
-warning MUST independently state completed removal and the relevant unchanged,
-remaining or not-fully-checked fact, without depending on stream order. Findings
-MUST identify the layer manifest and useful locations/reasons, distinguish
-remaining problems from intentional retention consequences, and MUST NOT print
-saved answer payloads or advertise a nonexistent checking command.
+After successful replacement, removal MUST attempt primary completion write/flush
+on its route's established channel before best-effort stderr warnings for
+demonstrated selected-cleanup limitations. A withheld-cleanup warning MUST identify
+an existing object member at a selected schema-derived key, with at least one
+proven selected owner and no known surviving owner, whose deletion is prevented
+by unresolved surviving ownership. It MUST describe uncertainty without claiming
+exclusive selected ownership.
 
-Reporting MUST retain at most 32 findings within one invocation-wide display/
-inspection budget across destination and already-read sources. Nonessential
-inspection MUST stop at that budget while preserving compiler resource limits,
-with an explicit incomplete marker distinct from a known defect; all necessary
-selection, ownership and preservation checks MUST still finish or block.
-Intentional exclusion of dynamic source-question compilation during name lookup
-MUST NOT alone trigger an incomplete-inspection warning. A valid named source
-with questions MUST receive normal completion without a scope-only warning;
-removal MUST NOT claim full source certification. Genuine budget limits or
-curtailed intended question checks MUST still be explicit.
-Broad report completeness alone MUST NOT be used as the warning predicate.
+Warnings MUST NOT enumerate unrelated remaining destination/read-source findings,
+all retained members/containers, or unrequested audit incompleteness. Unmatched
+legacy groups, known shared surviving ownership and opacity alone MUST remain
+silent; non-object contents MUST NOT be interpreted to invent selected-group
+evidence. The inherited preservation/deletion plan MUST remain unchanged:
+unknown survivors preserve all answers, and whole-member deletion requires at
+least one proven selected owner, all known owners selected and no unresolved
+surviving declaration. Invalid strings MUST NOT derive keys by text equality.
+
+Removal MUST NOT compile destination own questions or run broad
+original/remaining/source-content audits solely to populate warnings. Required
+schema machinery/setup, guarded decoding/resources/filesystem safety,
+classification, selection, ownership, representability and exact decoded
+preservation proof MUST finish or block. Maintained schema authority and strict
+generic/add/init contracts MUST remain unchanged.
+Reporting MUST display at most 32 relevant notices invocation-wide; an overflow
+summary MUST describe omitted relevant consequences, not whole-configuration
+inspection failure. Required checks MUST NOT be budget-truncated.
+Intentional name-only source-question scope or an unrequested audit's absence,
+limit or refusal MUST NOT trigger warnings or full-source certification.
+Broad report completeness alone MUST NOT be used as the relevance predicate.
 
 Saved-answer warnings MUST use safe typed reasons and locations, not nested
 validator text, enum/schema fragments or other routes that could expose payloads.
-Retention reasons MUST identify container/member and why cleanup was withheld
-independently of final findings, without claiming all associated answers were
-deleted. Post-replacement warning rendering/delivery MUST preserve typed
+Each relevant warning MUST independently identify completed removal, useful
+member/file location and the actual uncertainty preventing cleanup, without
+repeating a success paragraph, depending on prior stdout receipt, claiming all
+associated answers were deleted or advertising an unimplemented checking command.
+Program delivery order MUST NOT promise cross-stream receipt order.
+Post-replacement warning rendering/delivery MUST preserve typed
 already-updated state and MUST NOT fall back to generic preparation/no-change
-errors. Self-source observations of the destination MUST use final destination
-findings, not a stale snapshot reported as a separate unchanged file. Successful
-removal MUST NOT certify remaining configuration or source relationships.
+errors. A destination read as a source MUST NOT be reported as a separate
+unchanged stale snapshot. Successful removal MUST NOT certify remaining
+configuration or source relationships.
+
+Filesystem path presentation MUST reuse shared typed layer-root/base and path-role
+facts: default established layer-context paths to that layer's root, not a nested
+invocation directory. Stored/supplied references, answer keys and metadata MUST
+retain their spelling and MUST NOT be reinterpreted as display paths. Outside
+paths MUST retain meaningful base/identity context and necessary absolute native
+volume/ambiguity/real-path recovery fallbacks. Presentation MUST NOT add I/O or
+canonicalization, subtract string prefixes, cancel symlink-sensitive components
+blindly, or parse English/ANSI or opaque causes to shorten paths.
 
 Warnings/errors MUST go to stderr. No banner MUST appear. All output paths MUST
 share one invocation first-output state: one initial blank line when all standard
@@ -112,10 +134,13 @@ truthful mutation state. Ineligible missing-selection invocations MUST say
 an eligible interactive terminal. Unknown explicit selections MUST identify the
 argument and accepted forms. Preparation/replacement failures MUST lead with
 requested removal and the actual obstacle/write state, including staging/cleanup
-paths, and MUST NOT deliver queued completed-retention warnings. Returned
+paths, and MUST NOT deliver queued post-write warnings. Returned
 completion write/flush failures after replacement MUST retain nonzero status and
-already-updated state without rollback. Warning delivery failures MUST NOT undo
-successful replacement or turn best-effort diagnostics into completion failure.
+already-updated state without rollback; queued routine post-write warnings MUST
+NOT follow. Warning delivery failures MUST NOT undo successful replacement or turn
+best-effort diagnostics into completion failure; normal route-specific completion
+has already been attempted. No descriptor probing or terminal reopening MUST be
+introduced.
 Existing terminal/CI/colour controls MUST apply.
 
 #### Scenario: Help is reviewed at normal and narrow widths
@@ -125,7 +150,7 @@ Existing terminal/CI/colour controls MUST apply.
 
 #### Scenario: Terminal opening is shared across messages and streams
 
-- **WHEN** warnings precede an explicit outcome or guided session, or delivery fails
+- **WHEN** duplicate-discovery warnings precede dependent use or a session, or primary completion is followed by relevant warnings or reporting failure
 - **THEN** only the first actual output attempts the opening gap under existing terminal gates
 
 #### Scenario: Deduplicated named single result
@@ -148,12 +173,19 @@ Existing terminal/CI/colour controls MUST apply.
 
 - **WHEN** explicit or guided completion returns a write/flush error after replacement
 - **THEN** the CLI reports already-updated state with nonzero status, not cancellation or no change
+- **AND** queued routine post-write warnings are suppressed without rollback
 
-#### Scenario: Retained data is reported only after replacement
+#### Scenario: Selected-cleanup limitation is reported after primary completion
 
-- **WHEN** explicit or guided removal retains legacy, shared, opaque or uncertain answers and replacement succeeds
-- **THEN** each retention warning independently states completed removal and the member/container and reason without saved payloads
+- **WHEN** an existing canonical object member has a proven selected owner, no known surviving owner, and unresolved surviving ownership prevents otherwise permitted deletion
+- **THEN** replacement and route-specific completion write/flush precede the best-effort warning identifying that member and uncertainty without saved payloads
 - **AND** no warning claims full validity or unconditional answer deletion
+
+#### Scenario: Unrelated retention remains silent
+
+- **WHEN** either route preserves unmatched legacy groups, shared groups with known surviving owners, opaque answers alone or unrelated invalid content
+- **THEN** normal completion occurs without warnings about those facts
+- **AND** cleanup and exact decoded preservation remain unchanged
 
 #### Scenario: Preparation or replacement fails with queued findings
 
@@ -164,16 +196,36 @@ Existing terminal/CI/colour controls MUST apply.
 #### Scenario: Destination has no valid name
 
 - **WHEN** either route safely removes declarations from a destination with invalid or missing name
-- **THEN** completion identifies the actual selected layer manifest path and warns about remaining name findings
+- **THEN** completion identifies the actual selected layer manifest using shared layer-root-relative path context without an unrelated name warning
+- **AND** no invalid name is presented as validated identity
 
-#### Scenario: Warning-worthy inspection is distinguished from intentional scope
+#### Scenario: Unrequested inspection is not a reporting obligation
 
 - **WHEN** explicit name lookup reads an otherwise valid source with dynamic questions
 - **THEN** intentional name-only scope does not cause a warning or full-source certification
-- **AND** genuine curtailed intended inspection or an exhausted invocation budget still produces an explicit incomplete marker
+- **AND** an unrequested audit's absence or limits do not trigger broad warnings or warning-only question compilation
+- **AND** required schema setup, guarded decoding, classification, selection and preservation checks still finish or block
 
 #### Scenario: Warning delivery fails after replacement
 
-- **WHEN** retained-data warning delivery fails after successful replacement
-- **THEN** delivery stays best effort and normal route-specific completion is still attempted
-- **AND** any later completion failure retains already-updated state
+- **WHEN** primary route-specific completion succeeds and relevant cleanup warning delivery fails
+- **THEN** delivery stays best effort without changing completed-write status, and normal completion has already been attempted
+- **AND** any delivered warning remains independently truthful regardless of cross-stream receipt order
+
+#### Scenario: Relevant warnings are bounded without limiting safety
+
+- **WHEN** more than 32 demonstrated selected-cleanup limitations exist
+- **THEN** the report summarizes omitted relevant consequences without claiming configuration inspection failed
+- **AND** every necessary selection, ownership and preservation check still finishes or blocks
+
+#### Scenario: Nested invocation and unchanged references
+
+- **WHEN** either route runs from `layer-b/src` and uses a selected layer manifest at the layer-b root
+- **THEN** displayed `layer.yaml` denotes that root file with necessary base context, not `src/layer.yaml`
+- **AND** exact stored picker/result references remain unchanged, including absolute references, without display-only filesystem work
+
+#### Scenario: Nested validation text could contain answers
+
+- **WHEN** underlying validator text contains an answer payload or schema/enum fragment
+- **THEN** relevant cleanup warnings emit only typed effects and useful locations
+- **AND** unrelated findings are not printed through nested diagnostic details

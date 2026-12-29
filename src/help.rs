@@ -158,10 +158,10 @@ const REMOVE: &[Block] = &[
     ),
     Heading("Behaviour:"),
     Prose(
-        "Removes declarations and whole saved answer groups proven to belong only to the selected dependencies, then formats the destination layer manifest. Answers shared with surviving dependencies, unmatched groups and uncertain data remain unchanged with a warning.",
+        "Removes declarations and whole saved answer groups proven to belong only to the selected dependencies, then formats the destination layer manifest. Answers shared with surviving dependencies, unmatched groups and uncertain data remain unchanged.",
     ),
     Prose(
-        "Unrelated configuration issues do not block a safe removal. Warnings describe remaining issues after completion; success does not certify the remaining configuration.",
+        "Unrelated configuration issues do not block a safe removal. After completion, warnings identify selected answer groups whose cleanup was prevented by unresolved surviving ownership. Removal does not validate the remaining configuration.",
     ),
     Prose(
         "Does not delete content, source directories, contributions or project files, fetch layers, render files or change Git.",

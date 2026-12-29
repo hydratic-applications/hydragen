@@ -1018,7 +1018,7 @@ pub fn finish(
     }
 }
 
-fn write_init_completion(
+pub(crate) fn write_init_completion(
     layer_manifest: &Path,
     message: &str,
     invocation: &crate::presentation::InvocationOutput,
@@ -1026,7 +1026,7 @@ fn write_init_completion(
 ) -> io::Result<()> {
     finish_output(layer_manifest, message, |message| {
         invocation.begin(output)?;
-        writeln!(output, "{message}")
+        writeln!(output, "{message}").and_then(|()| output.flush())
     })
 }
 
@@ -1249,9 +1249,7 @@ mod tests {
             let text = crate::diagnostics::error_message(&error);
             assert!(text.starts_with("Could not deliver initialisation terminal feedback."));
             assert!(text.contains("Cause: outro delivery failed"));
-            assert!(text.contains(
-                "Layer manifest '/project/shared-rules/layer.jsonc' was already created"
-            ));
+            assert!(text.contains("Layer manifest 'layer.jsonc' was already created"));
             assert_eq!(text, error.to_string());
             assert!(!error.to_string().contains("No files were changed"));
             assert!(!is_reported_cancellation(&error));
@@ -1272,7 +1270,9 @@ mod tests {
             !message.chars().any(|ch| ch.is_control() && ch != '\n'),
             "{message:?}"
         );
-        assert_eq!(message.matches(escaped).count(), 2, "{message:?}");
+        assert_eq!(message.matches(escaped).count(), 1, "{message:?}");
+        assert!(message.contains("Cause: bad\\x1b[H\\r\\n\\t"));
+        assert!(message.contains("Layer manifest 'layer.json' was already created"));
         assert!(message.contains("was already created"));
         assert!(message.contains("Could not deliver initialisation terminal feedback"));
         assert!(!message.contains("No files were changed"));
@@ -1292,7 +1292,7 @@ mod tests {
                 Ok(written)
             }
             fn flush(&mut self) -> io::Result<()> {
-                panic!("init must not add a flush")
+                panic!("a failed completion write must not be flushed")
             }
         }
         for remaining in [0, 1, 4] {
@@ -1314,7 +1314,7 @@ mod tests {
     }
 
     #[test]
-    fn flag_completion_failure_retains_created_state_without_adding_a_flush_or_retry() {
+    fn flag_completion_adapter_retains_created_state_without_retrying_a_failed_write() {
         let path = Path::new("/project/layer.yaml");
         let mut writes = 0;
         let error = finish_output(path, "Completed", |message| {
@@ -1344,7 +1344,7 @@ mod tests {
         assert_eq!(source.raw_os_error(), None);
         let text = crate::diagnostics::error_message(&error);
         assert!(text.starts_with("Could not report initialisation completion."));
-        assert!(text.contains("'/project/layer.yaml' was already created"));
+        assert!(text.contains("'layer.yaml' was already created"));
         assert!(!text.contains("No files were changed"));
         assert!(!is_reported_cancellation(&error));
     }

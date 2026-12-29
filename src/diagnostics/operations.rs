@@ -11,6 +11,7 @@ use hydragen::{InitCreationError, InitCreationState, InitError};
 use super::content::{metadata_details, metadata_diagnostic, schema_details};
 use super::{AddCommandError, AddCompletionState, AuthorInputError, CliIoError, CompletionChannel};
 use crate::diagnostic_body::Diagnostic;
+use crate::diagnostic_paths::{PathContext, PathRole};
 use crate::name_suggestion::Unavailability;
 
 fn unchanged(mut model: Diagnostic) -> Diagnostic {
@@ -19,20 +20,29 @@ fn unchanged(mut model: Diagnostic) -> Diagnostic {
 }
 
 pub(super) fn diagnostic(error: &(dyn Error + 'static)) -> Diagnostic {
+    if let Some(contextual) = error.downcast_ref::<super::LayerContextError>() {
+        let mut model = diagnostic_in(contextual.source.as_ref(), &contextual.paths);
+        contextual.paths.explain(&mut model);
+        return model;
+    }
+    diagnostic_in(error, &PathContext::default())
+}
+
+fn diagnostic_in(error: &(dyn Error + 'static), paths: &PathContext) -> Diagnostic {
     if let Some(error) = error.downcast_ref::<AuthorInputError>() {
         return author_input(error);
     }
     if let Some(error) = error.downcast_ref::<AddCommandError>() {
-        return add(error);
+        return add_in(error, paths);
     }
     if let Some(error) = error.downcast_ref::<super::RemoveCommandError>() {
         return super::removal::diagnostic(error);
     }
     if let Some(error) = error.downcast_ref::<InitCreationError>() {
-        return creation(error);
+        return creation_in(error, paths);
     }
     if let Some(error) = error.downcast_ref::<InitError>() {
-        return init(error);
+        return init_in(error, paths);
     }
     if let Some(error) = error.downcast_ref::<CliIoError>() {
         return io_context(error);
@@ -49,7 +59,7 @@ pub(super) fn diagnostic(error: &(dyn Error + 'static)) -> Diagnostic {
         return unchanged(model);
     }
     if let Some(error) = error.downcast_ref::<LayerManifestError>() {
-        return load(error);
+        return load_in(error, paths);
     }
     if let Some(error) = error.downcast_ref::<EncodeError>() {
         return encoding(error);
@@ -61,7 +71,7 @@ pub(super) fn diagnostic(error: &(dyn Error + 'static)) -> Diagnostic {
             || source.is::<schema::Error>()
             || source.is::<AddCommandError>())
     {
-        return diagnostic(source);
+        return diagnostic_in(source, paths);
     }
     let mut model = Diagnostic::new("Could not complete the command.");
     model.details.field("Cause:", display(error).to_string());
@@ -246,7 +256,7 @@ pub(super) fn io_context(error: &CliIoError) -> Diagnostic {
                 Some("Check the output destination before running the command again.".into());
             model.state = Some(format!(
                 "Layer manifest '{}' was already created; do not assume initialisation failed.",
-                display(path.display())
+                PathContext::selected(path).path(path, PathRole::FileSystem)
             ));
             model
         }
@@ -275,6 +285,10 @@ fn schema_error(error: &schema::Error) -> Diagnostic {
 }
 
 pub(super) fn init(error: &InitError) -> Diagnostic {
+    init_in(error, &PathContext::default())
+}
+
+fn init_in(error: &InitError, paths: &PathContext) -> Diagnostic {
     let mut model = match error {
         InitError::InvalidMetadata { field } => {
             let mut model = Diagnostic::new(format!("Invalid value for '--{}'.", display(field)));
@@ -329,7 +343,7 @@ pub(super) fn init(error: &InitError) -> Diagnostic {
             action,
             path,
             source,
-        } => io_failure(action, path, source),
+        } => io_failure_in(action, path, source, paths),
         InitError::Serialization(source) => {
             let mut model = Diagnostic::new("Could not serialise layer metadata.");
             model.details.field("Cause:", display(source).to_string());
@@ -337,20 +351,25 @@ pub(super) fn init(error: &InitError) -> Diagnostic {
             model
         }
         InitError::Encoding(source) => encoding(source),
-        InitError::Discovery(source) => load(source),
+        InitError::Discovery(source) => load_in(source, paths),
     };
     model.state = Some("No files were changed.".into());
     model
 }
 
+#[cfg(test)]
 fn creation(error: &InitCreationError) -> Diagnostic {
+    creation_in(error, &PathContext::default())
+}
+
+fn creation_in(error: &InitCreationError, paths: &PathContext) -> Diagnostic {
     match error.state {
-        InitCreationState::NotCreated => init(&error.error),
+        InitCreationState::NotCreated => init_in(&error.error, paths),
         InitCreationState::PossiblyPartial => {
             let mut model = if let InitError::Io { path, source, .. } = &error.error {
-                io_failure("write layer manifest", path, source)
+                io_failure_in("write layer manifest", path, source, paths)
             } else {
-                init(&error.error)
+                init_in(&error.error, paths)
             };
             // The actual write-error headline already names the exact target.
             model.state = Some("An empty or partially written layer manifest may remain; this command did not remove it.".into());
@@ -380,11 +399,16 @@ fn encoding(error: &EncodeError) -> Diagnostic {
     }
 }
 
-pub(super) fn io_failure(action: &str, path: &Path, source: &io::Error) -> Diagnostic {
+pub(super) fn io_failure_in(
+    action: &str,
+    path: &Path,
+    source: &io::Error,
+    paths: &PathContext,
+) -> Diagnostic {
     let mut model = Diagnostic::new(format!(
         "Could not {} '{}'.",
         display(action),
-        display(path.display())
+        paths.path(path, PathRole::FileSystem)
     ));
     model.details.field("Cause:", display(source).to_string());
     model.correction = Some(match source.kind() {
@@ -395,12 +419,17 @@ pub(super) fn io_failure(action: &str, path: &Path, source: &io::Error) -> Diagn
     model
 }
 
+#[cfg(test)]
 pub(super) fn load(error: &LayerManifestError) -> Diagnostic {
+    load_in(error, &PathContext::default())
+}
+
+pub(super) fn load_in(error: &LayerManifestError, paths: &PathContext) -> Diagnostic {
     match error {
         LayerManifestError::Missing { directory } => {
             let mut model = Diagnostic::new(format!(
                 "No layer manifest found in '{}'.",
-                display(directory.display())
+                paths.path(directory, PathRole::FileSystem)
             ));
             model.correction = Some("Check the directory path and choose an existing layer directory containing its own layer manifest.".into());
             model
@@ -410,7 +439,7 @@ pub(super) fn load(error: &LayerManifestError) -> Diagnostic {
             path,
             source,
         } => {
-            let mut model = io_failure(action, path, source);
+            let mut model = io_failure_in(action, path, source, paths);
             if source.kind() == io::ErrorKind::InvalidData {
                 model.correction =
                     Some("Check that the selected layer manifest is readable UTF-8 text.".into());
@@ -420,7 +449,7 @@ pub(super) fn load(error: &LayerManifestError) -> Diagnostic {
         LayerManifestError::NotRegular { path } => {
             let mut model = Diagnostic::new(format!(
                 "Could not read layer manifest '{}'.",
-                display(path.display())
+                paths.path(path, PathRole::FileSystem)
             ));
             model
                 .details
@@ -435,7 +464,7 @@ pub(super) fn load(error: &LayerManifestError) -> Diagnostic {
         } => {
             let mut model = Diagnostic::new(format!(
                 "Could not decode {format} layer manifest '{}'.",
-                display(path.display())
+                paths.path(path, PathRole::FileSystem)
             ));
             model
                 .details
@@ -446,12 +475,16 @@ pub(super) fn load(error: &LayerManifestError) -> Diagnostic {
             model
         }
         LayerManifestError::Metadata { path, source } => {
-            metadata_diagnostic(source, &display(path.display()).to_string())
+            metadata_diagnostic(source, &paths.path(path, PathRole::FileSystem))
         }
     }
 }
 
 pub(super) fn add(error: &AddCommandError) -> Diagnostic {
+    add_in(error, &PathContext::default())
+}
+
+fn add_in(error: &AddCommandError, paths: &PathContext) -> Diagnostic {
     match error {
         AddCommandError::CurrentDirectory(source) => current_directory(source),
         AddCommandError::Verification {
@@ -459,12 +492,12 @@ pub(super) fn add(error: &AddCommandError) -> Diagnostic {
             invocation,
         } => super::add_verification::diagnostic(failure, invocation),
         AddCommandError::Edit(source) => edit(source),
-        AddCommandError::Questions(source) => super::questions::failure(source),
+        AddCommandError::Questions(source) => super::questions::failure_in(source, paths),
         AddCommandError::AnswerInput { failure, origin } => {
-            super::questions::input_failure(failure, origin)
+            super::questions::input_failure_in(failure, origin, paths)
         }
-        AddCommandError::Input(source) => diagnostic(source),
-        AddCommandError::AnswerFile(source) => super::questions::file(source),
+        AddCommandError::Input(source) => diagnostic_in(source, paths),
+        AddCommandError::AnswerFile(source) => super::questions::file_in(source, paths),
         AddCommandError::AnswerInline(source) => super::questions::inline(source),
         AddCommandError::Replacement(source) => replacement_parts(
             source.operation(),
@@ -495,7 +528,7 @@ pub(super) fn add(error: &AddCommandError) -> Diagnostic {
             model.correction =
                 Some("Check the output destination before running the command again.".into());
             model.state = Some(match state {
-                AddCompletionState::Updated => format!("The layer manifest '{}' was already updated; do not assume the update failed.", display(path.display())),
+                AddCompletionState::Updated => format!("The layer manifest '{}' was already updated; do not assume the update failed.", PathContext::selected(path).path(path, PathRole::FileSystem)),
                 AddCompletionState::Unchanged => "The requested dependencies were already present; the layer manifest was not updated.".into(),
             });
             model
@@ -505,6 +538,12 @@ pub(super) fn add(error: &AddCommandError) -> Diagnostic {
 
 pub(super) fn edit(error: &hydragen::layer_manifest::edit::EditError) -> Diagnostic {
     use hydragen::layer_manifest::edit::EditError;
+    let path = match error {
+        EditError::UnsupportedEdit { path, .. }
+        | EditError::InvalidCandidate { path, .. }
+        | EditError::UnintendedChange { path, .. } => path,
+    };
+    let paths = PathContext::selected(path);
     let mut model = match error {
         EditError::UnsupportedEdit {
             path,
@@ -513,7 +552,7 @@ pub(super) fn edit(error: &hydragen::layer_manifest::edit::EditError) -> Diagnos
         } => {
             let mut model = Diagnostic::new(format!(
                 "Could not safely edit {format} layer manifest '{}'.",
-                display(path.display())
+                paths.path(path, PathRole::FileSystem)
             ));
             model.details.field("Details:", display(reason).to_string());
             model.correction = Some("Adjust the value or source construct identified above without changing its intended meaning.".into());
@@ -534,16 +573,16 @@ pub(super) fn edit(error: &hydragen::layer_manifest::edit::EditError) -> Diagnos
                 ) {
                     format!(
                         "Could not validate the prepared {format} layer manifest '{}'.",
-                        display(path.display())
+                        paths.path(path, PathRole::FileSystem)
                     )
                 } else {
                     format!(
                         "Prepared {format} layer manifest '{}' is invalid.",
-                        display(path.display())
+                        paths.path(path, PathRole::FileSystem)
                     )
                 },
             );
-            let cause = load(source);
+            let cause = load_in(source, &paths);
             model.details.push(cause.summary);
             model.details.extend(cause.details);
             model.correction = Some("The prepared edit failed its safety checks; report this error. The original layer manifest has been retained.".into());
@@ -556,7 +595,7 @@ pub(super) fn edit(error: &hydragen::layer_manifest::edit::EditError) -> Diagnos
         } => {
             let mut model = Diagnostic::new(format!(
                 "Refused unsafe edit to {format} layer manifest '{}'.",
-                display(path.display())
+                paths.path(path, PathRole::FileSystem)
             ));
             model.details.field("Details:", display(reason).to_string());
             model.correction = Some(
@@ -578,16 +617,17 @@ pub(super) fn replacement_parts(
     staging: Option<&Path>,
     cleanup: Option<&io::Error>,
 ) -> Diagnostic {
+    let paths = PathContext::selected(destination);
     let mut model = Diagnostic::new(format!(
         "Could not {operation} at '{}'.",
-        display(path.display())
+        paths.path(path, PathRole::Recovery)
     ));
     model.details.field("Cause:", display(source).to_string());
     if let Some(cleanup) = cleanup {
         match staging {
             Some(path) => model.details.push(format!(
                 "Could not remove staging file '{}': {}",
-                display(path.display()),
+                paths.path(path, PathRole::Recovery),
                 display(cleanup)
             )),
             None => {
@@ -603,7 +643,10 @@ pub(super) fn replacement_parts(
         {
             model.details.field(
                 "Staging file:",
-                format!("'{}' (cleanup completed).", display(staging.display())),
+                format!(
+                    "'{}' (cleanup completed).",
+                    paths.path(staging, PathRole::Recovery)
+                ),
             );
         }
         model.correction = Some(match operation {
@@ -620,7 +663,7 @@ pub(super) fn replacement_parts(
     } else {
         format!(
             "The selected layer manifest '{}' was not replaced.",
-            display(destination.display())
+            paths.path(destination, PathRole::FileSystem)
         )
     };
     model.state = Some(format!(
@@ -1313,20 +1356,15 @@ mod tests {
                 assert_family(&model);
                 let text = model.body();
                 assert!(text.contains(&format!("Cause: primary {}", display(RAW))));
-                assert!(text.contains(&display(destination.display()).to_string()));
-                assert_eq!(
-                    text.matches(&display(destination.display()).to_string())
-                        .count(),
-                    1
-                );
-                assert!(text.contains(&display(staging.display()).to_string()));
+                assert!(text.contains("'layer.yaml'"));
+                assert_eq!(text.matches("'layer.yaml'").count(), 1);
+                assert!(text.contains("'.exact-staging-name'"));
                 assert!(text.contains("was not replaced."));
                 assert!(!text.contains("No files were changed"));
                 assert!(!text.contains("already updated"));
                 if failed_cleanup {
                     let line = format!(
-                        "Could not remove staging file '{}': secondary {}",
-                        display(staging.display()),
+                        "Could not remove staging file '.exact-staging-name': secondary {}",
                         display(RAW)
                     );
                     assert!(text.contains(&line), "{text}");

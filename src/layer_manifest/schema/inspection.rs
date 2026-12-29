@@ -152,9 +152,17 @@ impl InspectionBudget {
         });
     }
 
-    /// Inspect only this already-decoded snapshot. No source reads, traversal,
-    /// migrations, or validation-driven mutation can occur.
-    pub(crate) fn inspect(
+    /// Explicitly request bounded advisory inspection of an already-decoded value.
+    ///
+    /// Calls share this budget; reported limitations can mean inspection is
+    /// incomplete. Findings neither certify validity nor authorize an edit.
+    /// `own_questions` enables question-definition compilation, not evaluation
+    /// of saved answers. Bundled schema-machinery setup failures return errors.
+    ///
+    /// The path and phase attribute findings; they do not verify filesystem
+    /// identity. No file access, traversal, migration or mutation occurs.
+    /// Routine removal does not invoke this advisory operation.
+    pub fn inspect(
         &mut self,
         path: &Path,
         phase: InspectionPhase,

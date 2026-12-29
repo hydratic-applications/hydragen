@@ -88,14 +88,12 @@ fn nested_unclassified_name_failure_identifies_the_selected_parent_layer_manifes
         error.starts_with("Error: Could not remove 'pub'."),
         "{error}"
     );
-    let selected = fs::canonicalize(&path).unwrap();
+    assert!(error.contains("Layer manifest: layer.json"), "{error}");
     assert!(
-        error.contains(&format!(
-            "Layer manifest: {}",
-            hydragen::diagnostic_text::display(selected.display())
-        )),
+        error.contains("Paths are relative to layer root"),
         "{error}"
     );
+    assert_eq!(error.matches("Paths are relative").count(), 1);
     assert!(error.contains("Location: /dependencies/0"), "{error}");
     assert!(
         error.contains("Select exact stored dependency references"),
@@ -123,18 +121,11 @@ fn actual_legacy_yaml_preserves_author_and_answers_for_both_routes() {
         let output = run(&app, &[selection]);
         let warning = String::from_utf8(output.stderr).unwrap();
         assert!(output.status.success(), "{warning}");
-        assert!(
-            String::from_utf8(output.stdout)
-                .unwrap()
-                .starts_with("Removed ")
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            format!("Removed {selection} from layer-b.\n")
         );
-        assert!(warning.contains("Removal completed"));
-        assert!(warning.contains("/answers/layer-a"));
-        assert!(warning.contains("saved answers were left unchanged"));
-        assert!(warning.contains("no matching dependency declaration"));
-        assert!(!warning.contains("secret-saved-value"));
-        assert!(!warning.contains("Tip:"));
-        assert!(!warning.contains('\x1b'));
+        assert!(warning.is_empty(), "{warning}");
         let observed: Value =
             serde_saphyr::from_str(&fs::read_to_string(app.join("layer.yaml")).unwrap()).unwrap();
         assert_eq!(observed["author"], json!({"name":"Example","extra":false}));
@@ -168,27 +159,32 @@ fn canonical_cleanup_and_valid_named_source_questions_are_quiet() {
 }
 
 #[test]
-fn opaque_unknown_survivor_partial_owner_and_path_fallback_are_honest() {
-    for (document, selection, retained) in [
+fn only_proven_withheld_cleanup_warns_and_invalid_name_uses_relative_path_fallback() {
+    for (document, selection, warns) in [
         (
             json!({"name":"app","dependencies":["./absent"],"answers":["secret"]}),
             "./absent",
-            "not an object",
+            false,
         ),
         (
             json!({"name":"app","dependencies":["./absent",42],"answers":{"./absent":{"q":"secret"}}}),
             "./absent",
-            "unknown answer ownership",
+            true,
         ),
         (
             json!({"name":"app","dependencies":["pub@1.0.0","pub@2.0.0"],"answers":{"pub":{"q":"secret"}}}),
             "pub@1.0.0",
-            "surviving declaration also owns",
+            false,
         ),
         (
             json!({"name":false,"author":42,"dependencies":["./absent"],"answers":{"legacy":{"q":"secret"}}}),
             "./absent",
-            "no matching dependency declaration",
+            false,
+        ),
+        (
+            json!({"name":"app","dependencies":["./absent",42],"answers":{"legacy":{"q":"secret"}}}),
+            "./absent",
+            false,
         ),
     ] {
         let root = tempfile::tempdir().unwrap();
@@ -196,15 +192,21 @@ fn opaque_unknown_survivor_partial_owner_and_path_fallback_are_honest() {
         let output = run(root.path(), &[selection]);
         let warning = String::from_utf8(output.stderr).unwrap();
         assert!(output.status.success(), "{warning}");
-        assert!(warning.contains(retained), "{warning}");
-        assert!(warning.contains("Removal completed"));
+        if warns {
+            assert!(warning.contains("Removal completed"), "{warning}");
+            assert!(warning.contains("unresolved surviving"), "{warning}");
+            assert!(warning.contains("/answers/.~1absent"), "{warning}");
+            assert_eq!(warning.matches("layer.json").count(), 1, "{warning}");
+        } else {
+            assert!(warning.is_empty(), "{warning}");
+        }
         assert!(!warning.contains("secret"));
         assert_eq!(saved(root.path())["answers"], document["answers"]);
         if document["name"] == false {
             assert!(
                 String::from_utf8(output.stdout)
                     .unwrap()
-                    .contains("layer manifest '")
+                    .contains("layer manifest 'layer.json'")
             );
         }
     }
@@ -268,7 +270,7 @@ fn unsafe_containers_unclassified_name_sources_and_unknown_batches_are_task_firs
 }
 
 #[test]
-fn genuine_question_refusal_and_exhausted_budget_warn_even_without_final_findings() {
+fn unrequested_question_audits_and_their_limits_do_not_warn() {
     for questions in [
         json!({"q":{"$ref":"https://example.invalid/private-secret-schema"}}),
         Value::Object(
@@ -286,13 +288,13 @@ fn genuine_question_refusal_and_exhausted_budget_warn_even_without_final_finding
         let output = run(root.path(), &["./missing"]);
         let warning = String::from_utf8(output.stderr).unwrap();
         assert!(output.status.success(), "{warning}");
-        assert!(warning.contains("not fully checked"), "{warning}");
-        assert!(!warning.contains("private-secret-schema"), "{warning}");
+        assert!(warning.is_empty(), "{warning}");
+        assert_eq!(saved(root.path())["questions"], questions);
     }
 }
 
 #[test]
-fn source_findings_are_attributed_and_nested_schema_values_are_redacted() {
+fn unrelated_source_and_destination_findings_are_silent_and_preserved() {
     let root = tempfile::tempdir().unwrap();
     fs::create_dir(root.path().join("source")).unwrap();
     fs::write(
@@ -306,10 +308,11 @@ fn source_findings_are_attributed_and_nested_schema_values_are_redacted() {
     let output = run(root.path(), &["source"]);
     let warning = String::from_utf8(output.stderr).unwrap();
     assert!(output.status.success(), "{warning}");
-    assert!(warning.contains("source/layer.json"));
-    assert!(warning.contains("/author"));
-    assert!(!warning.contains("do-not-print"));
-    assert!(!warning.contains("private-enum"));
+    assert!(warning.is_empty(), "{warning}");
+    assert_eq!(
+        saved(root.path())["questions"]["q"]["enum"],
+        json!(["private-enum"])
+    );
 }
 
 #[test]

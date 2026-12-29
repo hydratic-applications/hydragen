@@ -1539,7 +1539,8 @@ fn duplicate_refusal_warns_once_in_priority_order_before_error() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(stderr.matches("Warning:").count(), 1, "{stderr}");
         assert!(stderr.starts_with("Warning: Multiple layer manifests"));
-        assert!(stderr.contains(&*directory.path().canonicalize().unwrap().to_string_lossy()));
+        assert!(stderr.contains("Multiple layer manifests found in '.'"));
+        assert!(!stderr.contains(&*directory.path().canonicalize().unwrap().to_string_lossy()));
         assert!(stderr.contains("layer.yaml, layer.yml, layer.toml, layer.json, layer.jsonc."));
         assert!(stderr.contains("layer.yaml takes priority"));
         assert!(

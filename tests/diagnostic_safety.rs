@@ -160,7 +160,14 @@ fn current_directory_duplicate_warnings_and_missing_paths_are_safe() {
     let output = run(&app, &["add", "./missing\u{1b}[2J\n"]);
     assert!(!output.status.success());
     let stderr = safe_text(&output.stderr);
-    assert!(stderr.contains(r"app\x1b[H\r\n\t"), "{stderr:?}");
+    assert!(
+        stderr.contains("Multiple layer manifests found in '.'"),
+        "{stderr:?}"
+    );
+    assert!(
+        !stderr.contains(r"app\x1b[H\r\n\t"),
+        "same-layer paths do not repeat their root: {stderr:?}"
+    );
     assert!(stderr.contains(r"./missing\x1b[2J\n"), "{stderr:?}");
     assert_eq!(stderr.matches("Warning:").count(), 1);
     assert!(stderr.find("Warning:").unwrap() < stderr.find("Error:").unwrap());
@@ -169,6 +176,23 @@ fn current_directory_duplicate_warnings_and_missing_paths_are_safe() {
     assert!(
         !stderr.contains("Paths are relative"),
         "same-directory base is redundant: {stderr}"
+    );
+    let nested = app.join("src");
+    fs::create_dir(&nested).unwrap();
+    let nested_output = run(&nested, &["add", "./missing\u{1b}[2J\n"]);
+    assert!(!nested_output.status.success());
+    let nested_error = safe_text(&nested_output.stderr);
+    assert!(
+        nested_error.contains(r"app\x1b[H\r\n\t"),
+        "{nested_error:?}"
+    );
+    assert!(
+        nested_error.contains(r"./missing\x1b[2J\n"),
+        "{nested_error:?}"
+    );
+    assert!(
+        nested_error.contains("Paths are relative to layer root"),
+        "{nested_error:?}"
     );
 }
 
@@ -200,6 +224,8 @@ fn representation_refusal_under_control_containing_directory_keeps_path_safe() {
     let root = tempfile::tempdir().unwrap();
     let app = root.path().join("app\u{1b}[2J\n\t");
     fs::create_dir(&app).unwrap();
+    let nested = app.join("src");
+    fs::create_dir(&nested).unwrap();
     let original = "name = 'app'\n";
     fs::write(app.join("layer.toml"), original).unwrap();
     let rules = root.path().join("rules");
@@ -207,14 +233,19 @@ fn representation_refusal_under_control_containing_directory_keeps_path_safe() {
     let source = r#"{"name":"rules","questions":{"q":true}}"#;
     fs::write(rules.join("layer.json"), source).unwrap();
     let output = run(
-        &app,
+        &nested,
         &["add", "../rules", "--answers", r#"{"../rules":{"q":null}}"#],
     );
     assert!(!output.status.success());
     let stderr = safe_text(&output.stderr);
     assert!(stderr.contains("Could not safely edit toml layer manifest"));
     assert!(stderr.contains("Cannot represent answer ../rules/q in toml"));
-    assert!(stderr.contains(r"app\x1b[2J\n\t/layer.toml"), "{stderr:?}");
+    assert!(stderr.contains("layer manifest 'layer.toml'"), "{stderr:?}");
+    assert!(stderr.contains(r"app\x1b[2J\n\t"), "{stderr:?}");
+    assert!(
+        stderr.contains("Paths are relative to layer root"),
+        "{stderr:?}"
+    );
     assert!(stderr.contains("\n  No files were changed."));
     assert!(output.stdout.is_empty());
     assert_eq!(
@@ -225,7 +256,7 @@ fn representation_refusal_under_control_containing_directory_keeps_path_safe() {
         fs::read_to_string(rules.join("layer.json")).unwrap(),
         source
     );
-    assert_eq!(fs::read_dir(&app).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(&app).unwrap().count(), 2);
 }
 
 #[test]

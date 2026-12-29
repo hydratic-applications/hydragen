@@ -48,9 +48,7 @@ fn actual_legacy_shape_preserves_unmatched_data_without_guessing_and_has_complet
     let mut expected = original;
     expected.as_object_mut().unwrap().remove("dependencies");
     assert_eq!(decoded(&plan), expected);
-    assert!(plan.inspection().findings.iter().any(|finding|
-        finding.phase == InspectionPhase::Remaining
-        && matches!(&finding.reason, schema::FindingReason::UnmatchedAnswer { key, .. } if key == "layer-a")));
+    assert!(plan.cleanup_limitations().is_empty());
     assert_eq!(plan.state(), RemovalState::Prepared);
     let outcome = apply_remove(&plan).unwrap();
     assert_eq!(outcome.state(), RemovalState::Replaced);
@@ -60,7 +58,7 @@ fn actual_legacy_shape_preserves_unmatched_data_without_guessing_and_has_complet
             .unwrap(),
         expected
     );
-    assert!(!format!("{:?}", plan.inspection()).contains("private answer"));
+    assert!(!format!("{:?}", plan.cleanup_limitations()).contains("private answer"));
 }
 
 #[test]
@@ -84,29 +82,7 @@ fn legacy_name_selection_accepts_only_source_root_and_valid_name() {
         decoded(&plan),
         json!({"name":"layer-b","answers":{"layer-a":{"keep":false}}})
     );
-    assert!(
-        plan.inspection()
-            .findings
-            .iter()
-            .any(|finding| finding.phase == InspectionPhase::Source
-                && finding.path == fs::canonicalize(source.join("layer.json")).unwrap())
-    );
-    assert!(plan.inspection().limitations.iter().any(
-        |limitation| limitation.reason == schema::InspectionLimit::SourceQuestionsNotInspected
-    ));
-    assert!(
-        !plan
-            .inspection()
-            .findings
-            .iter()
-            .any(|finding| finding.phase == InspectionPhase::Source
-                && matches!(
-                    finding.reason,
-                    schema::FindingReason::QuestionProfile
-                        | schema::FindingReason::QuestionDefinition
-                        | schema::FindingReason::QuestionResource
-                ))
-    );
+    assert!(plan.cleanup_limitations().is_empty());
     let discovery = layer_manifest::discover(&source).unwrap();
     assert!(layer_manifest::load_identity(&discovery).is_err());
     assert!(discovery.load().is_err());
@@ -206,6 +182,7 @@ fn unknown_selected_does_not_block_independently_proven_cleanup_or_invent_owners
     );
     assert_eq!(plan.selected()[0].indices, [0, 2]);
     assert!(plan.selected()[0].answer_key.is_none());
+    assert!(plan.cleanup_limitations().is_empty());
     assert_eq!(
         plan.answer_deletions()
             .iter()
@@ -255,17 +232,7 @@ fn shared_key_partial_retention_survives_resolved_collision_and_all_owner_cleanu
         json!({"name":"app","dependencies":["pub@2.0.0"],
         "answers":{"pub":["malformed",false]}})
     );
-    assert!(
-        !partial
-            .inspection()
-            .findings
-            .iter()
-            .any(|finding| finding.phase == InspectionPhase::Remaining
-                && matches!(
-                    finding.reason,
-                    schema::FindingReason::SharedAnswerKey { .. }
-                ))
-    );
+    assert!(partial.cleanup_limitations().is_empty());
     let (_root, all) = prepare(original, &["pub@2.0.0", "pub@1.0.0"]);
     assert_eq!(all.selected()[0].index, 1);
     assert!(all.retentions().is_empty());
@@ -286,12 +253,115 @@ fn unknown_survivor_preserves_every_answer_even_selected_canonical_members() {
         assert!(plan.retentions().iter().any(|retention|
             matches!(&retention.reason, AnswerRetentionReason::UnknownSurvivingDeclarations { indices } if indices == &[1])));
         assert_eq!(decoded(&plan)["answers"], original["answers"]);
+        let limitation = &plan.cleanup_limitations()[0];
+        assert_eq!(plan.cleanup_limitations().len(), 1);
+        assert_eq!(limitation.key.as_str(), "./gone");
+        assert_eq!(limitation.location(), "/answers/.~1gone");
+        assert_eq!(limitation.selected_owner_indices, [0]);
+        assert_eq!(limitation.unknown_survivor_indices, [1]);
+        assert!(!format!("{limitation:?}").contains("secret"));
         let failure =
             prepare_remove(plan.directory(), &requests(&["./gone", "anything"])).unwrap_err();
         assert!(failure.errors.iter().any(|failure| matches!(
             failure.error,
             RemovalError::UnclassifiedDeclaration { index: 1 }
         )));
+    }
+}
+
+#[test]
+fn selected_cleanup_facts_require_existing_member_and_no_known_surviving_owner() {
+    for document in [
+        json!({"dependencies":["./gone","bad"]}),
+        json!({"dependencies":["./gone","bad"],"answers":{}}),
+        json!({"dependencies":["./gone","bad"],"answers":{"legacy":{"./gone":false}}}),
+        json!({"dependencies":["./gone","bad"],"answers":[{"./gone":false}]}),
+        json!({"dependencies":["pub@1.0.0","pub@2.0.0","bad"],"answers":{"pub":false}}),
+        json!({"dependencies":["bad",false],"answers":{"bad":false}}),
+    ] {
+        let reference = document["dependencies"][0].as_str().unwrap();
+        let (_root, plan) = prepare(document.clone(), &[reference]);
+        assert!(plan.cleanup_limitations().is_empty(), "{document}");
+        assert!(plan.answer_deletions().is_empty());
+        assert_eq!(decoded(&plan).get("answers"), document.get("answers"));
+    }
+}
+
+#[test]
+fn selected_cleanup_facts_keep_complete_original_multiplicity_and_escape_only_locations() {
+    let (_root, plan) = prepare(
+        json!({
+            "dependencies":["pub@1.0.0","bad","pub@2.0.0",false,"pub@1.0.0","./a~b"],
+            "answers":{"pub":null,"./a~b":{"private":"payload"},"legacy":false}
+        }),
+        &["./a~b", "pub@2.0.0", "pub@1.0.0"],
+    );
+    assert_eq!(plan.cleanup_limitations().len(), 2);
+    let published = plan
+        .cleanup_limitations()
+        .iter()
+        .find(|fact| fact.key.as_str() == "pub")
+        .unwrap();
+    assert_eq!(published.selected_owner_indices, [0, 2, 4]);
+    assert_eq!(published.unknown_survivor_indices, [1, 3]);
+    assert_eq!(published.location(), "/answers/pub");
+    let local = plan
+        .cleanup_limitations()
+        .iter()
+        .find(|fact| fact.key.as_str() == "./a~b")
+        .unwrap();
+    assert_eq!(local.selected_owner_indices, [5]);
+    assert_eq!(local.key.as_str(), "./a~b");
+    assert_eq!(local.location(), "/answers/.~1a~0b");
+    assert!(!format!("{:?}", plan.cleanup_limitations()).contains("payload"));
+    assert_eq!(decoded(&plan)["dependencies"], json!(["bad", false]));
+}
+
+#[test]
+fn selected_cleanup_fact_collection_is_not_truncated_by_advisory_notice_budgets() {
+    let dependencies: Vec<_> = (0..80).map(|index| format!("./source-{index}")).collect();
+    let groups: serde_json::Map<String, Value> = dependencies
+        .iter()
+        .map(|reference| (reference.clone(), json!(false)))
+        .collect();
+    let requested: Vec<_> = dependencies.iter().map(String::as_str).collect();
+    let mut original = json!({"dependencies":dependencies.clone(),"answers":groups});
+    original["dependencies"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("bad"));
+    let (_root, plan) = prepare(original.clone(), &requested);
+    assert_eq!(plan.cleanup_limitations().len(), 80);
+    assert!(
+        plan.cleanup_limitations()
+            .iter()
+            .all(|fact| fact.unknown_survivor_indices == [80])
+    );
+    assert_eq!(decoded(&plan)["answers"], original["answers"]);
+}
+
+#[test]
+fn changed_frozen_cleanup_facts_are_refused_before_staging_or_replacement() {
+    for variant in 0..4 {
+        let (root, mut plan) = prepare(
+            json!({"dependencies":["./gone","bad"],"answers":{"./gone":false}}),
+            &["./gone"],
+        );
+        let before = fs::read(root.path().join("layer.json")).unwrap();
+        match variant {
+            0 => plan.cleanup_limitations.clear(),
+            1 => plan.cleanup_limitations[0].selected_owner_indices = vec![1],
+            2 => plan.cleanup_limitations[0].unknown_survivor_indices.clear(),
+            _ => plan
+                .cleanup_limitations
+                .push(plan.cleanup_limitations[0].clone()),
+        }
+        assert!(matches!(
+            apply_remove(&plan),
+            Err(RemoveApplicationError::Preparation(_))
+        ));
+        assert_eq!(fs::read(root.path().join("layer.json")).unwrap(), before);
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
     }
 }
 
@@ -316,6 +386,7 @@ fn opaque_answers_preserved_with_container_reason_and_no_cleanup_claim() {
             }]
         );
         assert!(plan.answer_deletions().is_empty());
+        assert!(plan.cleanup_limitations().is_empty());
         assert_eq!(decoded(&plan), json!({"name":"app","answers":answers}));
     }
 }
@@ -360,7 +431,7 @@ fn source_free_exact_selection_seam_handles_invalid_and_mixed_entries() {
     let plan = prepare_with(
         root.path(),
         &requests(&["bad", "./missing"]),
-        |_, _, _, _, _| panic!("no source reads"),
+        |_, _, _, _| panic!("no source reads"),
     )
     .unwrap();
     assert_eq!(plan.discoveries().len(), 1);
@@ -443,7 +514,7 @@ fn empty_universe_unknown_and_uninterpretable_containers_are_typed_without_write
 }
 
 #[test]
-fn invalid_destination_fields_and_question_profile_remain_advisory() {
+fn invalid_destination_fields_and_question_profile_are_preserved_without_auditing() {
     let original = json!({"name":"INVALID","author":false,"description":3,
         "dependencies":["./gone"],
         "questions":{"profile":{"$ref":"https://not-fetched.invalid/schema"},"bad":{"type":"invalid"}},
@@ -456,13 +527,7 @@ fn invalid_destination_fields_and_question_profile_remain_advisory() {
         plan.destination(),
         RemovalDestination::LayerManifest(_)
     ));
-    assert!(!plan.inspection().is_complete());
-    assert!(
-        plan.inspection()
-            .findings
-            .iter()
-            .any(|finding| matches!(finding.reason, schema::FindingReason::QuestionProfile))
-    );
+    assert!(plan.cleanup_limitations().is_empty());
     assert!(
         layer_manifest::parse_source(
             &plan.current.path,
@@ -477,66 +542,43 @@ fn invalid_destination_fields_and_question_profile_remain_advisory() {
 }
 
 #[test]
-fn own_question_resource_refusal_is_advisory_and_does_not_certify_inspection() {
+fn own_question_resource_refusal_is_not_compiled_for_removal() {
     let original = json!({"name":"app","dependencies":["./gone"],
         "questions":{"large":{"enum":vec![json!(false);crate::questions::schema::SCHEMA_NODES+1]}}});
     let (_root, plan) = prepare(original.clone(), &["./gone"]);
-    assert!(
-        plan.inspection()
-            .findings
-            .iter()
-            .any(|finding| matches!(finding.reason, schema::FindingReason::QuestionResource))
-    );
-    assert!(
-        plan.inspection()
-            .limitations
-            .iter()
-            .any(|limit| limit.reason == schema::InspectionLimit::QuestionInspection)
-    );
+    assert!(plan.cleanup_limitations().is_empty());
     assert_eq!(decoded(&plan)["questions"], original["questions"]);
     assert!(schema::validate(&original).is_err());
 }
 
 #[test]
-fn uninterpretable_own_question_container_is_preserved_and_inspection_is_not_certified() {
+fn uninterpretable_own_question_container_is_preserved_without_auditing() {
     let (_root, plan) = prepare(
         json!({"name":"app","dependencies":["./gone"],"questions":[false]}),
         &["./gone"],
     );
     assert_eq!(decoded(&plan), json!({"name":"app","questions":[false]}));
-    assert!(!plan.inspection().is_complete());
-    assert!(
-        plan.inspection()
-            .remaining_limitations()
-            .any(|limitation| limitation.reason == schema::InspectionLimit::QuestionInspection)
-    );
+    assert!(plan.cleanup_limitations().is_empty());
 }
 
 #[test]
-fn advisory_budget_is_invocation_wide_but_safety_and_exact_preservation_are_complete() {
+fn unrelated_groups_do_not_create_cleanup_limitations_and_preservation_is_complete() {
     let mut groups = serde_json::Map::new();
     for index in 0..80 {
         groups.insert(format!("orphan-{index}"), json!({"payload":"secret"}));
     }
     let original = json!({"name":"app","dependencies":["./gone",false],"answers":groups});
     let (_root, plan) = prepare(original.clone(), &["./gone"]);
-    assert_eq!(plan.inspection().findings.len(), 32);
-    assert!(
-        plan.inspection()
-            .limitations
-            .iter()
-            .any(|limit| limit.phase == InspectionPhase::Remaining
-                && limit.reason == schema::InspectionLimit::Budget)
-    );
+    assert!(plan.cleanup_limitations().is_empty());
     assert!(plan.answer_deletions().is_empty());
     let mut expected = original;
     expected["dependencies"] = json!([false]);
     assert_eq!(decoded(&plan), expected);
-    assert!(!format!("{:?}", plan.inspection()).contains("secret"));
+    assert!(!format!("{:?}", plan.cleanup_limitations()).contains("secret"));
 }
 
 #[test]
-fn question_inspection_budget_also_bounds_valid_schema_compilation() {
+fn many_own_questions_are_preserved_without_question_compilation() {
     let questions: serde_json::Map<String, Value> = (0..80)
         .map(|index| (format!("q{index}"), json!({"type":"string"})))
         .collect();
@@ -544,13 +586,13 @@ fn question_inspection_budget_also_bounds_valid_schema_compilation() {
         json!({"name":"app","dependencies":["./gone"],"questions":questions}),
         &["./gone"],
     );
-    assert!(plan.inspection().findings.is_empty());
-    assert!(!plan.inspection().is_complete());
+    assert!(plan.cleanup_limitations().is_empty());
+    assert_eq!(decoded(&plan)["questions"].as_object().unwrap().len(), 80);
     assert!(decoded(&plan).get("dependencies").is_none());
 }
 
 #[test]
-fn sources_share_advisory_budget_without_limiting_identity_checks() {
+fn unrelated_source_content_does_not_limit_required_identity_checks() {
     let root = tempfile::tempdir().unwrap();
     write(
         root.path(),
@@ -573,17 +615,12 @@ fn sources_share_advisory_budget_without_limiting_identity_checks() {
     );
     let plan = prepare_remove(root.path(), &requests(&["first", "second", "third"])).unwrap();
     assert_eq!(plan.selected().len(), 3);
-    assert_eq!(plan.inspection().findings.len(), 32);
-    assert!(
-        plan.inspection()
-            .limitations
-            .iter()
-            .any(|limit| limit.path.ends_with("third/layer.json"))
-    );
+    assert!(plan.cleanup_limitations().is_empty());
+    assert_eq!(plan.discoveries().len(), 4);
 }
 
 #[test]
-fn self_source_uses_only_final_destination_attribution_for_completed_findings() {
+fn self_source_preserves_unrelated_data_without_stale_audit_facts() {
     let root = tempfile::tempdir().unwrap();
     write(
         root.path(),
@@ -591,18 +628,7 @@ fn self_source_uses_only_final_destination_attribution_for_completed_findings() 
     );
     let plan = prepare_remove(root.path(), &requests(&["app"])).unwrap();
     assert_eq!(plan.discoveries().len(), 1);
-    assert!(
-        plan.inspection()
-            .findings
-            .iter()
-            .all(|finding| finding.phase != InspectionPhase::Source)
-    );
-    assert!(
-        plan.inspection()
-            .findings
-            .iter()
-            .any(|finding| finding.phase == InspectionPhase::Remaining)
-    );
+    assert!(plan.cleanup_limitations().is_empty());
     assert_eq!(
         decoded(&plan),
         json!({"name":"app","answers":{"legacy":false},"description":false})
@@ -647,26 +673,14 @@ fn invalid_retained_data_roundtrips_in_all_five_native_formats() {
 }
 
 #[test]
-fn original_indices_shift_without_invalidating_preservation_or_retained_findings() {
+fn cleanup_evidence_retains_original_indices_after_survivors_shift() {
     let (_root, plan) = prepare(
         json!({"name":"app","dependencies":["./gone","bad"],
         "answers":{"./gone":false}}),
         &["./gone"],
     );
-    assert!(
-        plan.inspection()
-            .findings
-            .iter()
-            .any(|finding| finding.phase == InspectionPhase::Original
-                && finding.location.starts_with("/dependencies/1"))
-    );
-    assert!(
-        plan.inspection()
-            .findings
-            .iter()
-            .any(|finding| finding.phase == InspectionPhase::Remaining
-                && finding.location.starts_with("/dependencies/0"))
-    );
+    assert_eq!(plan.cleanup_limitations()[0].selected_owner_indices, [0]);
+    assert_eq!(plan.cleanup_limitations()[0].unknown_survivor_indices, [1]);
     assert_eq!(
         decoded(&plan),
         json!({"name":"app","dependencies":["bad"],"answers":{"./gone":false}})
@@ -834,16 +848,10 @@ fn source_file_alias_of_destination_is_not_reported_as_a_separate_stale_source()
     )
     .unwrap();
     let plan = prepare_remove(root.path(), &requests(&["app"])).unwrap();
-    assert!(
-        plan.inspection()
-            .findings
-            .iter()
-            .all(|finding| finding.phase != InspectionPhase::Source)
-    );
-    assert!(
-        plan.inspection()
-            .limitations
-            .iter()
-            .all(|limit| limit.phase != InspectionPhase::Source)
+    assert!(plan.cleanup_limitations().is_empty());
+    assert_eq!(plan.discoveries().len(), 2);
+    assert_eq!(
+        decoded(&plan),
+        json!({"name":"app","answers":{"legacy":false}})
     );
 }

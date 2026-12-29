@@ -175,9 +175,9 @@ what an older binary or author intended.
 Hydragen does not automatically migrate, rename, merge, discard, or fall back to
 local name-keyed groups. A failed saved association stops add before prompts or
 writes, including when both a valid path group and an orphan old name group exist.
-Remove instead preserves unmatched groups and warns after a safe removal; it does
-not interpret them as answers for the selected local source. Supplied maps must
-use the new effective keys too; no legacy fallback is available there.
+Remove instead preserves unmatched groups silently; it does not interpret them as
+answers for the selected local source. Supplied maps must use the new effective
+keys too; no legacy fallback is available there.
 
 Manually changing a local reference from `../ui` to `../layers/ui` also requires
 moving its answer group to that exact new key, even if both paths reach the same
@@ -232,25 +232,34 @@ unknown without formatting.
 
 ### When answers are retained
 
+Preservation alone does not warrant a warning. Removal reports only demonstrated
+limitations of cleanup for the selected dependencies, after primary completion.
+The [operation-focused reporting design](../openspec/changes/focus-operation-diagnostics/design.md)
+explains this distinction.
+
 Removal never guesses ownership or sweeps orphan answers:
 
 - Unmatched groups, including older local name keys, remain unchanged. For
   `dependencies: ["../layer-a"]` with `answers.layer-a`, removing `../layer-a`
-  retains that group and warns explicitly. Name selection has the same cleanup
-  rule once its separate identity checks pass.
+  retains that group silently. Name selection has the same cleanup rule once its
+  separate identity checks pass.
 - If one owner of a shared key survives, the shared member remains. For example,
   removing only `rules@1.0.0` from declarations of both `rules@1.0.0` and
   `rules@2.0.0` retains `answers.rules`. Selecting every owner permits deletion
-  only if no unresolved survivor could own it.
+  only if no unresolved survivor could own it. Known surviving ownership is normal
+  preservation, not a warning that selected cleanup was incomplete.
 - Any unclassified surviving declaration prevents answer-ownership proof, so all
   answers are preserved. An invalid selected string does not acquire an answer
-  key merely because an answer member has the same text.
-- A non-object `answers` value is preserved as opaque data; the warning states
-  that answer cleanup was not performed.
+  key merely because an answer member has the same text. Warn only if an object
+  member at a selected schema-derived key exists, has a proven selected owner and
+  no known surviving owner, and unresolved surviving ownership is what prevents
+  its otherwise permitted deletion. Identify uncertainty, not exclusive ownership.
+- A non-object `answers` value is preserved as opaque data. Opacity alone cannot
+  establish a selected answer group or its owner and does not warrant a warning.
 
 A legacy-looking key matching a surviving published declaration keeps that
-association; removal cannot infer its earlier intent. Retention warnings identify
-the member or container and reason without printing saved answer payloads.
+association; removal cannot infer its earlier intent. Relevant cleanup warnings
+identify the affected member and reason without printing saved answer payloads.
 
 Remaining dependencies keep their order. Unrelated decoded values, including
 invalid metadata, the consumer's own questions, author representation and extra
@@ -280,13 +289,24 @@ This changes neither source content nor project, workspace or contribution files
 it does not render, capture contributions, use a registry or change Git, and does
 not establish that remaining contributions will work without the removed layer.
 
-After replacement, stderr warnings explicitly state that removal completed and
-identify retained data, remaining findings or incomplete inspection.
-Warnings about incomplete inspection concern genuinely curtailed intended checks,
-not the deliberate exclusion of source-question compilation. Findings are
-bounded; a truncated or not-fully-checked report is not a validity certificate.
+After replacement, primary completion write/flush precedes relevant stderr
+warnings. The legacy name-selected example simply reports
+`Removed layer-a from layer-b.`; its unmatched group remains
+unchanged without a warning. Exact-reference selection still reports the unchanged
+reference, not a name discovered just for display.
+Warnings identify actual selected-cleanup limitations, not unrelated findings,
+opaque containers alone or incompleteness of an unrequested audit. Remove does
+not compile the destination's own questions or run broad content audits solely to populate
+warnings. Required schema setup, safe decoding, classification, ownership and
+preservation checks remain in force. Relevant notices are bounded, not required
+safety checks.
+Quiet success is not a validity certificate or a new checking command.
 Completion uses the destination's valid name, otherwise the actual selected layer
-manifest path. Failed preparation reports the requested removal and concrete
+manifest path. Shared path presentation defaults to the layer-root-relative
+spelling, not a nested invocation directory, with base context and meaningful
+outside paths or absolute recovery locations when needed. Stored references,
+answer keys and metadata remain unchanged.
+Failed preparation reports the requested removal and concrete
 obstacle without claiming completed retention. Replacement failures identify
 staging leftovers where applicable; completion-delivery failures after replacement
 say the layer manifest was already updated.

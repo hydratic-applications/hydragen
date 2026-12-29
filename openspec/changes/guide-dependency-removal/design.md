@@ -4,9 +4,11 @@ The implemented removal command requires one or more positional selections.
 Exact stored references can remove unavailable sources without reading them;
 name lookup deliberately requires a complete direct identity universe. The
 operation-aware baseline removes declarations and only provably owned whole
-answer members, preserving uncertain data with warnings, not deleting files.
+answer members, preserving uncertain data, not deleting files.
 See the [initial design](../remove-layer-dependencies/design.md) and
-[prerequisite refinement](../validate-removal-prerequisites/design.md).
+[prerequisite refinement](../validate-removal-prerequisites/design.md), followed by
+the approved [operation-focused diagnostic policy](../focus-operation-diagnostics/design.md).
+This document inherits that policy without claiming its implementation or verification.
 This guided follow-up remains unimplemented; baseline integration and verification
 must be confirmed before its implementation.
 
@@ -58,33 +60,46 @@ there is no reason for guided convenience to weaken that boundary.
 
 ### Respect the operation-specific validation policy
 
-The subsequent agreed product rule distinguishes checking configuration from
-requiring full validity for an operation. Warn and proceed when the requested
-operation is safe despite configuration issues; stop when its prerequisites
-cannot be established. Once a checking command exists, warnings should point to
-it, without choosing or advertising an unimplemented command now.
+The agreed product rule distinguishes operation prerequisites from full validity.
+Proceed when the requested operation is safe despite unrelated configuration
+issues; stop when its prerequisites cannot be established. Warnings explain actual
+limitations or consequences of the requested work, not unrelated pre-existing
+defects or incompleteness of an unrequested audit. Once a checking command exists,
+relevant warnings can point to it; do not choose or advertise an unimplemented
+command now.
 
-Use the shared `validate-removal-prerequisites` contract, not the earlier
-full-validity gate. Guarded interpretation, selection, ownership and exact decoded
-preservation are prerequisites; unrelated metadata, questions and association
-findings are not. Whole-member cleanup requires at least one selected proven
-owner, all known owners selected and no unresolved survivor. Legacy/unmatched
-members, shared members with surviving owners and opaque answers remain with
-explicit outcome warnings; unknown survivors prevent all answer cleanup.
+Use `validate-removal-prerequisites` as refined by `focus-operation-diagnostics`,
+not the earlier full-validity gate or broad warning policy. Schema machinery
+readiness, guarded decoding/resources/filesystem safety, authoritative reference
+classification, selection, ownership and exact decoded preservation remain strict
+prerequisites; unrelated metadata, questions and association validity are not.
+Do not compile destination own questions or run broad original/remaining/source
+content audits purely to populate warnings. Required checks finish or block;
+removing an optional audit must not weaken the maintained schema or its setup.
+
+Whole-member cleanup requires at least one selected proven owner, all known
+owners selected and no unresolved survivor. Legacy/unmatched members, shared
+members with surviving owners and opaque answers remain unchanged; unknown
+survivors prevent all answer cleanup. Those preservation decisions do not change.
+Warn about withheld cleanup only if an object member exists at a selected
+schema-derived key, at least one proven owner is selected, no known owner survives,
+and unresolved surviving ownership prevents otherwise permitted deletion.
+Identify that member and the uncertainty, not exclusive selected ownership.
+Legacy groups, known surviving shared ownership, opacity alone and unrelated
+content remain silent. A non-object cannot establish a selected group or owner.
 Invalid selected strings never acquire keys by text equality. Strict generic
 load/validate/encode/add/init contracts remain unchanged.
 Intentional name-only source scope is not a warning-worthy defect or inspection
-refusal: an otherwise valid named source with questions needs no scope-only
-warning, while genuine budget limits or curtailed intended checks remain explicit.
-Do not use broad report completeness alone as the warning predicate or claim
-full-source certification.
+refusal; neither it nor unrequested audit limits trigger warnings. Do not use
+broad report completeness as the relevance predicate or claim full-source
+certification.
 
 ### Prepare choices from the destination only
 
 Refactor removal's existing current-layer preparation into a reusable read-only
 snapshot, preserving discovery, guarded decode, current-file guards, authoritative
-findings and declaration-to-key ownership multiplicity. Require an object root
-and an interpretable dependency array, not complete content validity. Expose one
+classification/ownership facts and declaration-to-key multiplicity. Require an
+object root and an interpretable dependency array, not complete content validity. Expose one
 typed choice per identical raw-string group, including invalid strings; retain
 every occurrence index. Its label is the escaped exact stored reference and its
 value is a typed group identity, not display text. Preserve non-string survivors
@@ -106,7 +121,8 @@ After preparation, if selectable reference groups exist, introduce `Remove depen
 <destination>` once through the shared guided-session logger. Use the native
 cliclack multi-select labelled `Dependencies to remove`. State locally:
 `Removes selected dependencies and answers proven to belong only to them, not source or project files.`
-Explain locally that uncertain answers remain with a warning.
+Explain locally that uncertain answers remain; do not promise a warning for every
+preserved value. Only demonstrated selected-cleanup limitations warn.
 Provide concise native Space/Enter control guidance beside the picker.
 
 Initially select nothing. Require at least one item; empty Enter stays in the
@@ -149,32 +165,56 @@ If the safely observed destination has absent or empty dependencies, return succ
 `No dependencies to remove from <destination>.` through the shared informational
 presentation on stdout. Do not open a session/picker, format, stage or write;
 leave even noncanonical bytes and pre-existing empty containers unchanged.
-Unrelated findings or unmatched answers do not turn that known empty list into
-a failure: report what remains or was not checked without claiming completed
-removal or cleaning up data. Unsafe decoding, a non-object root or non-array
-dependencies still blocks; non-string entries are not an empty list.
+Unrelated findings, unmatched answers or an unrequested audit's limits do not turn
+that known empty list into a failure or warning. Report the informational result
+without claiming completed removal, certifying validity or cleaning up data.
+Unsafe decoding, a non-object root or non-array dependencies still block;
+non-string entries are not an empty list.
 
 Successful guided removal completes once through the native session on stderr,
 using the established single/batch wording and selected stored references. No
 duplicate stdout result. Explicit execution retains compact stdout completion.
-Preserve duplicate-discovery warning timing/deduplication. After replacement only,
-attempt shared retention/remaining-findings/inspection-limit warnings, each
-independently stating completed removal without answer payloads or certification.
-Use the invocation-wide bounded findings budget without limiting safety proofs;
-deduplicate destination/self-source findings. All paths share the invocation
-opening state. Destination identity is its valid name or actual selected layer
-manifest path. Returned delivery failures after replacement are
-already-updated errors, not cancellation or no-change claims.
+Preserve duplicate-discovery warning timing/deduplication. After replacement,
+attempt the primary completion write/flush first, through the native stderr
+session for guided work or compact stdout for explicit work. Only then attempt
+best-effort stderr warnings for demonstrated selected-cleanup limitations. Each
+warning independently identifies completed removal, useful location and actual
+uncertainty without answer payloads, repeated success paragraphs or certification.
+Bound relevant notices to 32 invocation-wide, summarizing omitted relevant
+consequences rather than unrequested audit incompleteness; never bound required
+safety proofs. Do not report stale destination/self-source observations.
+All output shares the invocation opening state.
+
+Destination identity is its valid name or actual selected layer manifest path,
+using the shared layer-root-relative display policy. The selected layer manifest
+directory, not a nested invocation directory, is the established base. Keep
+stored choice/result references and answer keys unchanged, including absolute
+references; they are not display paths or metadata to reinterpret. Use shared
+typed path/base facts and existing observations, without new display-only I/O,
+canonicalization, string-prefix shortening or English/ANSI parsing. Outside
+locations retain meaningful base context or necessary absolute recovery paths;
+do not force every path relative.
+
+Returned completion prefix/write/flush failures after replacement remain fatal
+already-updated errors, not cancellation or no-change claims; suppress queued
+routine post-write warnings. Warning delivery stays best effort and cannot change
+completed-write status; normal completion has already been attempted, not deferred
+until after warnings. Delivery order does not guarantee cross-stream receipt.
+No rollback, descriptor probing or terminal reopening is introduced.
 
 ### Layer the specification on the removal baseline
 
 `layer-dependency-removal` exists in the implemented but unarchived prerequisite,
 not yet under maintained `openspec/specs/`. The delta in this change replaces the
-full prompt-free-route and help/feedback requirement blocks as refined by
-`validate-removal-prerequisites`, retaining all its cleanup, warning, trust and
-write-state requirements. Apply/archive answer association, initial removal and
-operation-aware removal prerequisites in dependency order first; do not create an unrelated duplicate
-baseline or rewrite its historical verification to claim guided behavior.
+full prompt-free-route and help/feedback requirement blocks as refined first by
+`validate-removal-prerequisites` and then `focus-operation-diagnostics`, retaining
+their complete bounded cleanup, relevance, path, trust and write-state contract.
+Synchronize/apply/archive predecessor specifications in dependency order: answer
+association, initial removal, operation-aware removal prerequisites, then
+operation-focused diagnostics, before this guide's MODIFIED blocks. Do not restore
+the superseded broad warning/inspection policy through a stale replacement block,
+create an unrelated duplicate baseline or rewrite historical verification to
+claim guided behavior.
 
 Keep AGENTS.md and README descriptions of the current prompt-free command until
 implementation. At implementation, revise them to distinguish explicit and guided
@@ -198,9 +238,11 @@ glossary term is needed.
 
 ## Migration Plan
 
-Implement after the answer-key/removal and operation-aware prerequisite baseline.
-There is no layer manifest format
-change or answer migration. Explicit invocations and ineligible bare invocations
+Implement only after the answer-key/removal, operation-aware prerequisite and
+`focus-operation-diagnostics` baseline is integrated and verified, with its
+specifications synchronized in the order above. Guided removal remains
+unimplemented by this reconciliation. There is no layer manifest format change or
+answer migration. Explicit invocations and ineligible bare invocations
 retain their behavior. Eligible bare invocations intentionally become guided;
 scripts should supply explicit selections and/or `--non-interactive`.
 Reverting this increment restores bare-invocation usage failure without changing

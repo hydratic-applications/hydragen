@@ -2,10 +2,57 @@ use std::fmt;
 use std::io::{self, Write};
 use std::path::PathBuf;
 
+#[cfg(test)]
 use hydragen::diagnostic_text::display;
 use hydragen::{CreatedLayerManifest, LayerManifestDiscovery, LayerManifestFormat};
 
+use crate::diagnostic_paths::{PathContext, PathRole};
 use crate::presentation::{Presentation, Severity};
+
+/// CLI-only context carried beside, rather than substituted into, typed errors.
+#[derive(Debug)]
+pub(crate) struct LayerContextError {
+    source: Box<dyn std::error::Error>,
+    paths: PathContext,
+}
+
+impl fmt::Display for LayerContextError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Context affects CLI adaptation, not the wrapped error's own Display
+        // contract or typed source chain.
+        fmt::Display::fmt(self.source.as_ref(), formatter)
+    }
+}
+
+impl std::error::Error for LayerContextError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.source.as_ref())
+    }
+}
+
+pub(crate) fn in_layer(
+    source: Box<dyn std::error::Error>,
+    root: &std::path::Path,
+    invocation: &std::path::Path,
+) -> Box<dyn std::error::Error> {
+    if crate::interaction::is_reported_cancellation(source.as_ref()) {
+        return source;
+    }
+    if matches!(
+        source.downcast_ref::<AddCommandError>(),
+        Some(AddCommandError::Verification { .. })
+    ) || matches!(
+        source.downcast_ref::<RemoveCommandError>(),
+        Some(RemoveCommandError::Verification { .. })
+    ) {
+        // Verification already owns its established root and invocation facts.
+        return source;
+    }
+    Box::new(LayerContextError {
+        source,
+        paths: PathContext::new(Some(root), Some(invocation)),
+    })
+}
 
 mod add_verification;
 mod content;
@@ -116,8 +163,16 @@ pub fn render_error(
 }
 
 /// Shared by init and future layer manifest readers, before refusing or loading a candidate.
+#[cfg(test)]
 fn duplicate_warning(
     discovery: &LayerManifestDiscovery,
+) -> Option<crate::diagnostic_body::Diagnostic> {
+    duplicate_warning_in(discovery, &PathContext::default())
+}
+
+fn duplicate_warning_in(
+    discovery: &LayerManifestDiscovery,
+    paths: &PathContext,
 ) -> Option<crate::diagnostic_body::Diagnostic> {
     if !discovery.has_duplicates() {
         return None;
@@ -134,7 +189,7 @@ fn duplicate_warning(
         .join(" > ");
     let mut model = crate::diagnostic_body::Diagnostic::new(format!(
         "Multiple layer manifests found in '{}': {names}.",
-        display(discovery.directory.display())
+        paths.path(&discovery.directory, PathRole::FileSystem)
     ));
     model
         .details
@@ -144,13 +199,16 @@ fn duplicate_warning(
     Some(model)
 }
 
-pub fn warn_duplicates(
+pub(crate) fn warn_duplicates_in(
     discovery: &LayerManifestDiscovery,
+    root: Option<&std::path::Path>,
+    directory: &std::path::Path,
     presentation: Presentation,
     invocation: &crate::presentation::InvocationOutput,
 ) {
-    if let Some(warning) = duplicate_warning(discovery) {
-        // Diagnostic delivery must not turn a completed write into a failure.
+    let paths = PathContext::new(root, Some(directory));
+    if let Some(mut warning) = duplicate_warning_in(discovery, &paths) {
+        paths.explain(&mut warning);
         report_warning(&warning, presentation, invocation);
     }
 }
@@ -158,14 +216,15 @@ pub fn warn_duplicates(
 fn observation_warning(
     created: &CreatedLayerManifest,
 ) -> Option<crate::diagnostic_body::Diagnostic> {
+    let paths = PathContext::selected(&created.path);
     match &created.observation {
-        Ok(discovery) => duplicate_warning(discovery),
+        Ok(discovery) => duplicate_warning_in(discovery, &paths),
         Err(error) => {
             let mut model = crate::diagnostic_body::Diagnostic::new(format!(
                 "Layer manifest '{}' was created, but duplicate checking failed.",
-                display(created.path.display())
+                paths.path(&created.path, PathRole::FileSystem)
             ));
-            let cause = operations::load(error);
+            let cause = operations::load_in(error, &paths);
             model.details.push(cause.summary);
             model.details.extend(cause.details);
             model.correction = if matches!(
@@ -197,7 +256,7 @@ pub fn report_observation(
 
 /// The production stderr boundary, with an injected writer for bounded delivery
 /// tests. It neither re-observes the filesystem nor changes creation state.
-fn report_observation_to(
+pub(crate) fn report_observation_to(
     created: &CreatedLayerManifest,
     presentation: Presentation,
     invocation: &crate::presentation::InvocationOutput,
@@ -695,7 +754,7 @@ mod tests {
             }),
         };
         let warning = observation_warning(&created).unwrap().body();
-        assert!(warning.starts_with("Layer manifest '/app/layer.yaml' was created"));
+        assert!(warning.starts_with("Layer manifest 'layer.yaml' was created"));
         assert!(warning.contains("Internal layer manifest schema error."));
         assert!(warning.contains("changing valid input will not resolve it"));
         assert!(!warning.contains("No files were changed"));
@@ -829,10 +888,7 @@ mod tests {
             assert!(!message.contains("No files were changed"));
             match state {
                 AddCompletionState::Updated => {
-                    assert!(message.contains(&format!(
-                        "{escaped}{}layer.json' was already updated",
-                        std::path::MAIN_SEPARATOR
-                    )))
+                    assert!(message.contains("'layer.json' was already updated"))
                 }
                 AddCompletionState::Unchanged => assert!(message.contains("was not updated")),
             }
@@ -872,7 +928,8 @@ mod tests {
             }),
         };
         let warning = observation_warning(&created).unwrap().body();
-        assert_eq!(warning.matches(escaped).count(), 3, "{warning:?}");
+        assert_eq!(warning.matches(escaped).count(), 1, "{warning:?}");
+        assert!(warning.contains("'layer.json' was created"));
         assert!(warning.contains("\n\n"), "{warning:?}");
         assert!(warning.contains("Tip:"), "{warning:?}");
         assert!(!warning.contains('\u{1b}'), "{warning:?}");
@@ -890,7 +947,7 @@ mod tests {
         assert!(message.starts_with("Could not inspect the selected layer manifest at '"));
         assert!(message.contains(&cause));
         assert!(message.contains("was not replaced."));
-        assert!(message.contains(&path.display().to_string()));
+        assert!(message.contains("'missing-layer.yaml'"));
         assert!(!message.contains("No files were changed"));
         assert!(!message.contains("already updated"));
     }
@@ -983,7 +1040,7 @@ mod tests {
             }),
         };
         let warning = observation_warning(&created).unwrap().body();
-        assert!(warning.contains("Layer manifest '/project/layer.jsonc' was created"));
+        assert!(warning.contains("Layer manifest 'layer.jsonc' was created"));
         assert!(warning.contains("duplicate checking failed"));
         assert!(!warning.contains("No files were changed"));
     }
@@ -999,7 +1056,7 @@ mod tests {
         };
         let warning = observation_warning(&created).unwrap().body();
         assert!(warning.contains("was created, but duplicate checking failed."));
-        assert!(warning.contains("No layer manifest found in '/project'."));
+        assert!(warning.contains("No layer manifest found in '.'."));
         assert!(warning.contains("Inspect the reported paths"));
         assert!(!warning.contains("hydragen init"));
         assert!(!warning.contains("No files were changed"));

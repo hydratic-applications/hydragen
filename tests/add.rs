@@ -571,15 +571,10 @@ fn nearest_occupied_selection_is_not_skipped_for_valid_parent_or_lower_priority(
         let output = run(&nested, &["add", "../missing"], &[]);
         assert!(!output.status.success());
         let error = text(&output.stderr);
+        assert!(error.contains("'layer.yaml'"), "{error}");
         assert!(
-            error.contains(
-                &nested
-                    .canonicalize()
-                    .unwrap()
-                    .join("layer.yaml")
-                    .display()
-                    .to_string()
-            )
+            !error.contains("Paths are relative"),
+            "the occupied nested layer is itself the base"
         );
         assert!(
             !error.contains("source argument"),

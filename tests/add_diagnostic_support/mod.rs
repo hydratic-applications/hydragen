@@ -214,13 +214,8 @@ impl Case {
                     let external = case.root.path().join("external.yaml");
                     fs::rename(case.app.join("layer.yaml"), &external).unwrap();
                     symlink(&external, case.app.join("layer.yaml")).unwrap();
-                    case.facts.push(format!(
-                        "Cannot edit symlinked current layer manifest '{}'.",
-                        fs::canonicalize(&case.app)
-                            .unwrap()
-                            .join("layer.yaml")
-                            .display()
-                    ));
+                    case.facts
+                        .push("Cannot edit symlinked current layer manifest 'layer.yaml'.".into());
                     case.facts.extend(strings(&[
                         "regular layer manifest file instead",
                         "link and its target have not been changed",
@@ -361,13 +356,8 @@ impl Case {
             }
             "current-decode" => {
                 case.current("[");
-                case.facts.push(format!(
-                    "Could not decode yaml layer manifest '{}'.",
-                    fs::canonicalize(&case.app)
-                        .unwrap()
-                        .join("layer.yaml")
-                        .display()
-                ));
+                case.facts
+                    .push("Could not decode yaml layer manifest 'layer.yaml'.".into());
                 case.facts
                     .extend(strings(&["Details:", "Correct the yaml syntax"]));
                 case.absent.extend(strings(&["../rules", "hydragen init"]));
@@ -381,8 +371,7 @@ impl Case {
                 fs::remove_file(&path).unwrap();
                 fs::create_dir(&path).unwrap();
                 if label == "current-nonregular" {
-                    case.facts
-                        .push(fs::canonicalize(&path).unwrap().display().to_string());
+                    case.facts.push("'layer.yaml'".into());
                     case.facts
                         .push("The selected current layer manifest is not a regular file.".into());
                     case.absent.push("../rules".into());
@@ -452,9 +441,7 @@ impl Case {
                         .push("Conflicting source: Existing dependency '../stored'".into());
                     case.facts.push(format!(
                         "Existing source path: {}",
-                        fs::canonicalize(case.root.path().join("stored"))
-                            .unwrap()
-                            .display()
+                        Path::new("../stored").display()
                     ));
                 }
                 if label == "nested-conflict-previous-base" {
@@ -470,9 +457,7 @@ impl Case {
                 ]));
                 case.facts.push(format!(
                     "Requested source path: {}",
-                    fs::canonicalize(case.root.path().join("rules"))
-                        .unwrap()
-                        .display()
+                    Path::new("../rules").display()
                 ));
                 case.absent.extend(strings(&[
                     "hydragen upgrade",
@@ -552,10 +537,7 @@ impl Case {
             "existing-self-conflict" => {
                 case.current("name: app\ndependencies: [app@1.2.3]\n");
                 case.facts.extend(strings(&["Existing dependency 'app@1.2.3'", "Conflicting source: Current layer", "Remove or correct the existing dependency declaration that uses the current layer's reserved name"]));
-                case.facts.push(format!(
-                    "Current layer path: {}",
-                    fs::canonicalize(&case.app).unwrap().display()
-                ));
+                case.facts.push("Current layer path: .".into());
                 case.absent.extend(strings(&[
                     "Choose a source",
                     "Source '../rules'",
@@ -575,15 +557,11 @@ impl Case {
                 ]));
                 case.facts.push(format!(
                     "Existing source path: {}",
-                    fs::canonicalize(case.root.path().join("stored"))
-                        .unwrap()
-                        .display()
+                    Path::new("../stored").display()
                 ));
                 case.facts.push(format!(
                     "Declared source path: {}",
-                    fs::canonicalize(case.root.path().join("rules"))
-                        .unwrap()
-                        .display()
+                    Path::new("../rules").display()
                 ));
                 case.absent.extend(strings(&[
                     "Choose a source",
@@ -601,15 +579,10 @@ impl Case {
                     "Source '../self'",
                     "Conflicting source: Current layer",
                 ]));
-                case.facts.push(format!(
-                    "Current layer path: {}",
-                    fs::canonicalize(&case.app).unwrap().display()
-                ));
+                case.facts.push("Current layer path: .".into());
                 case.facts.push(format!(
                     "Requested source path: {}",
-                    fs::canonicalize(case.root.path().join("self"))
-                        .unwrap()
-                        .display()
+                    Path::new("../self").display()
                 ));
             }
             "mixed-existing-and-arguments" => {
@@ -677,7 +650,7 @@ impl Case {
                 *exact = exact.replacen(
                     "\n\n  Tip:",
                     &format!(
-                        "\n\n  Paths are relative to '{}'.\n\n  Tip:",
+                        "\n\n  Paths are relative to layer root '{}'.\n\n  Tip:",
                         case.app.canonicalize().unwrap().display()
                     ),
                     1,
@@ -777,7 +750,11 @@ impl Case {
         // forbid leaking that root anywhere in the actual error facts/recovery.
         let without_base = text
             .lines()
-            .filter(|line| !line.trim_start().starts_with("Paths are relative to '"))
+            .filter(|line| {
+                !line
+                    .trim_start()
+                    .starts_with("Paths are relative to layer root '")
+            })
             .collect::<Vec<_>>()
             .join("\n");
         for absent in &self.absent {
@@ -788,7 +765,7 @@ impl Case {
             );
         }
         assert_eq!(
-            text.contains("Paths are relative to '"),
+            text.contains("Paths are relative to layer root '"),
             self.base,
             "{} base: {text}",
             self.label
@@ -796,7 +773,7 @@ impl Case {
         if self.base {
             assert!(
                 text.contains(&format!(
-                    "Paths are relative to '{}'.",
+                    "Paths are relative to layer root '{}'.",
                     fs::canonicalize(&self.app).unwrap().display()
                 )),
                 "{text}"

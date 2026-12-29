@@ -163,25 +163,33 @@ overwhelming.
 Follow the foundations' distinction between checking validity and requiring it
 for an operation. In new or revised command designs, identify the facts that must
 be valid to execute safely. Configuration issues outside those prerequisites
-produce actionable warnings, not an automatic refusal of the requested operation.
+do not automatically refuse the operation or produce warnings. Warn only about
+actual limitations or consequences relevant to the requested work, not unrelated
+pre-existing defects or incompleteness of an unrequested configuration audit.
 Issues that prevent safe interpretation, selection, preservation or execution
 remain blocking errors. Successful work must not certify unrelated configuration.
 
 Keep the maintained schema and shared validators authoritative; this policy
 changes the consequence of a finding, not its validity or the schema's acceptance
-rules. Do not silently skip checks, normalize invalid values, migrate ambiguous
-answer groups, discard unrelated data, or bypass parse/resource/filesystem safety.
+rules. Do not silently skip required checks, normalize invalid values, migrate
+ambiguous answer groups, discard unrelated data, or bypass
+parse/resource/filesystem safety.
 When continuing with issues, preserve unrelated decoded values and distinguish
 existing findings from problems introduced by the planned change. Do not require
 a wholly valid final document merely as a proxy for proving a targeted safe edit.
 
-Warnings should identify the layer manifest and useful issue locations. Once a
-dedicated checking command exists, point to its implemented command path for a
-complete report; until then, do not advertise a nonexistent command or settle its
+Relevant warnings should identify useful layer manifest/member locations without
+repeating the same path or completed-state paragraph. Once a dedicated checking
+command exists, point to its implemented command path for a complete report;
+until then, do not advertise a nonexistent command or settle its
 name here. Keep schema machinery/setup failures distinct from content findings.
 
 Remove has a bounded operation-specific contract described below and in the
-[removal prerequisite design](openspec/changes/validate-removal-prerequisites/design.md).
+[removal prerequisite design](openspec/changes/validate-removal-prerequisites/design.md),
+with the implemented reporting/inspection refinement in
+[focus-operation-diagnostics](openspec/changes/focus-operation-diagnostics/design.md).
+Earlier prerequisite verification describes its own implementation snapshot,
+not evidence for the revised reporting behaviour.
 It is not a general tolerant-loading mode. Generic strict loading, identity,
 validation and encoding, plus add and init, retain their existing full-validity
 gates. Further operations need their own reviewed prerequisites, preservation
@@ -264,7 +272,8 @@ compatibility, published add/upgrade support, or rendering. See the
 
 Apply the shared lowercase name policy to every strict loader, init flag, guided
 answer, completed directory-derived candidate and removal name projection.
-An invalid destination name is a removal finding, not a selection prerequisite.
+An invalid destination name is not a removal selection prerequisite or by itself
+a warning.
 Never trim, lowercase, or sanitise
 explicit names or names loaded from layer manifests. Directory names and path
 text are not layer names. Only omitted init names use the conservative suggestion
@@ -670,6 +679,19 @@ and a failure count, without redundant numbering. Prefer original reference
 spelling with base context when needed, retaining actionable file, field, conflict
 and staging/cleanup paths. For a missing current layer, retain the directory/parent
 search, recovery and accurate no-change result without the invocation path.
+In an established layer context, default diagnostic filesystem paths to that
+layer's root-relative spelling, not an absolute path or a nested invocation base.
+Share typed base/path-role facts across commands; distinguish displayed filesystem
+paths from unchanged stored/supplied references, answer keys and metadata.
+Use native path-component/known-identity relationships, never string-prefix
+shortening, extra canonicalization or English/ANSI parsing. Keep a meaningful
+base for outside paths and absolute paths where native volumes, ambiguity or
+real-path recovery require them. Do not force every path relative.
+Report primary completion before relevant post-write warnings across commands.
+Keep selection warnings before dependent failures, established streams/exits,
+best-effort diagnostics and invocation spacing. A returned completion write/flush
+failure retains fatal already-created/updated state and suppresses queued routine
+post-write warnings; ordering does not guarantee cross-stream receipt.
 Review families together in captured and bounded actual-terminal output; shared
 layout and passing snapshots alone do not establish clear, useful wording.
 
@@ -925,7 +947,7 @@ decoded observation of the actual selected layer manifest. Require an object
 root and, when present, an array of dependencies. Parse, duplicate-key, scalar,
 UTF-8, decode/edit-resource, schema machinery and filesystem failures remain
 blocking. Missing/empty dependencies make explicit requests unknown. Preserve
-unrelated invalid metadata, questions and answer shapes with attributed findings,
+unrelated invalid metadata, questions and answer shapes unchanged,
 not fabricated valid metadata or a blanket refusal.
 
 Compare each unchanged argument with exact stored string entries first. Select
@@ -940,8 +962,8 @@ Only arguments without exact matches need declared-name lookup. Classify
 published names offline, and establish every direct local identity through shared
 guarded read-only decoding and a schema-valid name projection from an object root,
 resolving stored paths from the selected layer manifest's directory. Unrelated
-source structural/association findings do not invalidate that identity; attribute
-findings on already-read sources without extra warning-only reads. Even a
+source structural/association findings do not invalidate that identity or
+automatically trigger warnings. Do not add warning-only source reads. Even a
 published-name request is uncertain while any declaration is unclassified or
 local identity is unknown. Identical references form one group; distinct
 references with the same name remain ambiguous, even for one resolved directory.
@@ -976,9 +998,9 @@ Re-add cannot restore deleted answers; no backup fields or reset workflow are ad
 Reuse shared native canonical serialization, guarded decoding and the add/remove
 replacement lifecycle above. Construct the complete expected value from the
 immutable original and frozen deletion/retention plan. Recheck operation
-prerequisites and authoritative findings, then prove exact decoded equality to
-that expected value, allowing only planned deletions and specified empty-container
-cleanup. Whole validity, finding counts or shifted location strings are not a
+prerequisites and authoritative classification/ownership facts, then prove exact
+decoded equality to that expected value, allowing only planned deletions and
+specified empty-container cleanup. Whole validity, finding counts or shifted location strings are not a
 preservation proof. Refuse lossy/unrepresentable candidates before staging.
 Keep strict generic loading/encoding and add/init gates unchanged. A failed
 request, including a later already-removed request, must not format or write the
@@ -993,19 +1015,27 @@ For several, use `Removed layers from <destination>.` and one `Removed (N):`
 list in first-request order. Use names established during required name lookup,
 otherwise unchanged stored references; never read sources just for display.
 Use the destination's schema-valid name or the actual selected layer manifest
-path when no valid name exists. After successful replacement only, attempt
-best-effort stderr warnings for retained members/containers and their reasons,
-remaining findings and incomplete inspection before normal completion. Each
-warning must independently state completed removal and what remains or was not
-checked, without saved answer payloads or a nonexistent checking command.
-Keep retention reasons independent of final findings, including resolved collisions.
-Genuine budget limits or curtailed intended question inspection need explicit
-warnings; intentional source-question scope exclusions alone do not.
-Bound advisory findings/inspection to 32 invocation-wide across destination and
-already-read sources, with an explicit incomplete marker; necessary safety checks
-must still finish or block. Deduplicate self-source observations against the
-updated destination rather than reporting a stale unchanged source snapshot.
-Do not emit queued completed-retention warnings on failed preparation/replacement.
+path when no valid name exists, using shared layer-context display. After successful
+replacement, attempt normal stdout completion write/flush first, then best-effort
+stderr warnings only for demonstrated selected-cleanup limitations. Warn when an
+existing object member at a selected schema-derived key has a proven selected
+owner, no known surviving owner, and unresolved surviving ownership prevents its
+otherwise permitted deletion. Describe uncertainty, not exclusive selected ownership.
+Unmatched legacy groups, shared groups still owned by survivors, opaque answers
+alone, unrelated source/destination metadata/questions and unrequested audit limits
+do not automatically warn. Opacity cannot establish a selected group or its owner.
+The legacy name-selection example reports only `Removed layer-a from layer-b.`
+without an orphan/retained-data warning.
+Remove broad advisory own-question/content audits used only to populate warnings,
+not required schema setup, guarded decoding, name projection, classification,
+association facts, representability or exact preservation checks. Keep shared
+validators authoritative and strict callers unchanged. Necessary checks finish or
+block. Bound relevant notices to 32 invocation-wide, with a relevant-consequence
+overflow summary, not a whole-configuration incompleteness claim.
+Each delivered warning independently identifies completed removal and the useful
+limitation/location without saved payloads, repeated success paragraphs or a
+nonexistent checking command. Do not report stale self-source observations or
+emit queued post-write warnings on failed preparation, replacement or completion.
 Failures lead with requested removal and the concrete obstacle, preserving
 no-change versus staging-leftover versus already-updated state and useful recovery.
 Complete once on stdout with shared green-success styling when eligible; warnings
