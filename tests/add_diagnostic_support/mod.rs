@@ -789,14 +789,7 @@ impl Case {
             // prerequisite, syntax-only and absolute-only failures do not.
             case.base = true;
             if let Some(exact) = &mut case.exact {
-                *exact = exact.replacen(
-                    "\n\n  Tip:",
-                    &format!(
-                        "\n\n  Paths are relative to '{}'.\n  Tip:",
-                        case.app.canonicalize().unwrap().display()
-                    ),
-                    1,
-                );
+                *exact = with_declaring_base(exact, &case.app.canonicalize().unwrap());
             }
         }
         #[cfg(unix)]
@@ -989,4 +982,41 @@ impl Case {
 
 fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).into()).collect()
+}
+
+fn with_declaring_base(exact: &str, base: &Path) -> String {
+    let (headline, supporting) = exact
+        .split_once("\n\n")
+        .expect("approved direct transcript has supporting content");
+    // Context shares the useful-details block with recovery, if present. With
+    // no recovery, keep the operation-state footer in its own block.
+    let separator = if supporting == "  No files were changed.\n" {
+        "\n\n"
+    } else {
+        "\n"
+    };
+    format!(
+        "{headline}\n\n  Paths are relative to '{}'.{separator}{supporting}",
+        base.display()
+    )
+}
+
+#[test]
+fn declaring_base_transcripts_preserve_no_tip_errors_and_recovery_blocks() {
+    let base = Path::new(r"\\?\C:\layers\app");
+    let context = format!("  Paths are relative to '{}'.", base.display());
+    let no_tip = "Error: A layer cannot be added to itself.\n\n  No files were changed.\n";
+    assert_eq!(
+        with_declaring_base(no_tip, base),
+        format!(
+            "Error: A layer cannot be added to itself.\n\n{context}\n\n  No files were changed.\n"
+        )
+    );
+    let recovery = "Error: No layer manifest found in '../layer-b'.\n\n  Tip: Choose an existing layer directory, or run 'hydragen init'\n  in '../layer-b' to initialise it as a layer.\n\n  No files were changed.\n";
+    assert_eq!(
+        with_declaring_base(recovery, base),
+        format!(
+            "Error: No layer manifest found in '../layer-b'.\n\n{context}\n  Tip: Choose an existing layer directory, or run 'hydragen init'\n  in '../layer-b' to initialise it as a layer.\n\n  No files were changed.\n"
+        )
+    );
 }

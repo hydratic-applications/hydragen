@@ -176,3 +176,30 @@ Validation of the merged result on the same local stable toolchain:
 No lint, platform/MSRV matrix, or historical PR evaluator rerun is claimed for
 this conflict-resolution increment. The local logs are under
 `/private/var/folders/p9/02qtjw2138dd0jbmmjb0k45r0000gp/T/opencode/hydragen-cycle-merge-validation/`.
+
+## Windows expected-transcript correction
+
+PR #32 run `52441247121`, Windows job `162224588863`, failed the captured
+diagnostic family at commit `78ef1a3`. The actual self-dot error retained a
+conservative declaring-base row for the Windows extended canonical path. The
+fixture's expected transcript did not: it inserted that row by replacing a
+`Tip:` anchor which the user had explicitly removed from self-add errors.
+
+Corrected only the expected-transcript fixture. The helper now inserts context
+after the headline, keeping operation state in a separate block when no recovery
+exists and preserving the existing details/recovery layout otherwise.
+A platform-independent regression uses an extended Windows path to assert both
+exact no-tip and recovery transcripts. No production diagnostics, accepted input,
+identity evidence, path behaviour, or historical corpus expectation changed.
+
+Local validation after the correction:
+
+- `cargo fmt --all -- --check`: passed.
+- `cargo test --locked --test add_diagnostics --test interactive_add`:
+  **3 captured-diagnostic tests and 15 terminal tests passed**, including the
+  new expected-transcript regression in both targets.
+- Diff whitespace and the new none-impact assessment schema: passed.
+
+These local runs do not execute the Windows runtime. The pushed PR's Windows
+stable/MSRV CI job provides platform confirmation; its outcome must be checked
+separately rather than inferred from macOS results.
