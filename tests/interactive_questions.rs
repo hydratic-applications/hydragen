@@ -350,10 +350,7 @@ fn eligible_terminal_answer_files_never_open_sessions_for_complete_or_rejected_i
             terminal.assert_compact();
             if succeeds {
                 assert!(terminal.stderr.is_empty());
-                assert_eq!(
-                    plain(&terminal.stdout),
-                    "\n✓ Added rules to app.\n\nAnswers saved (1)\n  rules\n"
-                );
+                assert_eq!(plain(&terminal.stdout), "\n✓ Added rules to app.\n");
                 assert_eq!(
                     fixture.stored()["answers"]["rules"],
                     json!({"q":"old","saved":false})
@@ -383,6 +380,98 @@ fn eligible_terminal_answer_files_never_open_sessions_for_complete_or_rejected_i
             assert_eq!(fs::read_to_string(&input).unwrap(), contents);
             assert_eq!(fs::read_dir(&fixture.app).unwrap().count(), 1);
             terminal.evidence(&format!("{route}-{label}"));
+        }
+    }
+}
+
+#[test]
+fn guided_add_and_answer_only_completions_end_at_one_concise_outro() {
+    for narrow in [false, true] {
+        for no_color in [false, true] {
+            for kind in ["added", "answer-only", "batch-answer-only"] {
+                let mut fixture = Fixture::new();
+                let title = "Which button variant?";
+                let question = json!({
+                    "button_variant":{"title":title,"enum":["primary","secondary"]}
+                });
+                fixture.source("layer-a", question.clone());
+                let batch = kind == "batch-answer-only";
+                let mut document = json!({"name":"layer-b","hydragen":"=0.1.0"});
+                let mut args = vec!["add", "../layer-a"];
+                if kind != "added" {
+                    document["dependencies"] = json!(["../layer-a"]);
+                }
+                if batch {
+                    fixture.source("layer-c", question);
+                    document["dependencies"] = json!(["../layer-a", "../layer-c"]);
+                    args.extend(["../layer-c", "../layer-a/./"]);
+                }
+                fs::write(fixture.path(), document.to_string()).unwrap();
+                let original = fs::read(fixture.path()).unwrap();
+                let before = fs::metadata(fixture.path()).unwrap();
+                let mut terminal = Session::spawn(
+                    &fixture.app,
+                    &args,
+                    Settings {
+                        narrow,
+                        no_color,
+                        require_terminals: true,
+                        ..Default::default()
+                    },
+                );
+                terminal.frame(0, "◆", &field("layer-a", "button_variant", Some(title)));
+                fixture.unchanged(&original, &before);
+                let since = terminal.send(b"\r");
+                if batch {
+                    terminal.frame(since, "◆", &field("layer-c", "button_variant", Some(title)));
+                    fixture.unchanged(&original, &before);
+                    terminal.send(b"\r");
+                }
+                assert!(terminal.finish().success(), "{}", plain(&terminal.stderr));
+                assert!(terminal.stdout.is_empty());
+                let stderr = plain(&terminal.stderr);
+                let expected = match kind {
+                    "added" => "Added layer-a to layer-b.",
+                    "answer-only" => "Saved answers for layer-a in layer-b.",
+                    _ => "Saved answers for layer-a, layer-c in layer-b.",
+                };
+                let (_, outro) = stderr.rsplit_once("\n└  ").expect("guided outro");
+                assert_eq!(
+                    outro.trim(),
+                    format!("{}{expected}", if no_color { "" } else { "✓ " }),
+                    "{stderr}"
+                );
+                assert_eq!(stderr.matches(expected).count(), 1, "{stderr}");
+                assert!(!stderr.contains("Answers saved"));
+                assert!(!stderr.contains("Already present"));
+                assert!(!stderr.contains("No changes needed"));
+                assert!(!outro.contains("primary"));
+                let stored = fixture.stored();
+                document["dependencies"] = if batch {
+                    json!(["../layer-a", "../layer-c"])
+                } else {
+                    json!(["../layer-a"])
+                };
+                document["answers"] = json!({"layer-a":{"button_variant":"primary"}});
+                if batch {
+                    document["answers"]["layer-c"] = json!({"button_variant":"primary"});
+                }
+                assert_eq!(stored, document);
+                assert_eq!(
+                    fs::metadata(fixture.path()).unwrap().permissions().mode(),
+                    before.permissions().mode()
+                );
+                fixture.sources_unchanged();
+                assert_eq!(fs::read_dir(&fixture.app).unwrap().count(), 1);
+                if no_color {
+                    assert_no_colour(&terminal.stderr);
+                }
+                terminal.evidence(&format!(
+                    "concise-{kind}-{}-{}",
+                    if narrow { 40 } else { 80 },
+                    if no_color { "plain" } else { "styled" }
+                ));
+            }
         }
     }
 }

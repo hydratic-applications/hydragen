@@ -458,6 +458,13 @@ design everything upfront.
       uses shared blue info styling for all no-change add results, while actual
       additions retain green success styling. Neutral feedback remains successful
       stdout output; plain text, grouping and operational behaviour are unchanged.
+      The **implemented answer-summary refinement** removes the separate counted
+      `Answers saved` block. Added results keep their dependency summary;
+      answer-only updates use one sentence naming only layers receiving new
+      answers, in request order. Guided/unguided streams, persistence and
+      no-op/formatting distinctions remain unchanged.
+      See the [completion decision](changes/simplify-add-answer-summary/design.md#report-the-operations-result-not-a-second-answer-inventory)
+      and [answer-only decision](changes/simplify-add-answer-summary/design.md#make-answer-only-success-one-sentence-for-any-batch-size).
     - **Approved usage-error follow-up:** Root and subcommand parser failures use
       the shared compact red-cross error style in eligible terminals and meaningful
       plain output otherwise, under the existing colour controls. Explicit help
