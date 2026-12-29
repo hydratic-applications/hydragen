@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 mod add_diagnostic_support;
 mod add_pty_support;
+mod diagnostic_assert_support;
 mod diagnostic_body_support;
 mod diagnostic_style_support;
 mod permission_support;
@@ -624,18 +625,25 @@ fn missing_current_layer_is_concise_in_styled_and_plain_terminals() {
             );
             assert_eq!(output.status.exit_code(), 1);
             let plain = output.plain();
+            assert_eq!(plain.starts_with('\n'), mode != "ci", "{plain:?}");
+            assert!(!plain.starts_with("\n\n"), "{plain:?}");
             if mode == "styled" {
-                assert_eq!(plain, format!("\n✕ {expected}"));
+                diagnostic_assert_support::equivalent(
+                    &plain,
+                    &format!("\n✕ {expected}"),
+                    &["hydragen init"],
+                );
                 assert!(output.raw.lines().nth(1).unwrap().contains("\x1b[31m"));
                 diagnostic_style_support::assert_compact_roles(&output.raw, true);
             } else {
-                assert_eq!(
-                    plain,
-                    if mode == "ci" {
-                        expected.into()
+                diagnostic_assert_support::equivalent(
+                    &plain,
+                    &if mode == "ci" {
+                        expected.to_owned()
                     } else {
                         format!("\n{expected}")
-                    }
+                    },
+                    &["hydragen init"],
                 );
                 assert!(!output.raw.contains('\x1b'));
             }
@@ -810,7 +818,11 @@ fn mixed_stream_redirection_stays_plain_despite_force_and_does_not_prompt() {
             let file = fs::read_to_string(&capture).unwrap_or_default();
             let combined = format!("{}{file}", output.raw);
             assert!(!combined.contains('\x1b'));
-            assert!(combined.contains("Error: Could not resolve local directory '../missing'."));
+            assert!(diagnostic_assert_support::contains(
+                &combined,
+                "Error: Could not resolve local directory '../missing'.",
+                &["../missing"]
+            ));
         }
     }
 }
@@ -851,7 +863,13 @@ fn terminal_help_and_usage_failures_share_style_gates_without_discovery() {
         assert!(!output.plain().contains("Warning:"));
         assert!(!output.plain().contains("Could not add dependencies"));
         if label == "missing-args-40" {
-            assert!(output.plain().contains("Add requires at least one source."));
+            let plain = output.plain();
+            let headline = plain.trim_start_matches('\n').split("\n\n").next().unwrap();
+            diagnostic_assert_support::equivalent(
+                headline,
+                "✕ Error: Add requires at least one source.",
+                &[],
+            );
             assert!(output.plain().contains("<SOURCE>..."));
         }
         output.evidence(label);

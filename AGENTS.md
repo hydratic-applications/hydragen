@@ -695,6 +695,44 @@ post-write warnings; ordering does not guarantee cross-stream receipt.
 Review families together in captured and bounded actual-terminal output; shared
 layout and passing snapshots alone do not establish clear, useful wording.
 
+For one known failure, keep the failed action and concise reason together in the
+logical severity headline; keep supporting paths, fields and opaque details
+neutral. Use typed facts and authored clauses, not punctuation removal, case
+changes or English parsing of a child message. Independent batch causes retain
+ordered source groups. Tips give concrete next actions in plain language, naming
+the actual file/field where useful. For unknown removal, say the requested layer
+is not a dependency and suggest checking the name or copying its entry from
+`dependencies` in the actual selected layer manifest filename. Do not replace
+that action with unexplained “exact stored dependency reference” jargon or
+unrelated single-failure batch/path rules. Preserve independently useful recovery
+and security facts when simplifying current tips.
+
+The implemented `clarify-and-wrap-diagnostics` design extends compact prose
+rendering; see its verification record for executed coverage and limitations.
+Keep a small explicit authored-prose/literal boundary: existing String/field
+values default to opaque preservation, with explicit migration at mixed authored
+sites. Literal paths, commands, identifiers and escaped values, including internal
+spaces, must not be split or rewritten. Escape raw leaves once, not assembled
+bodies or already-escaped values. Do not infer atoms from quotes, English or ANSI,
+or blanket-wrap finished bodies. Adopt authored compact prose across the finite
+current-family inventory, not only tips, with narrow native/opaque dispositions.
+
+Keep `.body()`/plain Display canonical and unwrapped, without terminal I/O.
+Actual rendering takes resolved width, using help's shared 100-cell cap/fallback
+and display-cell measurement independent of ANSI. Account for visible severity
+prefixes, base/group indentation, field/number/source labels and Tip hanging
+continuations under their text. Preserve semantic manual line/paragraph breaks,
+not fixed-column authored sentence breaks. Preserve separate logical headline/body
+roles through final rendering so every headline continuation stays severity-styled;
+do not insert wrapped summary lines into the old first-line-only presentation.
+Long literal/opaque atoms may overflow truthfully. Plain, NO_COLOR, basic and
+CI/redirected output use the same width-resolution/layout rules, with actual
+visible prefix costs and fallback when unavailable. Native usage/examples retain
+their own layout without double wrapping; prompts, provenance, controls and
+result statuses are not redesigned. Test deterministic 40/80/cap/fallback widths,
+wide/combining Unicode, literal spaces/escapes, long atoms, nested labels,
+paragraphs and actual delivery without weakening state/stream/safety assertions.
+
 Use green `✓` success, blue `ℹ` info for neutral outcomes, yellow `▲ Warning:`
 headlines, and red `✕ Error:` headlines where styled. Info has no automatic `Info:`
 prefix and does not imply failure or change an operation's stream or exit status.
@@ -954,9 +992,14 @@ Compare each unchanged argument with exact stored string entries first. Select
 all occurrences of an identical raw string, including an invalid reference
 string, as one effective group. Do not trim, lowercase, expand home/environment
 syntax, normalise paths or match filesystem aliases. Mixed-array survivors remain
-unchanged, not filtered out of later proofs. All-exact batches must read no
-dependency directories or source layer manifests, including unselected sources;
+unchanged, not filtered out of later proofs. All-exact selection and cleanup must
+not depend on reading dependency directories or source layer manifests;
 unavailable sources or colliding declared names cannot block this route.
+After successful plan preparation, optional completion metadata may inspect only
+selected valid local sources through the existing guarded name projection.
+Reuse names already established for selection, keep display metadata separate
+from selection/ownership, and discard display-only observations and failures
+without warnings. Never inspect unselected sources solely for display.
 
 Only arguments without exact matches need declared-name lookup. Classify
 published names offline, and establish every direct local identity through shared
@@ -1012,8 +1055,12 @@ or promise contributions will still work.
 
 Report one effective selection as `Removed <dependency> from <destination>.`.
 For several, use `Removed layers from <destination>.` and one `Removed (N):`
-list in first-request order. Use names established during required name lookup,
-otherwise unchanged stored references; never read sources just for display.
+list in first-request order. Use unchanged stored references as the primary
+identity in both single and batch results. Append a local source's available
+declared name in parentheses, reusing required lookup evidence or the optional
+display-only lookup described above. Published references retain their full
+stored spelling, including version, without parentheses; invalid exact strings
+remain unchanged without a guessed name.
 Use the destination's schema-valid name or the actual selected layer manifest
 path when no valid name exists, using shared layer-context display. After successful
 replacement, attempt normal stdout completion write/flush first, then best-effort

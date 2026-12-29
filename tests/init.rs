@@ -5,6 +5,7 @@ use std::sync::{Arc, Barrier};
 
 use hydragen::LayerManifestFormat;
 use serde_json::{Value, json};
+mod diagnostic_assert_support;
 mod diagnostic_body_support;
 #[cfg(unix)]
 mod output_failure_support;
@@ -45,7 +46,14 @@ fn assert_failure(output: &Output, message: &str) {
     assert!(!output.status.success(), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains(message), "{stderr}");
+    assert!(
+        diagnostic_assert_support::contains(
+            &stderr,
+            message,
+            &["--name", "--author", "--description"]
+        ),
+        "{stderr}"
+    );
     assert!(!output.stderr.contains(&b'\x1b'));
 }
 
@@ -1396,11 +1404,13 @@ fn every_format_retains_exact_full_output_and_invalid_input_diagnostics() {
                 invalid.path(),
                 &["--format", format.extension(), field, "\u{85}"],
             );
-            assert_failure(&output, &format!("Invalid value for '{field}'."));
+            assert_failure(&output, &format!("Invalid value for '{field}':"));
             let error = String::from_utf8_lossy(&output.stderr);
-            assert!(
-                error.contains("The value must contain at least one non-whitespace character.")
-            );
+            assert!(diagnostic_assert_support::contains(
+                &error,
+                "the value must contain at least one non-whitespace character.",
+                &[]
+            ));
             assert_eq!(error.contains("omit this optional flag"), field != "--name");
             assert_eq!(error.matches("No files were changed.").count(), 1);
             diagnostic_body_support::assert_compact(&error);
@@ -1541,13 +1551,28 @@ fn duplicate_refusal_warns_once_in_priority_order_before_error() {
         assert!(stderr.starts_with("Warning: Multiple layer manifests"));
         assert!(stderr.contains("Multiple layer manifests found in '.'"));
         assert!(!stderr.contains(&*directory.path().canonicalize().unwrap().to_string_lossy()));
-        assert!(stderr.contains("layer.yaml, layer.yml, layer.toml, layer.json, layer.jsonc."));
-        assert!(stderr.contains("layer.yaml takes priority"));
-        assert!(
-            stderr.contains(
-                "priority: layer.yaml > layer.yml > layer.toml > layer.json > layer.jsonc"
-            )
-        );
+        let filenames = [
+            "layer.yaml",
+            "layer.yml",
+            "layer.toml",
+            "layer.json",
+            "layer.jsonc",
+        ];
+        assert!(diagnostic_assert_support::contains(
+            &stderr,
+            "layer.yaml, layer.yml, layer.toml, layer.json, layer.jsonc.",
+            &filenames
+        ));
+        assert!(diagnostic_assert_support::contains(
+            &stderr,
+            "layer.yaml takes priority",
+            &filenames
+        ));
+        assert!(diagnostic_assert_support::contains(
+            &stderr,
+            "priority: layer.yaml > layer.yml > layer.toml > layer.json > layer.jsonc",
+            &filenames
+        ));
         assert!(stderr.contains("not merged"));
         assert!(!stderr.contains("loaded"));
         assert!(!stderr.contains("Using"));

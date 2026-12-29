@@ -1,7 +1,8 @@
 //! Source-independent exact selection and conservative direct-name removal.
 //!
 //! Plans freeze an observation, not a lock. Only application mutates the selected
-//! destination; sources are read solely when at least one request needs a name.
+//! destination. Selection reads sources only when a request needs a name; after
+//! candidate proof, selected local sources may supply optional display names.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -16,8 +17,8 @@ use crate::layer_manifest::{
     self, DecodedLayerManifest, LayerManifestDiscovery, LayerManifestError, MetadataError,
 };
 
-/// A declaration selected once, in first-request order. No display-only lookups
-/// are performed: `name` is absent for exact-selected locals in all-exact batches.
+/// A declaration selected once, in first-request order. Selection `name` remains
+/// absent for exact-selected locals in all-exact batches.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemovalSelection {
     /// First occurrence, retained for useful single-location attribution.
@@ -27,6 +28,8 @@ pub struct RemovalSelection {
     pub reference: String,
     pub answer_key: Option<AnswerKey>,
     pub name: Option<String>,
+    /// Optional local name for completion only, never selection or mutation proof.
+    pub display_name: Option<String>,
     pub request: SourceOrigin,
 }
 
@@ -327,13 +330,37 @@ fn projected_name(observed: &DecodedLayerManifest) -> Result<String, LayerManife
 /// computed for the entire batch before any dependency path is interpreted.
 pub fn prepare_remove(invocation: &Path, requests: &[String]) -> Result<RemovePlan, RemoveFailure> {
     let mut cache = IdentityCache::default();
-    prepare_with(
+    let mut plan = prepare_with(
         invocation,
         requests,
         |base, reference, discoveries, current| {
             cache.observe(base, reference, discoveries, current)
         },
-    )
+    )?;
+    enrich_display_names(&mut plan, &mut cache);
+    Ok(plan)
+}
+
+fn enrich_display_names(plan: &mut RemovePlan, cache: &mut IdentityCache) {
+    for entry in &mut plan.selected {
+        if !matches!(
+            schema::classify_reference(&entry.reference),
+            Ok(Reference::Local(_))
+        ) {
+            continue;
+        }
+        entry.display_name = entry.name.clone().or_else(|| {
+            // Display-only observations must not join the operation's warnings.
+            cache
+                .observe(
+                    &plan.directory,
+                    &entry.reference,
+                    &mut Vec::new(),
+                    &plan.current,
+                )
+                .ok()
+        });
+    }
 }
 
 fn prepare_with(
@@ -564,6 +591,7 @@ fn prepare_with(
                 reference: reference.into(),
                 answer_key: associations.occurrences[index].key.clone(),
                 name: names[index].clone(),
+                display_name: None,
                 request: origin,
             });
         }
@@ -903,6 +931,80 @@ mod tests {
             plan.selected()[2].answer_key.as_ref().unwrap().as_str(),
             "@team/ui"
         );
+    }
+
+    #[test]
+    fn completion_reuses_selection_names_without_a_second_source_read() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        fs::create_dir(&source).unwrap();
+        let source_path = source.join("layer.json");
+        fs::write(&source_path, r#"{"name":"rules"}"#).unwrap();
+        fs::write(
+            root.path().join("layer.json"),
+            r#"{"name":"app","dependencies":["./source"]}"#,
+        )
+        .unwrap();
+        let mut cache = IdentityCache::default();
+        let mut reads = 0;
+        let mut plan = prepare_with(
+            root.path(),
+            &requests(&["rules"]),
+            |base, reference, discoveries, current| {
+                reads += 1;
+                cache.observe(base, reference, discoveries, current)
+            },
+        )
+        .unwrap();
+        assert_eq!(reads, 1);
+        let selected = plan.selected.clone();
+        let candidate = plan.candidate.clone();
+        let expected = plan.expected.clone();
+        let discoveries = plan.discoveries.len();
+        fs::remove_file(source_path).unwrap();
+        // An empty cache makes accidental repeated projection lose the name.
+        enrich_display_names(&mut plan, &mut IdentityCache::default());
+        assert_eq!(plan.selected[0].display_name.as_deref(), Some("rules"));
+        let mut without_display = plan.selected.clone();
+        without_display[0].display_name = None;
+        assert_eq!(without_display, selected);
+        assert_eq!(plan.candidate, candidate);
+        assert_eq!(expected_document(&plan).unwrap(), expected);
+        assert_eq!(plan.discoveries.len(), discoveries);
+    }
+
+    #[test]
+    fn completion_reuses_cached_identity_for_exact_selection_and_ignores_display_in_proof() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        fs::create_dir(&source).unwrap();
+        let source_path = source.join("layer.json");
+        fs::write(&source_path, r#"{"name":"rules"}"#).unwrap();
+        fs::write(
+            root.path().join("layer.json"),
+            r#"{"name":"app","dependencies":["./source"]}"#,
+        )
+        .unwrap();
+        let mut plan = prepare_with(root.path(), &requests(&["./source"]), |_, _, _, _| {
+            panic!("exact selection does not need identity")
+        })
+        .unwrap();
+        let mut cache = IdentityCache::default();
+        cache
+            .observe(root.path(), "./source", &mut Vec::new(), &plan.current)
+            .unwrap();
+        fs::remove_file(source_path).unwrap();
+        enrich_display_names(&mut plan, &mut cache);
+        assert!(plan.selected[0].name.is_none());
+        assert_eq!(plan.selected[0].display_name.as_deref(), Some("rules"));
+        let expected = plan.expected.clone();
+        plan.selected[0].display_name = Some("different-display-only-name".into());
+        assert_eq!(expected_document(&plan).unwrap(), expected);
+        assert_eq!(
+            layer_manifest::edit::remove_dependencies(&plan).unwrap(),
+            plan.candidate
+        );
+        apply_remove(&plan).unwrap();
     }
 
     #[test]

@@ -13,6 +13,7 @@ use portable_pty::{
     Child, CommandBuilder, ExitStatus, MasterPty, PtyPair, PtySize, native_pty_system,
 };
 use serde_json::{Value, json};
+mod diagnostic_assert_support;
 mod diagnostic_body_support;
 mod diagnostic_style_support;
 mod support;
@@ -5079,7 +5080,21 @@ fn author_component_and_conflict_errors_are_compact_clear_and_truthful_in_termin
                 assert!(session.stdout.is_empty());
                 let text = visible_text(&session.stderr).replace('\r', "");
                 for fact in facts {
-                    assert!(text.contains(fact), "{text}");
+                    assert!(
+                        diagnostic_assert_support::contains(
+                            &text,
+                            fact,
+                            &[
+                                "--author",
+                                "--author-email",
+                                "--author-url",
+                                "author.email",
+                                "/author/email",
+                                "/author/url"
+                            ]
+                        ),
+                        "{text}"
+                    );
                 }
                 assert_eq!(text.matches("No files were changed.").count(), 1);
                 assert!(
@@ -5621,10 +5636,11 @@ fn losing_terminal_input_reports_failure_without_creating_a_layer_manifest() {
                 visible_text(&session.stderr)
             );
         }
-        assert!(
-            String::from_utf8_lossy(&session.stderr)
-                .contains("Could not collect initialisation input")
-        );
+        assert!(diagnostic_assert_support::contains(
+            &visible_text(&session.stderr),
+            "Could not collect initialisation input",
+            &[],
+        ));
         let text = visible_text(&session.stderr);
         assert_eq!(text.matches("Error:").count(), 1, "{text}");
         assert!(!text.contains("cancelled"), "{text}");

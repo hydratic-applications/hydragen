@@ -3,6 +3,8 @@
 use std::fs;
 use std::path::Path;
 
+mod diagnostic_assert_support;
+mod diagnostic_body_support;
 mod diagnostic_style_support;
 
 #[derive(Debug)]
@@ -138,6 +140,96 @@ fn prose_bypasses(source: &str) -> Vec<String> {
     failures
 }
 
+/// A finite construction guard, not Rust type checking or exhaustive dataflow.
+/// Formatted prose currently interpolates only authored role/noun choices and
+/// counts. External display payloads belong in literal runs, not whole-message
+/// format strings. New authored interpolation forms need an explicit review.
+fn formatted_prose_bypasses(source: &str) -> Vec<String> {
+    let tokens = tokens(source);
+    let mut failures = Vec::new();
+    for (index, part) in tokens.iter().enumerate() {
+        if part.string || !["prose", "then_prose"].contains(&part.text.as_str()) {
+            continue;
+        }
+        let tail = &tokens[index + 1..];
+        if tail.len() < 5
+            || !tail[..4]
+                .iter()
+                .map(|t| t.text.as_str())
+                .eq(["(", "format", "!", "("])
+            || !tail[4].string
+        {
+            continue;
+        }
+        let format = &tail[4].text;
+        let mut captures = Vec::new();
+        let mut chars = format.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch != '{' {
+                continue;
+            }
+            if chars.peek() == Some(&'{') {
+                chars.next();
+                continue;
+            }
+            let mut field = String::new();
+            for ch in chars.by_ref() {
+                if ch == '}' {
+                    break;
+                }
+                field.push(ch);
+            }
+            let capture = field.split([':', '!']).next().unwrap();
+            if !capture.is_empty() {
+                captures.push(capture.to_owned());
+            }
+        }
+        let captured_data = captures.iter().any(|name| {
+            !["noun", "kind", "role", "minimum", "actual", "expected"].contains(&name.as_str())
+        });
+        let mut depth = 1;
+        let mut arguments = Vec::new();
+        for token in &tail[5..] {
+            if !token.string {
+                match token.text.as_str() {
+                    "(" => depth += 1,
+                    ")" => depth -= 1,
+                    _ => {}
+                }
+            }
+            if depth == 0 {
+                break;
+            }
+            arguments.push(token);
+        }
+        let unknown_argument = arguments.iter().any(|token| {
+            !token.string
+                && token
+                    .text
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
+                && ![
+                    "failure",
+                    "errors",
+                    "issues",
+                    "len",
+                    "value_verb",
+                    "minimum",
+                    "actual",
+                    "expected",
+                    "if",
+                    "else",
+                ]
+                .contains(&token.text.as_str())
+        });
+        if captured_data || unknown_argument {
+            failures.push(format.clone());
+        }
+    }
+    failures
+}
+
 fn function(source: &str, name: &str) -> String {
     let marker = format!("fn {name}(");
     let start = source
@@ -173,9 +265,31 @@ fn function(source: &str, name: &str) -> String {
 
 fn boundary(source: &str, name: &str, required: &str) {
     let body = function(source, name);
-    let required_compact = required.split_whitespace().collect::<String>();
+    // Compare source tokens, not flattened spelling or a string payload that
+    // happens to contain the desired call. Whitespace/comments are irrelevant;
+    // a syntactically optional trailing argument comma is irrelevant too.
+    let body_tokens = tokens(&body);
+    let required_tokens = tokens(required);
+    let call_tokens = |parts: &[Token]| {
+        parts
+            .iter()
+            .enumerate()
+            .filter_map(|(index, token)| {
+                let trailing_comma = !token.string
+                    && token.text == ","
+                    && parts
+                        .get(index + 1)
+                        .is_some_and(|next| !next.string && next.text == ")");
+                (!trailing_comma).then_some((token.text.clone(), token.string))
+            })
+            .collect::<Vec<_>>()
+    };
+    let actual = call_tokens(&body_tokens);
+    let expected = call_tokens(&required_tokens);
     assert!(
-        body.contains(&required_compact),
+        actual
+            .windows(expected.len())
+            .any(|window| window == expected.as_slice()),
         "{name} must retain structured delivery through {required}"
     );
     let tokens = tokens(&body);
@@ -209,6 +323,11 @@ fn new_prose_labels_and_plain_body_delivery_cannot_bypass_shared_composition() {
                     "{}",
                     path.display()
                 );
+                assert!(
+                    formatted_prose_bypasses(production).is_empty(),
+                    "formatted data lost its literal boundary in {}",
+                    path.display()
+                );
             }
         }
     }
@@ -222,18 +341,26 @@ fn new_prose_labels_and_plain_body_delivery_cannot_bypass_shared_composition() {
         "report_warning_to",
         ".render_severity(presentation, Severity::Warning)",
     );
-    for filename in ["src/usage_errors.rs", "src/diagnostics.rs"] {
+    for filename in [
+        "src/usage_errors.rs",
+        "src/diagnostics.rs",
+        "src/diagnostic_paths.rs",
+    ] {
         let source = fs::read_to_string(root.join(filename)).unwrap();
         let production = source.split("#[cfg(test)]\nmod tests").next().unwrap();
         assert!(
             prose_bypasses(production).is_empty(),
             "untyped label in {filename}"
         );
+        assert!(
+            formatted_prose_bypasses(production).is_empty(),
+            "formatted data in {filename}"
+        );
     }
     let main = fs::read_to_string(root.join("src/main.rs")).unwrap();
     let removal = fs::read_to_string(root.join("src/diagnostics/removal.rs")).unwrap();
     boundary(&removal, "report_completed_in", "super::report_warning_to(");
-    boundary(&removal, "diagnostic", "task_first(");
+    boundary(&removal, "diagnostic", "selection(");
     boundary(
         &main,
         "run_remove_delivering",
@@ -246,6 +373,74 @@ fn new_prose_labels_and_plain_body_delivery_cannot_bypass_shared_composition() {
     );
     let usage = fs::read_to_string(root.join("src/usage_errors.rs")).unwrap();
     boundary(&usage, "render", ".render(presentation)");
+    let body = fs::read_to_string(root.join("src/diagnostic_body.rs")).unwrap();
+    // Row::render is a separate private method earlier in this file. Select
+    // Diagnostic's implementation before checking its public delivery wrapper.
+    let body = &body[body
+        .find("impl Diagnostic {")
+        .expect("Diagnostic implementation")..];
+    boundary(
+        body,
+        "render",
+        ".render_severity(presentation, Severity::Error)",
+    );
+    boundary(body, "render_severity", ".render_severity_at_width(");
+    boundary(
+        body,
+        "render_severity_at_width",
+        "presentation.diagnostic_parts(",
+    );
+}
+
+#[test]
+fn formatted_prose_guard_rejects_data_but_keeps_explicit_literals_and_authored_counts() {
+    for source in [
+        r#"Text::prose(format!("Could not read '{}'.", display(path)))"#,
+        r#"Text::prose(format!("Could not read {path}."))"#,
+        r#"text.then_prose(format!("Details: {}", value))"#,
+        r#"Text::prose(format!("{}", model.body()))"#,
+    ] {
+        assert!(!formatted_prose_bypasses(source).is_empty(), "{source}");
+    }
+    for source in [
+        r#"Text::prose("Could not read '").then_literal(display(path).to_string()).then_prose("'.")"#,
+        r#"Text::literal(format!("{}: {}", display(path), display(cause)))"#,
+        r#"Text::prose(format!("Failed ({} errors).", failure.errors.len()))"#,
+        r#"Text::prose(format!("Invalid {kind} reference '")).then_literal(display(reference))"#,
+        r#"native_prompt(format!("Name: {}", display(value))); Text::prose("Adjacent prose.")"#,
+    ] {
+        assert!(formatted_prose_bypasses(source).is_empty(), "{source}");
+    }
+    let adjacent = r#"native_prompt("Name:"); Text::prose(format!("Failed for {path}."));"#;
+    assert!(!formatted_prose_bypasses(adjacent).is_empty());
+    boundary(
+        "fn render() { self.render_severity(\n presentation,\n /* role */ Severity::Error,\n ); }",
+        "render",
+        ".render_severity(presentation, Severity::Error)",
+    );
+    assert!(
+        std::panic::catch_unwind(|| {
+            boundary(
+                r#"fn render() { native(".render_severity(presentation, Severity::Error)"); }"#,
+                "render",
+                ".render_severity(presentation, Severity::Error)",
+            );
+        })
+        .is_err()
+    );
+    for source in [
+        "fn render_severity_at_width() { presentation.diagnostic_parts(); model.body(); }",
+        "fn render_severity_at_width() { presentation.diagnostic(model.body()); }",
+    ] {
+        assert!(
+            std::panic::catch_unwind(|| boundary(
+                source,
+                "render_severity_at_width",
+                "presentation.diagnostic_parts("
+            ))
+            .is_err()
+        );
+    }
 }
 
 #[test]
@@ -254,6 +449,8 @@ fn synthetic_new_labels_fail_but_narrow_opaque_and_native_boundaries_do_not_mask
         r#"model.details.push(format!("New context: {}", display(value)));"#,
         r#"model.details.insert(0, "Future field: data".into());"#,
         r#"model.details.row(Row::Prose("Unexpected location: data".into()));"#,
+        r#"model.details.push(Text::prose("New context: data"));"#,
+        r#"model.details.push(Text::literal("New context: data"));"#,
         r#"write!(stderr, "New destination: {}", path);"#,
         r#"native_prompt("Name:"); model.details.push("Adjacent field: data".into());"#,
         r#"model.details.field("Details:", display("Tip: opaque")); model.details.push("Adjacent field: data".into());"#,
@@ -320,7 +517,12 @@ fn numbered_roles_anchor_the_normal_number_delimiter_and_unstyled_value() {
     let label = diagnostic_style_support::authored_label("Matching declaration");
     let delimiter = diagnostic_style_support::authored_label(":");
     let row = format!("  {label} 3{delimiter} '../rules'.");
-    let good = format!("Error: Ambiguous selection.\n\n{row}\n");
+    let headline = style
+        .clone()
+        .red()
+        .apply_to("✕ Error: Ambiguous selection.")
+        .to_string();
+    let good = format!("{headline}\n\n{row}\n");
     diagnostic_style_support::assert_compact_roles(&good, true);
     for bad_row in [
         format!("  Matching declaration 3: payload {label} 3{delimiter} '../rules'."),
@@ -334,7 +536,7 @@ fn numbered_roles_anchor_the_normal_number_delimiter_and_unstyled_value() {
         ),
         format!("  {label} 3: payload 3{delimiter} '../rules'."),
     ] {
-        let bad = format!("Error: Ambiguous selection.\n\n{bad_row}\n");
+        let bad = format!("{headline}\n\n{bad_row}\n");
         assert!(
             std::panic::catch_unwind(|| diagnostic_style_support::assert_compact_roles(&bad, true))
                 .is_err(),
@@ -370,6 +572,104 @@ fn plain_mode_rejects_ansi_before_severity_and_syntax_branches() {
             ))
             .is_err(),
             "plain-mode branch allowed ANSI: {bad:?}"
+        );
+    }
+}
+
+#[test]
+fn logical_headline_roles_require_every_continuation_without_allowing_severity_in_body() {
+    let style = console::Style::new().force_styling(true).red();
+    let first = style.apply_to("✕ Error: A known action and").to_string();
+    let continuation = style.apply_to("         its known reason.").to_string();
+    let tip = diagnostic_style_support::authored_label("Tip:");
+    let good = format!("{first}\n{continuation}\n\n  {tip} Take the useful next\n       action.\n");
+    diagnostic_style_support::assert_compact_roles(&good, true);
+    diagnostic_body_support::assert_compact(&console::strip_ansi_codes(&good));
+    diagnostic_body_support::assert_hanging_block(&console::strip_ansi_codes(&good), "Tip:");
+    for bad in [
+        good.replace(&continuation, "         its known reason."),
+        good.replace(
+            "       action.",
+            &style.apply_to("       action.").to_string(),
+        ),
+        good.replace(&tip, "Tip:"),
+    ] {
+        assert!(
+            std::panic::catch_unwind(|| {
+                diagnostic_style_support::assert_compact_roles(&bad, true);
+            })
+            .is_err(),
+            "{bad:?}"
+        );
+    }
+    let continuation = format!("{}explanation.", " ".repeat(25));
+    let field = format!(
+        "Error: A problem.\n\n  Retained answer group: 'key': an authored\n{continuation}\n"
+    );
+    diagnostic_body_support::assert_hanging_block(&field, "Retained answer group:");
+    let flat = field.replace(&continuation, "  explanation.");
+    assert!(
+        std::panic::catch_unwind(|| {
+            diagnostic_body_support::assert_hanging_block(&flat, "Retained answer group:");
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn authored_comparisons_do_not_hide_changes_inside_spaced_or_escaped_literal_atoms() {
+    let literal = r"配置 layer with spaces\n\x1b[31m";
+    let expected = format!("Could not remove '{literal}': it is not a dependency.");
+    let wrapped = format!("Could not remove\n  '{literal}': it is not\n  a dependency.");
+    diagnostic_assert_support::equivalent(&wrapped, &expected, &[literal]);
+    for bad in [
+        wrapped.replace("layer with", "layer\n  with"),
+        wrapped.replace("with spaces", "with  spaces"),
+        wrapped.replace(r"\x1b", r"\\x1b"),
+    ] {
+        assert!(!diagnostic_assert_support::contains(
+            &bad,
+            &expected,
+            &[literal]
+        ));
+        assert!(
+            std::panic::catch_unwind(|| {
+                diagnostic_assert_support::equivalent(&bad, &expected, &[literal]);
+            })
+            .is_err()
+        );
+    }
+    let styled = "Error: A known\n       problem.\n\n  Details: opaque  spacing\n";
+    let plain = "Error: A known problem.\n\n  Details: opaque  spacing\n";
+    diagnostic_assert_support::same_width_modes(styled, plain, &["opaque  spacing"]);
+    let changed_payload = plain.replace("opaque  spacing", "opaque spacing");
+    assert!(
+        std::panic::catch_unwind(|| {
+            diagnostic_assert_support::same_width_modes(styled, &changed_payload, &[]);
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn quoted_whitespace_atom_is_distinct_from_hanging_indent_and_cannot_change() {
+    let atom = "'   '";
+    let expected = "Error: Could not suggest a layer name from directory name '   ': no letters.";
+    let wrapped =
+        "Error: Could not suggest a layer name\n       from directory name '   ': no letters.";
+    diagnostic_assert_support::equivalent(wrapped, expected, &[atom]);
+    for replacement in ["'  '", "'    '", "'\n   '", "   "] {
+        let bad = wrapped.replace(atom, replacement);
+        assert!(!diagnostic_assert_support::contains(
+            &bad,
+            expected,
+            &[atom]
+        ));
+        assert!(
+            std::panic::catch_unwind(|| {
+                diagnostic_assert_support::equivalent(&bad, expected, &[atom]);
+            })
+            .is_err()
         );
     }
 }

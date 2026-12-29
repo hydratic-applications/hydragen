@@ -8,6 +8,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use hydragen::LayerManifestFormat;
 
+use crate::diagnostic_assert_support as prose_support;
+
 pub fn labels() -> Vec<String> {
     let mut labels = [
         "name-empty",
@@ -184,9 +186,8 @@ impl Case {
                     }
                     case.arguments
                         .push(if kind == "empty" { "" } else { " \t\n\u{85}" }.into());
-                    case.summary = format!("Invalid value for '{flag}'.");
-                    case.facts.push(
-                        "The value must contain at least one non-whitespace character.".into(),
+                    case.summary = format!(
+                        "Invalid value for '{flag}': the value must contain at least one non-whitespace character."
                     );
                     case.facts
                         .push(format!("Tip: Supply a non-blank value for '{flag}'"));
@@ -279,8 +280,16 @@ impl Case {
                     case.app = new;
                     case.arguments = strings(&["init", "--format", "yaml"]);
                     case.summary = format!(
-                        "Could not suggest a layer name from directory name '{}'.",
-                        shown(Path::new(case.app.file_name().unwrap()))
+                        "Could not suggest a layer name from directory name '{}': {}",
+                        shown(Path::new(case.app.file_name().unwrap())),
+                        match label {
+                            "default-nonutf8" => "the directory name is not valid UTF-8 text.",
+                            "default-blank" =>
+                                "the converted name contains no ASCII letters or digits.",
+                            "default-control" =>
+                                "the directory name contains characters that cannot be converted safely.",
+                            _ => "the converted name does not satisfy the layer-name rules.",
+                        },
                     );
                     case.facts
                         .push("Supply --name explicitly with a valid layer name".into());
@@ -333,8 +342,8 @@ impl Case {
                     case.facts.extend(strings(&[
                         "Details:",
                         "Cannot represent answer ../rules/q in toml",
-                        "Adjust the value or source construct",
-                        "without changing its intended meaning",
+                        "Edit 'layer.toml' to address the reported formatting or value limitation",
+                        "without changing the configuration's intended meaning",
                     ]));
                 }
                 #[cfg(unix)]
@@ -492,14 +501,16 @@ impl Case {
         let error = text.find("Error: ").expect("operational error");
         let compact = &text[error..];
         super::diagnostic_body_support::assert_compact(compact);
-        assert_eq!(
-            compact.lines().next().unwrap(),
-            format!("Error: {}", self.summary),
-            "{}: {text}",
-            self.label
-        );
+        let atoms = self.literal_atoms();
+        let literals = atoms.iter().map(String::as_str).collect::<Vec<_>>();
+        let headline = compact.split("\n\n").next().unwrap();
+        prose_support::equivalent(headline, &format!("Error: {}", self.summary), &literals);
         for fact in &self.facts {
-            assert!(text.contains(fact), "{} lost {fact:?}: {text}", self.label);
+            assert!(
+                prose_support::contains(text, fact, &literals),
+                "{} lost {fact:?}: {text}",
+                self.label
+            );
         }
         for fact in &self.absent {
             assert!(
@@ -523,11 +534,51 @@ impl Case {
             );
             assert_eq!(text.matches("Warning:").count(), 1, "{text}");
             assert!(text.find("Warning:").unwrap() < error, "{text}");
-            assert!(text.contains("layer.yaml, layer.yml, layer.toml, layer.json, layer.jsonc."));
-            assert!(text.contains("layer.yaml takes priority"));
-            assert!(text.contains("Tip: Layer manifests are not merged"));
+            assert!(prose_support::contains(
+                text,
+                "layer.yaml, layer.yml, layer.toml, layer.json, layer.jsonc.",
+                &literals
+            ));
+            assert!(prose_support::contains(
+                text,
+                "layer.yaml takes priority",
+                &literals
+            ));
+            assert!(prose_support::contains(
+                text,
+                "Tip: Layer manifests are not merged",
+                &literals
+            ));
         }
         self.assert_disk();
+    }
+
+    fn literal_atoms(&self) -> Vec<String> {
+        let mut atoms: Vec<_> = self
+            .arguments
+            .iter()
+            .skip(1)
+            .map(|value| hydragen::diagnostic_text::display(value).to_string())
+            .collect();
+        atoms.extend([
+            "hydragen init".into(),
+            "--name".into(),
+            "../rules".into(),
+            "layer.toml".into(),
+        ]);
+        let component = shown(Path::new(self.app.file_name().unwrap()));
+        // The fixture supplies a quoted directory-name atom. Bare spaces would
+        // also count the renderer's fresh indentation as occurrences of data.
+        atoms.push(
+            if !component.is_empty() && component.chars().all(char::is_whitespace) {
+                format!("'{component}'")
+            } else {
+                component
+            },
+        );
+        atoms.push(shown(&fs::canonicalize(self.root.path()).unwrap()));
+        atoms.extend(self.snapshot.iter().map(|entry| shown(&entry.path)));
+        atoms
     }
 
     fn assert_disk(&self) {
@@ -626,7 +677,9 @@ impl Case {
             assert_eq!(count, 6, "unexpected staging filename: {text}");
             text.replace_range(start..start + count, "<unique>");
         }
-        text
+        let atoms = self.literal_atoms();
+        let literals = atoms.iter().map(String::as_str).collect::<Vec<_>>();
+        prose_support::headlines(&text, &literals)
     }
 
     #[allow(dead_code)]

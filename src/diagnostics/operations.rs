@@ -10,12 +10,12 @@ use hydragen::{InitCreationError, InitCreationState, InitError};
 
 use super::content::{metadata_details, metadata_diagnostic, schema_details};
 use super::{AddCommandError, AddCompletionState, AuthorInputError, CliIoError, CompletionChannel};
-use crate::diagnostic_body::Diagnostic;
+use crate::diagnostic_body::{Diagnostic, DiagnosticText as Text};
 use crate::diagnostic_paths::{PathContext, PathRole};
 use crate::name_suggestion::Unavailability;
 
 fn unchanged(mut model: Diagnostic) -> Diagnostic {
-    model.state = Some("No files were changed.".into());
+    model.state = Some(Text::prose("No files were changed."));
     model
 }
 
@@ -54,7 +54,7 @@ fn diagnostic_in(error: &(dyn Error + 'static), paths: &PathContext) -> Diagnost
         if let MetadataError::Schema(source @ schema::Error::Setup { .. }) = error {
             return unchanged(schema_error(source));
         }
-        let mut model = Diagnostic::new("Invalid layer metadata.");
+        let mut model = Diagnostic::new(Text::prose("Invalid layer metadata."));
         metadata_details(error, &mut model);
         return unchanged(model);
     }
@@ -73,10 +73,11 @@ fn diagnostic_in(error: &(dyn Error + 'static), paths: &PathContext) -> Diagnost
     {
         return diagnostic_in(source, paths);
     }
-    let mut model = Diagnostic::new("Could not complete the command.");
+    let mut model = Diagnostic::new(Text::prose("Could not complete the command."));
     model.details.field("Cause:", display(error).to_string());
-    model.correction =
-        Some("Check the reported cause before retrying. Report this error if it persists.".into());
+    model.correction = Some(Text::prose(
+        "Check the reported cause before retrying. Report this error if it persists.",
+    ));
     model
 }
 
@@ -86,12 +87,16 @@ pub(super) fn author_input(error: &AuthorInputError) -> Diagnostic {
             flag,
             source: source @ schema::Error::Content(violation),
         } => {
-            let mut model = Diagnostic::new(format!("Invalid value for '{flag}'."));
+            let mut model = Diagnostic::new(
+                Text::prose("Invalid value for '")
+                    .then_literal(display(flag).to_string())
+                    .then_prose("'."),
+            );
             let nonblank = violation.kind == schema::ViolationKind::NonBlank;
             if nonblank {
-                model
-                    .details
-                    .push("The value must contain at least one non-whitespace character.".into());
+                model.summary = Text::prose("Invalid value for '")
+                    .then_literal(display(flag).to_string())
+                    .then_prose("': the value must contain at least one non-whitespace character.");
                 model
                     .details
                     .field("Field:", display(&violation.instance_path).to_string());
@@ -99,29 +104,44 @@ pub(super) fn author_input(error: &AuthorInputError) -> Diagnostic {
                 schema_details(source, &mut model);
             }
             model.correction = Some(match &violation.kind {
-                schema::ViolationKind::NonBlank => {
-                    format!("Supply a non-blank value for '{flag}', or omit this optional flag.")
+                schema::ViolationKind::NonBlank => Text::prose("Supply a non-blank value for '")
+                    .then_literal(display(flag).to_string())
+                    .then_prose("', or omit this optional flag."),
+                schema::ViolationKind::Format { format } if format == "email" => {
+                    Text::prose("Correct the email in '")
+                        .then_literal(display(flag).to_string())
+                        .then_prose("'; use an address such as ")
+                        .then_literal("alex@example.com")
+                        .then_prose(", or omit this optional flag.")
                 }
-                schema::ViolationKind::Format { format } if format == "email" => format!(
-                    "Correct the email in '{flag}'; use an address such as alex@example.com, or omit this optional flag."
-                ),
-                schema::ViolationKind::Format { format } if format == "uri" => format!(
-                    "Correct the URL in '{flag}'; include an explicit scheme such as 'https:', or omit this optional flag."
-                ),
-                _ => format!(
-                    "Correct '{flag}' using the constraint above, or omit this optional flag."
-                ),
+                schema::ViolationKind::Format { format } if format == "uri" => {
+                    Text::prose("Correct the URL in '")
+                        .then_literal(display(flag).to_string())
+                        .then_prose("'; include an explicit scheme such as '")
+                        .then_literal("https:")
+                        .then_prose("', or omit this optional flag.")
+                }
+                _ => Text::prose("Correct '")
+                    .then_literal(display(flag).to_string())
+                    .then_prose("' using the constraint above, or omit this optional flag."),
             });
             model
         }
         AuthorInputError::Invalid { source, .. } => schema_error(source),
         AuthorInputError::Conflict { flag, field } => {
-            let mut model =
-                Diagnostic::new(format!("Conflicting values in '--author' and '{flag}'."));
+            let mut model = Diagnostic::new(
+                Text::prose("Conflicting values in '")
+                    .then_literal("--author")
+                    .then_prose("' and '")
+                    .then_literal(display(flag).to_string())
+                    .then_prose("'."),
+            );
             model.details.field("Field:", display(field).to_string());
-            model.correction = Some(format!(
-                "Supply the same contact in both flags, or omit '{flag}' to use the shorthand contact."
-            ));
+            model.correction = Some(
+                Text::prose("Supply the same contact in both flags, or omit '")
+                    .then_literal(display(flag).to_string())
+                    .then_prose("' to use the shorthand contact."),
+            );
             model
         }
     };
@@ -129,9 +149,11 @@ pub(super) fn author_input(error: &AuthorInputError) -> Diagnostic {
 }
 
 pub(super) fn current_directory(source: &io::Error) -> Diagnostic {
-    let mut model = Diagnostic::new("Could not determine the current directory.");
+    let mut model = Diagnostic::new(Text::prose("Could not determine the current directory."));
     model.details.field("Cause:", display(source).to_string());
-    model.correction = Some("Check that the working directory still exists and is accessible, then run the command from an accessible directory.".into());
+    model.correction = Some(Text::prose(
+        "Check that the working directory still exists and is accessible, then run the command from an accessible directory.",
+    ));
     unchanged(model)
 }
 
@@ -145,53 +167,47 @@ pub(super) fn io_context(error: &CliIoError) -> Diagnostic {
             {
                 return unchanged(schema_error(error));
             }
-            let mut model = Diagnostic::new(match directory.file_name() {
-                Some(name) => format!(
-                    "Could not suggest a layer name from directory name '{}'.",
-                    display(Path::new(name).display())
-                ),
-                None => "Could not suggest a layer name from this directory.".into(),
-            });
-            match reason {
-                Unavailability::MissingComponent => model
-                    .details
-                    .push("The directory path has no final name component.".into()),
-                Unavailability::InvalidEncoding => model
-                    .details
-                    .push("The directory name is not valid UTF-8 text.".into()),
-                Unavailability::UnsupportedCharacters => model.details.push(
-                    "The directory name contains characters that cannot be converted safely."
-                        .into(),
-                ),
-                Unavailability::NoLettersOrDigits => model.details.push(
-                    "The converted directory name contains no ASCII letters or digits.".into(),
-                ),
-                Unavailability::InvalidCandidate(source) => {
-                    model.details.push(
-                        "The converted directory name does not satisfy the layer-name rules."
-                            .into(),
-                    );
-                    match source {
-                        InitError::InvalidName { guidance } => {
-                            model.details.push(display(guidance).to_string())
-                        }
-                        InitError::InvalidMetadata { .. } => model.details.push(
-                            "The directory name must contain at least one non-whitespace character."
-                                .into(),
-                        ),
-                        InitError::Schema(error) => schema_details(error, &mut model),
-                        other => {
-                            let cause = init(other);
-                            model.details.push(cause.summary);
-                            model.details.extend(cause.details);
-                        }
+            let summary = match directory.file_name() {
+                Some(name) => Text::prose("Could not suggest a layer name from directory name '")
+                    .then_literal(display(Path::new(name).display()).to_string())
+                    .then_prose("'"),
+                None => Text::prose("Could not suggest a layer name from this directory"),
+            };
+            let reason_clause = match reason {
+                Unavailability::MissingComponent => {
+                    ": the directory path has no final name component."
+                }
+                Unavailability::InvalidEncoding => ": the directory name is not valid UTF-8 text.",
+                Unavailability::UnsupportedCharacters => {
+                    ": the directory name contains characters that cannot be converted safely."
+                }
+                Unavailability::NoLettersOrDigits => {
+                    ": the converted name contains no ASCII letters or digits."
+                }
+                Unavailability::InvalidCandidate(_) => {
+                    ": the converted name does not satisfy the layer-name rules."
+                }
+            };
+            let mut model = Diagnostic::new(summary.then_prose(reason_clause));
+            if let Unavailability::InvalidCandidate(source) = reason {
+                match source {
+                    InitError::InvalidName { guidance } => model
+                        .details
+                        .push(Text::literal(display(guidance).to_string())),
+                    InitError::InvalidMetadata { .. } => model.details.push(Text::prose(
+                        "The directory name must contain at least one non-whitespace character.",
+                    )),
+                    InitError::Schema(error) => schema_details(error, &mut model),
+                    other => {
+                        let cause = init(other);
+                        model.details.push(cause.summary);
+                        model.details.extend(cause.details);
                     }
                 }
             }
-            model.correction = Some(
-                "Supply --name explicitly with a valid layer name; the directory itself is not renamed."
-                    .into(),
-            );
+            model.correction = Some(Text::prose("Supply ").then_literal("--name").then_prose(
+                " explicitly with a valid layer name; the directory itself is not renamed.",
+            ));
             unchanged(model)
         }
         CliIoError::Input { source } => {
@@ -204,21 +220,25 @@ pub(super) fn io_context(error: &CliIoError) -> Diagnostic {
             {
                 let mut model = diagnostic(inner);
                 if model.state.is_none() {
-                    model.state = Some("No files were changed.".into());
+                    model.state = Some(Text::prose("No files were changed."));
                 }
                 return model;
             }
-            let mut model = Diagnostic::new("Could not collect initialisation input.");
+            let mut model = Diagnostic::new(Text::prose("Could not collect initialisation input."));
             model.details.field("Cause:", display(source).to_string());
-            model.correction = Some("Check the terminal and input stream, or supply input flags to run without questions.".into());
+            model.correction = Some(Text::prose(
+                "Check the terminal and input stream, or supply input flags to run without questions.",
+            ));
             unchanged(model)
         }
         CliIoError::CancellationFeedback { source } => {
-            let mut model =
-                Diagnostic::new("Initialisation was cancelled, but cancellation feedback failed.");
+            let mut model = Diagnostic::new(Text::prose(
+                "Initialisation was cancelled, but cancellation feedback failed.",
+            ));
             model.details.field("Cause:", display(source).to_string());
-            model.correction =
-                Some("Check the terminal output destination before retrying.".into());
+            model.correction = Some(Text::prose(
+                "Check the terminal output destination before retrying.",
+            ));
             unchanged(model)
         }
         CliIoError::AddInput { source } => {
@@ -227,17 +247,19 @@ pub(super) fn io_context(error: &CliIoError) -> Diagnostic {
             {
                 return diagnostic(inner);
             }
-            let mut model = Diagnostic::new("Could not collect layer answers.");
+            let mut model = Diagnostic::new(Text::prose("Could not collect layer answers."));
             model.details.field("Cause:", display(source).to_string());
-            model.correction = Some("Check the terminal and input stream, or supply a complete strict-JSON map with --answers VALUE.".into());
+            model.correction = Some(Text::prose("Check the terminal and input stream, or supply a complete strict-JSON map with ").then_literal("--answers VALUE").then_prose("."));
             unchanged(model)
         }
         CliIoError::AddCancellationFeedback { source } => {
-            let mut model =
-                Diagnostic::new("Layer addition was cancelled, but cancellation feedback failed.");
+            let mut model = Diagnostic::new(Text::prose(
+                "Layer addition was cancelled, but cancellation feedback failed.",
+            ));
             model.details.field("Cause:", display(source).to_string());
-            model.correction =
-                Some("Check the terminal output destination before retrying.".into());
+            model.correction = Some(Text::prose(
+                "Check the terminal output destination before retrying.",
+            ));
             unchanged(model)
         }
         CliIoError::InitCompletion {
@@ -245,30 +267,32 @@ pub(super) fn io_context(error: &CliIoError) -> Diagnostic {
             channel,
             source,
         } => {
-            let mut model = Diagnostic::new(match channel {
+            let mut model = Diagnostic::new(Text::prose(match channel {
                 CompletionChannel::Output => "Could not report initialisation completion.",
                 CompletionChannel::Terminal => {
                     "Could not deliver initialisation terminal feedback."
                 }
-            });
+            }));
             model.details.field("Cause:", display(source).to_string());
-            model.correction =
-                Some("Check the output destination before running the command again.".into());
-            model.state = Some(format!(
-                "Layer manifest '{}' was already created; do not assume initialisation failed.",
-                PathContext::selected(path).path(path, PathRole::FileSystem)
+            model.correction = Some(Text::prose(
+                "Check the output destination before running the command again.",
             ));
+            model.state = Some(
+                Text::prose("Layer manifest '")
+                    .then_literal(PathContext::selected(path).path(path, PathRole::FileSystem))
+                    .then_prose("' was already created; do not assume initialisation failed."),
+            );
             model
         }
     }
 }
 
 fn schema_error(error: &schema::Error) -> Diagnostic {
-    let mut model = Diagnostic::new(match error {
+    let mut model = Diagnostic::new(Text::prose(match error {
         schema::Error::Setup { .. } => "Internal layer manifest schema error.",
         schema::Error::Content(_) => "Layer metadata does not satisfy the schema.",
         schema::Error::Association(_) => "Invalid dependency answer association.",
-    });
+    }));
     schema_details(error, &mut model);
     if let schema::Error::Content(violation) = error {
         let flag = match violation.instance_path.as_str() {
@@ -291,36 +315,51 @@ pub(super) fn init(error: &InitError) -> Diagnostic {
 fn init_in(error: &InitError, paths: &PathContext) -> Diagnostic {
     let mut model = match error {
         InitError::InvalidMetadata { field } => {
-            let mut model = Diagnostic::new(format!("Invalid value for '--{}'.", display(field)));
-            model
-                .details
-                .push("The value must contain at least one non-whitespace character.".into());
+            let flag = format!("--{}", display(field));
+            let mut model = Diagnostic::new(
+                Text::prose("Invalid value for '")
+                    .then_literal(&flag)
+                    .then_prose("': the value must contain at least one non-whitespace character."),
+            );
             model.correction = Some(if *field == "name" {
-                "Supply a non-blank value for '--name'.".into()
+                Text::prose("Supply a non-blank value for '")
+                    .then_literal("--name")
+                    .then_prose("'.")
             } else {
-                format!(
-                    "Supply a non-blank value for '--{}', or omit this optional flag.",
-                    display(field)
-                )
+                Text::prose("Supply a non-blank value for '")
+                    .then_literal(&flag)
+                    .then_prose("', or omit this optional flag.")
             });
             model
         }
         InitError::InvalidName { guidance } => {
-            let mut model = Diagnostic::new("Invalid value for '--name'.");
-            model.details.push(display(guidance).to_string());
-            model.correction = Some(
-                "Correct '--name' using the guidance above; names are not rewritten automatically."
-                    .into(),
+            let mut model = Diagnostic::new(
+                Text::prose("Invalid value for '")
+                    .then_literal("--name")
+                    .then_prose("'."),
             );
+            // The upstream guidance is escaped once and retained as an opaque payload.
+            model
+                .details
+                .push(Text::literal(display(guidance).to_string()));
+            model.correction =
+                Some(Text::prose("Correct '").then_literal("--name").then_prose(
+                    "' using the guidance above; names are not rewritten automatically.",
+                ));
             model
         }
         InitError::Schema(source) => schema_error(source),
         InitError::NestedRepository { root } => {
-            let mut model = Diagnostic::new("Cannot initialise a layer below the repository root.");
-            model.correction = Some(format!(
-                "Run 'hydragen init' from the repository root '{}', not a subdirectory.",
-                display(root.display())
+            let mut model = Diagnostic::new(Text::prose(
+                "Cannot initialise a layer below the repository root.",
             ));
+            model.correction = Some(
+                Text::prose("Run '")
+                    .then_literal("hydragen init")
+                    .then_prose("' from the repository root '")
+                    .then_literal(display(root.display()).to_string())
+                    .then_prose("', not a subdirectory."),
+            );
             model
         }
         InitError::ExistingLayerManifest { path } => {
@@ -328,13 +367,14 @@ fn init_in(error: &InitError, paths: &PathContext) -> Diagnostic {
                 || display(path.display()).to_string(),
                 |name| display(Path::new(name).display()).to_string(),
             );
-            let mut model = Diagnostic::new(format!(
-                "This directory already has a layer manifest ({name})."
-            ));
-            model.details.push(
-                "Initialisation creates a new layer manifest; it won’t overwrite an existing one."
-                    .into(),
+            let mut model = Diagnostic::new(
+                Text::prose("This directory already has a layer manifest (")
+                    .then_literal(name)
+                    .then_prose(")."),
             );
+            model.details.push(Text::prose(
+                "Initialisation creates a new layer manifest; it won’t overwrite an existing one.",
+            ));
             // The approved collision explanation already says exactly what was
             // refused. Do not add deletion advice or assume valid contents.
             return model;
@@ -345,15 +385,17 @@ fn init_in(error: &InitError, paths: &PathContext) -> Diagnostic {
             source,
         } => io_failure_in(action, path, source, paths),
         InitError::Serialization(source) => {
-            let mut model = Diagnostic::new("Could not serialise layer metadata.");
+            let mut model = Diagnostic::new(Text::prose("Could not serialise layer metadata."));
             model.details.field("Cause:", display(source).to_string());
-            model.correction = Some("Report this metadata-encoding error before retrying.".into());
+            model.correction = Some(Text::prose(
+                "Report this metadata-encoding error before retrying.",
+            ));
             model
         }
         InitError::Encoding(source) => encoding(source),
         InitError::Discovery(source) => load_in(source, paths),
     };
-    model.state = Some("No files were changed.".into());
+    model.state = Some(Text::prose("No files were changed."));
     model
 }
 
@@ -372,8 +414,12 @@ fn creation_in(error: &InitCreationError, paths: &PathContext) -> Diagnostic {
                 init_in(&error.error, paths)
             };
             // The actual write-error headline already names the exact target.
-            model.state = Some("An empty or partially written layer manifest may remain; this command did not remove it.".into());
-            model.correction = Some("Inspect the newly created file and resolve the reported write failure before retrying.".into());
+            model.state = Some(Text::prose(
+                "An empty or partially written layer manifest may remain; this command did not remove it.",
+            ));
+            model.correction = Some(Text::prose(
+                "Inspect the newly created file and resolve the reported write failure before retrying.",
+            ));
             model
         }
     }
@@ -385,15 +431,20 @@ fn encoding(error: &EncodeError) -> Diagnostic {
             if let MetadataError::Schema(error @ schema::Error::Setup { .. }) = source {
                 return schema_error(error);
             }
-            let mut model = Diagnostic::new("Could not encode layer metadata.");
+            let mut model = Diagnostic::new(Text::prose("Could not encode layer metadata."));
             metadata_details(source, &mut model);
             model
         }
         EncodeError::Serialization { format, message } => {
-            let mut model =
-                Diagnostic::new(format!("Could not serialise {format} layer metadata."));
+            let mut model = Diagnostic::new(
+                Text::prose("Could not serialise ")
+                    .then_literal(format.to_string())
+                    .then_prose(" layer metadata."),
+            );
             model.details.field("Cause:", display(message).to_string());
-            model.correction = Some("Report this metadata-encoding error before retrying.".into());
+            model.correction = Some(Text::prose(
+                "Report this metadata-encoding error before retrying.",
+            ));
             model
         }
     }
@@ -405,17 +456,24 @@ pub(super) fn io_failure_in(
     source: &io::Error,
     paths: &PathContext,
 ) -> Diagnostic {
-    let mut model = Diagnostic::new(format!(
-        "Could not {} '{}'.",
-        display(action),
-        paths.path(path, PathRole::FileSystem)
-    ));
+    // Library action clauses stay opaque; only this adapter's connective prose wraps.
+    let mut model = Diagnostic::new(
+        Text::prose("Could not ")
+            .then_literal(display(action).to_string())
+            .then_prose(" '")
+            .then_literal(paths.path(path, PathRole::FileSystem))
+            .then_prose("'."),
+    );
     model.details.field("Cause:", display(source).to_string());
-    model.correction = Some(match source.kind() {
-        io::ErrorKind::NotFound => "Check that the reported path and its parent directories exist and are accessible.",
-        io::ErrorKind::PermissionDenied => "Check access permissions for the reported path and its parent directories before retrying.",
+    model.correction = Some(Text::prose(match source.kind() {
+        io::ErrorKind::NotFound => {
+            "Check that the reported path and its parent directories exist and are accessible."
+        }
+        io::ErrorKind::PermissionDenied => {
+            "Check access permissions for the reported path and its parent directories before retrying."
+        }
         _ => "Check the reported path and operating-system cause before retrying.",
-    }.into());
+    }));
     model
 }
 
@@ -427,11 +485,14 @@ pub(super) fn load(error: &LayerManifestError) -> Diagnostic {
 pub(super) fn load_in(error: &LayerManifestError, paths: &PathContext) -> Diagnostic {
     match error {
         LayerManifestError::Missing { directory } => {
-            let mut model = Diagnostic::new(format!(
-                "No layer manifest found in '{}'.",
-                paths.path(directory, PathRole::FileSystem)
+            let mut model = Diagnostic::new(
+                Text::prose("No layer manifest found in '")
+                    .then_literal(paths.path(directory, PathRole::FileSystem))
+                    .then_prose("'."),
+            );
+            model.correction = Some(Text::prose(
+                "Check the directory path and choose an existing layer directory containing its own layer manifest.",
             ));
-            model.correction = Some("Check the directory path and choose an existing layer directory containing its own layer manifest.".into());
             model
         }
         LayerManifestError::Io {
@@ -441,20 +502,24 @@ pub(super) fn load_in(error: &LayerManifestError, paths: &PathContext) -> Diagno
         } => {
             let mut model = io_failure_in(action, path, source, paths);
             if source.kind() == io::ErrorKind::InvalidData {
-                model.correction =
-                    Some("Check that the selected layer manifest is readable UTF-8 text.".into());
+                model.correction = Some(Text::prose(
+                    "Check that the selected layer manifest is readable UTF-8 text.",
+                ));
             }
             model
         }
         LayerManifestError::NotRegular { path } => {
-            let mut model = Diagnostic::new(format!(
-                "Could not read layer manifest '{}'.",
-                paths.path(path, PathRole::FileSystem)
+            let mut model = Diagnostic::new(
+                Text::prose("Could not read layer manifest '")
+                    .then_literal(paths.path(path, PathRole::FileSystem))
+                    .then_prose("': the selected path is not a regular file."),
+            );
+            model.details.push(Text::prose(
+                "The selected path must be a regular file (or a symlink to one).",
             ));
-            model
-                .details
-                .push("The selected path must be a regular file (or a symlink to one).".into());
-            model.correction = Some("Correct the selected path; lower-priority files and parent layers are not fallbacks.".into());
+            model.correction = Some(Text::prose(
+                "Use a regular layer manifest file at the selected path; lower-priority files and parent layers are not fallbacks.",
+            ));
             model
         }
         LayerManifestError::Decode {
@@ -462,16 +527,17 @@ pub(super) fn load_in(error: &LayerManifestError, paths: &PathContext) -> Diagno
             format,
             message,
         } => {
-            let mut model = Diagnostic::new(format!(
-                "Could not decode {format} layer manifest '{}'.",
-                paths.path(path, PathRole::FileSystem)
-            ));
+            let mut model = Diagnostic::new(
+                Text::prose("Could not decode ")
+                    .then_literal(format.to_string())
+                    .then_prose(" layer manifest '")
+                    .then_literal(paths.path(path, PathRole::FileSystem))
+                    .then_prose("'."),
+            );
             model
                 .details
                 .field("Details:", display(message).to_string());
-            model.correction = Some(format!(
-                "Correct the {format} syntax in the selected layer manifest; lower-priority files and parent layers are not fallbacks."
-            ));
+            model.correction = Some(Text::prose("Correct the ").then_literal(format.to_string()).then_prose(" syntax in the selected layer manifest; lower-priority files and parent layers are not fallbacks."));
             model
         }
         LayerManifestError::Metadata { path, source } => {
@@ -514,22 +580,28 @@ fn add_in(error: &AddCommandError, paths: &PathContext) -> Diagnostic {
             source,
         } => {
             let mut model = Diagnostic::new(match state {
-                AddCompletionState::Updated => {
-                    format!("Could not report completion for '{}'.", display(layer))
+                AddCompletionState::Updated => Text::prose("Could not report completion for '")
+                    .then_literal(display(layer).to_string())
+                    .then_prose("'."),
+                AddCompletionState::Unchanged => {
+                    Text::prose("Could not report the no-change result for '")
+                        .then_literal(display(layer).to_string())
+                        .then_prose("'.")
                 }
-                AddCompletionState::Unchanged => format!(
-                    "Could not report the no-change result for '{}'.",
-                    display(layer)
-                ),
             });
             model
                 .details
                 .field("Completion output failed:", display(source).to_string());
-            model.correction =
-                Some("Check the output destination before running the command again.".into());
+            model.correction = Some(Text::prose(
+                "Check the output destination before running the command again.",
+            ));
             model.state = Some(match state {
-                AddCompletionState::Updated => format!("The layer manifest '{}' was already updated; do not assume the update failed.", PathContext::selected(path).path(path, PathRole::FileSystem)),
-                AddCompletionState::Unchanged => "The requested dependencies were already present; the layer manifest was not updated.".into(),
+                AddCompletionState::Updated => Text::prose("The layer manifest '")
+                    .then_literal(PathContext::selected(path).path(path, PathRole::FileSystem))
+                    .then_prose("' was already updated; do not assume the update failed."),
+                AddCompletionState::Unchanged => Text::prose(
+                    "The requested dependencies were already present; the layer manifest was not updated.",
+                ),
             });
             model
         }
@@ -550,12 +622,15 @@ pub(super) fn edit(error: &hydragen::layer_manifest::edit::EditError) -> Diagnos
             format,
             reason,
         } => {
-            let mut model = Diagnostic::new(format!(
-                "Could not safely edit {format} layer manifest '{}'.",
-                paths.path(path, PathRole::FileSystem)
-            ));
+            let mut model = Diagnostic::new(
+                Text::prose("Could not safely edit ")
+                    .then_literal(format.to_string())
+                    .then_prose(" layer manifest '")
+                    .then_literal(paths.path(path, PathRole::FileSystem))
+                    .then_prose("'."),
+            );
             model.details.field("Details:", display(reason).to_string());
-            model.correction = Some("Adjust the value or source construct identified above without changing its intended meaning.".into());
+            model.correction = Some(Text::prose("Edit '").then_literal(paths.path(path, PathRole::FileSystem)).then_prose("' to address the reported formatting or value limitation without changing the configuration's intended meaning."));
             model
         }
         EditError::InvalidCandidate {
@@ -571,21 +646,25 @@ pub(super) fn edit(error: &hydragen::layer_manifest::edit::EditError) -> Diagnos
                         ..
                     }
                 ) {
-                    format!(
-                        "Could not validate the prepared {format} layer manifest '{}'.",
-                        paths.path(path, PathRole::FileSystem)
-                    )
+                    Text::prose("Could not validate the prepared ")
+                        .then_literal(format.to_string())
+                        .then_prose(" layer manifest '")
+                        .then_literal(paths.path(path, PathRole::FileSystem))
+                        .then_prose("'.")
                 } else {
-                    format!(
-                        "Prepared {format} layer manifest '{}' is invalid.",
-                        paths.path(path, PathRole::FileSystem)
-                    )
+                    Text::prose("Prepared ")
+                        .then_literal(format.to_string())
+                        .then_prose(" layer manifest '")
+                        .then_literal(paths.path(path, PathRole::FileSystem))
+                        .then_prose("' is invalid.")
                 },
             );
             let cause = load_in(source, &paths);
             model.details.push(cause.summary);
             model.details.extend(cause.details);
-            model.correction = Some("The prepared edit failed its safety checks; report this error. The original layer manifest has been retained.".into());
+            model.correction = Some(Text::prose(
+                "The prepared edit failed its safety checks; report this error. The original layer manifest has been retained.",
+            ));
             model
         }
         EditError::UnintendedChange {
@@ -593,19 +672,21 @@ pub(super) fn edit(error: &hydragen::layer_manifest::edit::EditError) -> Diagnos
             format,
             reason,
         } => {
-            let mut model = Diagnostic::new(format!(
-                "Refused unsafe edit to {format} layer manifest '{}'.",
-                paths.path(path, PathRole::FileSystem)
-            ));
-            model.details.field("Details:", display(reason).to_string());
-            model.correction = Some(
-                "Report this edit-safety failure; the original layer manifest has been retained."
-                    .into(),
+            let mut model = Diagnostic::new(
+                Text::prose("Refused unsafe edit to ")
+                    .then_literal(format.to_string())
+                    .then_prose(" layer manifest '")
+                    .then_literal(paths.path(path, PathRole::FileSystem))
+                    .then_prose("'."),
             );
+            model.details.field("Details:", display(reason).to_string());
+            model.correction = Some(Text::prose(
+                "Report this edit-safety failure; the original layer manifest has been retained.",
+            ));
             model
         }
     };
-    model.state = Some("No files were changed.".into());
+    model.state = Some(Text::prose("No files were changed."));
     model
 }
 
@@ -618,62 +699,73 @@ pub(super) fn replacement_parts(
     cleanup: Option<&io::Error>,
 ) -> Diagnostic {
     let paths = PathContext::selected(destination);
-    let mut model = Diagnostic::new(format!(
-        "Could not {operation} at '{}'.",
-        paths.path(path, PathRole::Recovery)
-    ));
+    // This closed operation enum supplies only authored action clauses, unlike
+    // the open action strings on library I/O failures.
+    let mut model = Diagnostic::new(
+        Text::prose("Could not ")
+            .then_prose(operation.to_string())
+            .then_prose(" at '")
+            .then_literal(paths.path(path, PathRole::Recovery))
+            .then_prose("'."),
+    );
     model.details.field("Cause:", display(source).to_string());
     if let Some(cleanup) = cleanup {
         match staging {
-            Some(path) => model.details.push(format!(
-                "Could not remove staging file '{}': {}",
-                paths.path(path, PathRole::Recovery),
-                display(cleanup)
-            )),
+            Some(path) => model.details.push(
+                Text::prose("Could not remove staging file '")
+                    .then_literal(paths.path(path, PathRole::Recovery))
+                    .then_prose("': ")
+                    .then_literal(display(cleanup).to_string()),
+            ),
             None => {
                 model
                     .details
                     .field("Staging-file cleanup failed:", display(cleanup).to_string());
             }
         }
-        model.correction = Some("Inspect the reported staging path before removing anything, then resolve the cleanup failure before retrying.".into());
+        model.correction = Some(Text::prose(
+            "Inspect the reported staging path before removing anything, then resolve the cleanup failure before retrying.",
+        ));
     } else {
         if let Some(staging) = staging
             && staging != path
         {
             model.details.field(
                 "Staging file:",
-                format!(
-                    "'{}' (cleanup completed).",
-                    paths.path(staging, PathRole::Recovery)
-                ),
+                Text::prose("'")
+                    .then_literal(paths.path(staging, PathRole::Recovery))
+                    .then_prose("' (cleanup completed)."),
             );
         }
-        model.correction = Some(match operation {
-            hydragen::replacement::ReplaceLayerManifestOperation::InspectTarget => "Check that the selected layer manifest exists, is accessible and is a regular file rather than a symlink.",
-            hydragen::replacement::ReplaceLayerManifestOperation::CreateStaging => "Check directory access and available space before retrying.",
+        model.correction = Some(Text::prose(match operation {
+            hydragen::replacement::ReplaceLayerManifestOperation::InspectTarget => {
+                "Check that the selected layer manifest exists, is accessible and is a regular file rather than a symlink."
+            }
+            hydragen::replacement::ReplaceLayerManifestOperation::CreateStaging => {
+                "Check directory access and available space before retrying."
+            }
             hydragen::replacement::ReplaceLayerManifestOperation::WriteStaging
             | hydragen::replacement::ReplaceLayerManifestOperation::PreservePermissions
             | hydragen::replacement::ReplaceLayerManifestOperation::SyncStaging
-            | hydragen::replacement::ReplaceLayerManifestOperation::Rename => "Check directory access, file permissions and available space before retrying.",
-        }.into());
+            | hydragen::replacement::ReplaceLayerManifestOperation::Rename => {
+                "Check directory access, file permissions and available space before retrying."
+            }
+        }));
     }
     let destination_state = if path == destination {
-        "The selected layer manifest was not replaced.".into()
+        Text::prose("The selected layer manifest was not replaced.")
     } else {
-        format!(
-            "The selected layer manifest '{}' was not replaced.",
-            paths.path(destination, PathRole::FileSystem)
-        )
+        Text::prose("The selected layer manifest '")
+            .then_literal(paths.path(destination, PathRole::FileSystem))
+            .then_prose("' was not replaced.")
     };
-    model.state = Some(format!(
-        "{destination_state}{}",
-        if cleanup.is_some() {
-            "\nA staging file may remain."
-        } else {
-            ""
-        }
-    ));
+    model.state = Some(if cleanup.is_some() {
+        destination_state
+            .line_break()
+            .then_prose("A staging file may remain.")
+    } else {
+        destination_state
+    });
     model
 }
 
@@ -695,15 +787,45 @@ mod tests {
         );
         assert!(!body.contains('\u{202e}'), "{body:?}");
         assert!(!body.contains("Usage:"), "{body}");
-        let plain = model.render(Presentation {
-            decorated: false,
-            basic: false,
-        });
-        let styled = model.render(Presentation {
-            decorated: true,
-            basic: false,
-        });
-        assert_eq!(console::strip_ansi_codes(&styled), format!("✕ {plain}"));
+        let plain = model.render_at_width(
+            Presentation {
+                decorated: false,
+                basic: false,
+            },
+            100,
+        );
+        let styled = model.render_at_width(
+            Presentation {
+                decorated: true,
+                basic: false,
+            },
+            100,
+        );
+        let unstyled = console::strip_ansi_codes(&styled);
+        assert!(plain.starts_with("Error: "));
+        assert!(unstyled.starts_with("✕ Error: "));
+        for (output, prefix) in [
+            (plain.as_str(), "Error: "),
+            (unstyled.as_ref(), "✕ Error: "),
+        ] {
+            let headline = output
+                .split_once("\n\n")
+                .map_or(output.trim_end(), |(headline, _)| headline);
+            let continuation = format!("\n{}", " ".repeat(console::measure_text_width(prefix)));
+            assert_eq!(
+                headline
+                    .strip_prefix(prefix)
+                    .unwrap()
+                    .replace(&continuation, " "),
+                model.summary.to_string()
+            );
+        }
+        // The visible icon consumes two extra cells in the logical headline.
+        // Supporting layout has identical prefix costs in both modes.
+        assert_eq!(
+            unstyled.split_once("\n\n").map(|(_, body)| body),
+            plain.split_once("\n\n").map(|(_, body)| body)
+        );
         crate::diagnostic_body::assert_neutral_supporting(&styled);
     }
 
@@ -731,12 +853,16 @@ mod tests {
         assert_family(&model);
         assert!(model.body().starts_with("Invalid layer metadata."));
         assert!(model.body().contains("Use one object/mapping document"));
-        assert_eq!(model.state.as_deref(), Some("No files were changed."));
+        assert_eq!(
+            model.state.as_ref().map(ToString::to_string).as_deref(),
+            Some("No files were changed.")
+        );
         let model = diagnostic(&MetadataError::Schema(setup()));
         assert_family(&model);
         assert!(
             model
                 .summary
+                .to_string()
                 .starts_with("Internal layer manifest schema error.")
         );
         assert!(
@@ -759,7 +885,12 @@ mod tests {
             };
             let model = diagnostic(&error);
             assert_family(&model);
-            assert!(model.summary.starts_with("Could not read layer manifest"));
+            assert!(
+                model
+                    .summary
+                    .to_string()
+                    .starts_with("Could not read layer manifest")
+            );
             assert!(model.body().contains(correction));
             assert!(model.body().contains(&display(RAW).to_string()));
             assert!(
@@ -772,7 +903,10 @@ mod tests {
             message: RAW.into(),
         });
         assert_family(&model);
-        assert_eq!(model.summary, "Could not serialise toml layer metadata.");
+        assert_eq!(
+            model.summary.to_string(),
+            "Could not serialise toml layer metadata."
+        );
         assert!(model.body().contains("Report this metadata-encoding error"));
         assert!(model.state.is_none());
     }
@@ -791,7 +925,10 @@ mod tests {
             }
             assert!(model.body().contains(path));
             assert!(model.body().contains("/future/pattern"));
-            assert_eq!(model.state.as_deref(), Some("No files were changed."));
+            assert_eq!(
+                model.state.as_ref().map(ToString::to_string).as_deref(),
+                Some("No files were changed.")
+            );
             let error = AuthorInputError::Invalid {
                 flag: "--author",
                 source,
@@ -832,7 +969,7 @@ mod tests {
             assert_family(&model);
             let body = model.body();
             assert!(
-                body.starts_with("Could not suggest a layer name from directory name 'candidate'.")
+                body.starts_with("Could not suggest a layer name from directory name 'candidate': the converted name does not satisfy the layer-name rules.")
             );
             assert!(body.contains(detail), "{body}");
             assert!(body.contains("Supply --name explicitly"));
@@ -867,7 +1004,7 @@ mod tests {
             source: io::Error::other(InitError::ExistingLayerManifest { path: "/".into() }),
         });
         assert_family(&model);
-        assert!(model.summary.contains("layer manifest (/)"));
+        assert!(model.summary.to_string().contains("layer manifest (/)"));
         assert_eq!(model.body().matches("No files were changed.").count(), 1);
 
         let inner = AddCommandError::Completion {
@@ -896,7 +1033,12 @@ mod tests {
             state: InitCreationState::PossiblyPartial,
         });
         assert_family(&model);
-        assert!(model.summary.starts_with("Could not serialise json"));
+        assert!(
+            model
+                .summary
+                .to_string()
+                .starts_with("Could not serialise json")
+        );
         assert!(
             model
                 .body()
@@ -912,7 +1054,7 @@ mod tests {
             let model = init(&InitError::InvalidMetadata { field });
             assert_family(&model);
             let text = model.body();
-            assert!(text.starts_with(&format!("Invalid value for '--{field}'.")));
+            assert!(text.starts_with(&format!("Invalid value for '--{field}':")));
             assert!(text.contains("non-whitespace character"));
             assert_eq!(text.contains("omit this optional flag"), field != "name");
             assert!(!text.contains("Enter"));
@@ -946,7 +1088,7 @@ mod tests {
             reason: Unavailability::InvalidCandidate(InitError::Schema(setup())),
         });
         assert_family(&model);
-        assert!(model.summary.starts_with("Internal"));
+        assert!(model.summary.to_string().starts_with("Internal"));
         assert!(!model.body().contains("Supply --name"));
     }
 
@@ -1010,8 +1152,8 @@ mod tests {
             reason: Unavailability::MissingComponent,
         });
         assert_eq!(
-            missing.summary,
-            "Could not suggest a layer name from this directory."
+            missing.summary.to_string(),
+            "Could not suggest a layer name from this directory: the directory path has no final name component."
         );
         let error = CliIoError::DirectoryName {
             directory: "/private/parent/.hidden".into(),
@@ -1037,7 +1179,7 @@ mod tests {
             let error = AuthorInputError::Invalid { flag, source };
             let model = diagnostic(&error);
             assert_family(&model);
-            assert!(model.summary.contains(flag));
+            assert!(model.summary.to_string().contains(flag));
             assert!(model.body().contains(&field.replace('.', "/")));
             assert!(model.body().contains("Schema rule:"));
             assert_eq!(model.body().matches("No files were changed.").count(), 1);
@@ -1051,7 +1193,10 @@ mod tests {
             let error = AuthorInputError::Conflict { flag, field };
             let model = diagnostic(&error);
             assert_family(&model);
-            assert!(model.summary.contains("'--author'") && model.summary.contains(flag));
+            assert!(
+                model.summary.to_string().contains("'--author'")
+                    && model.summary.to_string().contains(flag)
+            );
             assert!(model.body().contains(field));
             assert!(model.body().contains("same contact"));
             assert_eq!(model.body(), error.to_string());
@@ -1061,7 +1206,7 @@ mod tests {
             source: setup(),
         });
         assert_family(&model);
-        assert!(model.summary.starts_with("Internal"));
+        assert!(model.summary.to_string().starts_with("Internal"));
         assert!(!model.body().contains("--author-email"));
         assert!(
             model
@@ -1096,6 +1241,7 @@ mod tests {
             assert!(
                 model
                     .summary
+                    .to_string()
                     .starts_with("Internal layer manifest schema error.")
             );
             assert!(model.body().contains("Report this internal error"));
@@ -1131,7 +1277,12 @@ mod tests {
             let text = model.body();
             assert!(text.contains(&display(RAW).to_string()));
             if state == InitCreationState::PossiblyPartial {
-                assert!(model.summary.starts_with("Could not write layer manifest"));
+                assert!(
+                    model
+                        .summary
+                        .to_string()
+                        .starts_with("Could not write layer manifest")
+                );
                 assert!(text.contains("An empty or partially written layer manifest may remain;"));
                 assert!(text.contains("this command did not remove it"));
                 let InitError::Io { path, .. } = &error.error else {
@@ -1147,6 +1298,7 @@ mod tests {
                 assert!(
                     model
                         .summary
+                        .to_string()
                         .starts_with("Could not opaque action without lifecycle hints")
                 );
                 assert_eq!(text.matches("No files were changed.").count(), 1);
@@ -1180,12 +1332,16 @@ mod tests {
             let model = creation(&error);
             assert_family(&model);
             assert_eq!(
-                model.correction.as_deref(),
+                model
+                    .correction
+                    .as_ref()
+                    .map(ToString::to_string)
+                    .as_deref(),
                 Some(
                     "Inspect the newly created file and resolve the reported write failure before retrying."
                 )
             );
-            let correction = model.correction.as_deref().unwrap();
+            let correction = model.correction.as_ref().unwrap().to_string();
             for prescription in ["directory access", "available space", "permissions"] {
                 assert!(!correction.contains(prescription));
             }
@@ -1311,8 +1467,13 @@ mod tests {
                     ..
                 }
             ) {
-                assert!(model.summary.starts_with("Could not validate the prepared"));
-                assert!(!model.summary.contains("is invalid"));
+                assert!(
+                    model
+                        .summary
+                        .to_string()
+                        .starts_with("Could not validate the prepared")
+                );
+                assert!(!model.summary.to_string().contains("is invalid"));
                 assert!(
                     model
                         .body()
@@ -1455,6 +1616,7 @@ mod tests {
         assert!(
             model
                 .summary
+                .to_string()
                 .starts_with("Could not determine the current directory")
         );
         let nested = CliIoError::Input {
@@ -1463,7 +1625,7 @@ mod tests {
         .into_io();
         let model = diagnostic(&nested);
         assert_family(&model);
-        assert!(model.summary.starts_with("Internal"));
+        assert!(model.summary.to_string().starts_with("Internal"));
         assert_eq!(model.body().matches("No files were changed.").count(), 1);
         assert!(model.body().contains("\n\n"));
         assert!(!model.body().contains(r"\n\n"));
@@ -1488,6 +1650,7 @@ mod tests {
         assert!(
             model
                 .summary
+                .to_string()
                 .starts_with("Internal layer manifest schema error")
         );
         assert!(!model.body().contains("Invalid layer metadata"));
@@ -1497,7 +1660,12 @@ mod tests {
     fn opaque_unexpected_io_is_one_safe_cause_not_trusted_layout_or_invented_write_state() {
         let error = io::Error::other(format!("{RAW}\nUsage: spoof\nNo files were changed."));
         let model = diagnostic(&error);
-        assert!(model.summary.starts_with("Could not complete the command."));
+        assert!(
+            model
+                .summary
+                .to_string()
+                .starts_with("Could not complete the command.")
+        );
         assert!(model.state.is_none());
         let text = model.body();
         assert!(text.contains(&display(error.to_string()).to_string()));
@@ -1505,5 +1673,69 @@ mod tests {
         assert!(!text.contains("\nNo files were changed."));
         assert!(!text.contains('\x1b'));
         assert!(!text.contains('\u{202e}'));
+    }
+
+    #[test]
+    fn narrow_operation_recovery_wraps_prose_but_keeps_answer_option_atomic() {
+        let model = io_context(&CliIoError::AddInput {
+            source: io::Error::other("opaque cause with internal spaces"),
+        });
+        let canonical = model.body();
+        let output = model.render_at_width(
+            Presentation {
+                decorated: false,
+                basic: false,
+            },
+            40,
+        );
+        assert!(output.contains("--answers VALUE."));
+        assert!(output.contains("Cause: opaque cause with internal spaces"));
+        let tip = output
+            .split("\n\n")
+            .find(|block| block.starts_with("  Tip: "))
+            .unwrap();
+        assert!(tip.lines().count() > 1, "{output}");
+        assert!(
+            tip.lines().skip(1).all(|line| line.starts_with("       ")),
+            "{output}"
+        );
+        assert!(
+            output
+                .lines()
+                .all(|line| line.is_empty() || !line.trim().is_empty())
+        );
+        assert_eq!(model.body(), canonical);
+    }
+
+    #[test]
+    fn non_regular_headline_retains_reason_and_literal_path_at_narrow_width() {
+        let path = Path::new("/work/a directory with spaces").join("layer.yaml");
+        let model = load(&LayerManifestError::NotRegular { path: path.clone() });
+        assert!(
+            model
+                .summary
+                .to_string()
+                .ends_with(": the selected path is not a regular file.")
+        );
+        let output = model.render_at_width(
+            Presentation {
+                decorated: true,
+                basic: false,
+            },
+            40,
+        );
+        let plain = console::strip_ansi_codes(&output);
+        assert!(
+            plain.contains(&display(path.display()).to_string()),
+            "{plain}"
+        );
+        assert!(
+            plain
+                .lines()
+                .skip(1)
+                .any(|line| line.starts_with("         ")),
+            "{plain}"
+        );
+        crate::diagnostic_body::assert_neutral_supporting(&output);
     }
 }

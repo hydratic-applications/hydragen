@@ -139,6 +139,10 @@ impl Presentation {
         }
     }
 
+    /// Test-only compatibility boundary for historical/native opaque-message
+    /// fixtures. This legacy API treats the first physical line as a headline;
+    /// production diagnostics use `diagnostic_parts` to preserve structured roles.
+    #[cfg(test)]
     pub fn diagnostic(self, severity: Severity, message: &str) -> String {
         let mut lines = message.lines();
         let summary = lines.next().unwrap_or("");
@@ -164,6 +168,51 @@ impl Presentation {
         output
     }
 
+    pub(crate) fn diagnostic_prefix(self, severity: Severity) -> String {
+        let symbol = if self.decorated {
+            format!("{} ", severity.symbol())
+        } else {
+            String::new()
+        };
+        match severity.label() {
+            Some(label) => format!("{symbol}{label}: "),
+            None => symbol,
+        }
+    }
+
+    /// The compositor supplies physical headline lines and an already-indented
+    /// supporting body separately. No text is inspected to recover semantic roles.
+    pub(crate) fn diagnostic_parts(
+        self,
+        severity: Severity,
+        headline: &[String],
+        supporting: &str,
+    ) -> String {
+        let prefix = self.diagnostic_prefix(severity);
+        let continuation = " ".repeat(console::measure_text_width(&prefix));
+        let mut output = headline
+            .iter()
+            .enumerate()
+            .map(|(index, line)| {
+                if line.is_empty() && index != 0 {
+                    return String::new();
+                }
+                let text = format!("{}{line}", if index == 0 { &prefix } else { &continuation });
+                if self.decorated {
+                    severity.headline_style(self).apply_to(text).to_string()
+                } else {
+                    text
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        if !supporting.is_empty() {
+            output.push_str("\n\n");
+            output.push_str(supporting);
+        }
+        output
+    }
+
     #[cfg(test)]
     pub fn remove_completion(self, plan: &hydragen::removal::RemovePlan) -> String {
         self.remove_completion_in(
@@ -181,7 +230,13 @@ impl Presentation {
         let labels: Vec<String> = plan
             .selected()
             .iter()
-            .map(|entry| display(entry.name.as_deref().unwrap_or(&entry.reference)).to_string())
+            .map(|entry| {
+                let reference = display(&entry.reference);
+                match &entry.display_name {
+                    Some(name) => format!("{reference} ({})", display(name)),
+                    None => reference.to_string(),
+                }
+            })
             .collect();
         let destination = match plan.destination() {
             hydragen::removal::RemovalDestination::Name(name) => display(name).to_string(),
@@ -434,6 +489,56 @@ impl Severity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removal_reference_labels_preserve_single_success_emphasis_and_plain_batch_rows() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("source")).unwrap();
+        std::fs::write(root.path().join("source/layer.json"), r#"{"name":"rules"}"#).unwrap();
+        for batch in [false, true] {
+            std::fs::write(
+                root.path().join("layer.json"),
+                r#"{"name":"app","dependencies":["./source","pub@1.2.3"]}"#,
+            )
+            .unwrap();
+            let requests = if batch {
+                vec!["./source".into(), "pub@1.2.3".into()]
+            } else {
+                vec!["./source".into()]
+            };
+            let plan = hydragen::removal::prepare_remove(root.path(), &requests).unwrap();
+            for decorated in [false, true] {
+                let presentation = Presentation {
+                    decorated,
+                    basic: false,
+                };
+                let output = presentation.remove_completion(&plan);
+                let prefix = if decorated { "✓ " } else { "" };
+                if batch {
+                    assert_eq!(
+                        console::strip_ansi_codes(&output),
+                        format!(
+                            "{prefix}Removed layers from app.\n\nRemoved (2):\n  ./source (rules)\n  pub@1.2.3\n"
+                        )
+                    );
+                    assert!(output.ends_with("\n  ./source (rules)\n  pub@1.2.3\n"));
+                } else {
+                    let green = presentation.style().green();
+                    assert_eq!(
+                        output,
+                        format!(
+                            "{}{}{}{}{}\n",
+                            green.apply_to(format!("{prefix}Removed ")),
+                            green.clone().bold().apply_to("./source (rules)"),
+                            green.apply_to(" from "),
+                            green.clone().bold().apply_to("app"),
+                            green.apply_to(".")
+                        )
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn fallback_completion_context_is_neutral_typed_and_only_added_for_nested_unnamed_layers() {

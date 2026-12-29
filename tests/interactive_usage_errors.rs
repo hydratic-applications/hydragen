@@ -6,6 +6,8 @@ use std::path::Path;
 
 mod add_pty_support;
 use add_pty_support::{Output, Settings, run, run_os};
+mod diagnostic_assert_support;
+mod diagnostic_body_support;
 mod diagnostic_style_support;
 mod usage_body_support;
 use usage_body_support::{CASES, assert_body, assert_case};
@@ -70,6 +72,8 @@ fn parser_error_families_share_body_policy_and_plain_styled_content_at_review_wi
             assert_eq!(plain.status.exit_code(), 2);
             assert!(!plain.raw.contains('\x1b'));
             let body = plain.plain();
+            assert!(body.starts_with("\nError:"), "{body:?}");
+            assert!(!body.starts_with("\n\n"), "{body:?}");
             let usage = body
                 .split("\n\n")
                 .find(|block| block.trim_start().starts_with("Usage:"))
@@ -84,11 +88,20 @@ fn parser_error_families_share_body_policy_and_plain_styled_content_at_review_wi
                 );
             }
             assert_case(&plain.plain(), case);
-            assert_eq!(
-                output.plain().replacen("\n✕ ", "\n", 1),
-                plain.plain(),
-                "decoration changed body content: {}",
-                case.label
+            let mut literals = case.arguments.to_vec();
+            literals.extend([
+                "hydragen init",
+                "hydragen add",
+                "hydragen remove",
+                "hydragen --help",
+                "hydragen init --help",
+                "hydragen add --help",
+                "hydragen remove --help",
+            ]);
+            diagnostic_assert_support::same_width_modes(
+                &output.plain().replacen("\n✕ ", "\n", 1),
+                &plain.plain(),
+                &literals,
             );
         }
     }

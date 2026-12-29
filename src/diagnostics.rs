@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use hydragen::diagnostic_text::display;
 use hydragen::{CreatedLayerManifest, LayerManifestDiscovery, LayerManifestFormat};
 
+use crate::diagnostic_body::DiagnosticText as Text;
 use crate::diagnostic_paths::{PathContext, PathRole};
 use crate::presentation::{Presentation, Severity};
 
@@ -177,25 +178,33 @@ fn duplicate_warning_in(
     if !discovery.has_duplicates() {
         return None;
     }
-    let names = discovery
-        .candidates
-        .iter()
-        .map(|candidate| candidate.format.filename())
-        .collect::<Vec<_>>()
-        .join(", ");
     let selected = discovery.selected()?.format.filename();
-    let priority = LayerManifestFormat::ALL
-        .map(LayerManifestFormat::filename)
-        .join(" > ");
-    let mut model = crate::diagnostic_body::Diagnostic::new(format!(
-        "Multiple layer manifests found in '{}': {names}.",
-        paths.path(&discovery.directory, PathRole::FileSystem)
+    let mut priority = Text::default();
+    for (index, format) in LayerManifestFormat::ALL.iter().enumerate() {
+        if index != 0 {
+            priority = priority.then_prose(" > ");
+        }
+        priority = priority.then_literal(format.filename());
+    }
+    let mut summary = Text::prose("Multiple layer manifests found in '")
+        .then_literal(paths.path(&discovery.directory, PathRole::FileSystem))
+        .then_prose("': ");
+    for (index, candidate) in discovery.candidates.iter().enumerate() {
+        if index != 0 {
+            summary = summary.then_prose(", ");
+        }
+        summary = summary.then_literal(candidate.format.filename());
+    }
+    let mut model = crate::diagnostic_body::Diagnostic::new(summary.then_prose("."));
+    model.details.push(
+        Text::literal(selected)
+            .then_prose(" takes priority (priority: ")
+            .then(priority)
+            .then_prose(")."),
+    );
+    model.correction = Some(Text::prose(
+        "Layer manifests are not merged; keep only the intended layer manifest.",
     ));
-    model
-        .details
-        .push(format!("{selected} takes priority (priority: {priority})."));
-    model.correction =
-        Some("Layer manifests are not merged; keep only the intended layer manifest.".into());
     Some(model)
 }
 
@@ -220,10 +229,11 @@ fn observation_warning(
     match &created.observation {
         Ok(discovery) => duplicate_warning_in(discovery, &paths),
         Err(error) => {
-            let mut model = crate::diagnostic_body::Diagnostic::new(format!(
-                "Layer manifest '{}' was created, but duplicate checking failed.",
-                paths.path(&created.path, PathRole::FileSystem)
-            ));
+            let mut model = crate::diagnostic_body::Diagnostic::new(
+                Text::prose("Layer manifest '")
+                    .then_literal(paths.path(&created.path, PathRole::FileSystem))
+                    .then_prose("' was created, but duplicate checking failed."),
+            );
             let cause = operations::load_in(error, &paths);
             model.details.push(cause.summary);
             model.details.extend(cause.details);
@@ -239,7 +249,9 @@ fn observation_warning(
             ) {
                 cause.correction
             } else {
-                Some("Inspect the reported paths and resolve the duplicate-checking failure; the layer manifest was already created.".into())
+                Some(Text::prose(
+                    "Inspect the reported paths and resolve the duplicate-checking failure; the layer manifest was already created.",
+                ))
             };
             Some(model)
         }
@@ -556,7 +568,9 @@ mod tests {
         );
         let body = invalid.to_string();
         assert_eq!(error_message(&invalid), body);
-        assert!(body.starts_with("Invalid value for '--author'."));
+        assert!(body.starts_with(
+            "Invalid value for '--author': the value must contain at least one non-whitespace character."
+        ));
         assert!(body.contains("non-blank"));
         assert_eq!(body.matches("No files were changed.").count(), 1);
         let conflict = AuthorInputError::Conflict {
@@ -785,7 +799,7 @@ mod tests {
             verification(failure).to_string(),
             concat!(
                 "No layer manifest found in '../layer-b'.\n\n",
-                "Tip: Choose an existing layer directory, or run 'hydragen init'\n",
+                "Tip: Choose an existing layer directory, or run 'hydragen init' ",
                 "in '../layer-b' to initialise it as a layer.\n\n",
                 "No files were changed."
             )
@@ -810,7 +824,7 @@ mod tests {
         };
         let expected = concat!(
             "No layer manifest found in this directory or its parents.\n\n",
-            "Tip: Run this command from an existing layer directory, or run\n",
+            "Tip: Run this command from an existing layer directory, or run ",
             "'hydragen init' in the directory you want to use as a layer.\n\n",
             "No files were changed."
         );

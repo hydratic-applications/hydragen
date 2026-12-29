@@ -1,6 +1,7 @@
 #![cfg(unix)]
 
 mod add_pty_support;
+mod diagnostic_assert_support;
 mod diagnostic_style_support;
 use add_pty_support::{Settings, run};
 use serde_json::json;
@@ -38,7 +39,7 @@ fn actual_question_and_schema_delivery_keeps_context_before_tips_and_related_row
             if let Some(answers) = answers {
                 args.extend(["--answers", answers]);
             }
-            let mut previous = None;
+            let mut previous: Option<String> = None;
             for environment in [&[][..], &[("NO_COLOR", "1")][..]] {
                 let output = run(
                     &app,
@@ -52,6 +53,7 @@ fn actual_question_and_schema_delivery_keeps_context_before_tips_and_related_row
                 assert_eq!(output.status.exit_code(), 1, "{case}: {}", output.plain());
                 diagnostic_style_support::assert_compact_roles(&output.raw, environment.is_empty());
                 let plain = output.plain();
+                assert!(plain.starts_with('\n') && !plain.starts_with("\n\n"));
                 let field = plain.find("\n  Field:").expect("useful field context");
                 let constraint = plain
                     .find("\n  Constraint:")
@@ -66,7 +68,17 @@ fn actual_question_and_schema_delivery_keeps_context_before_tips_and_related_row
                 assert_eq!(plain.matches("No files were changed.").count(), 1);
                 let comparable = plain.replacen("\n✕ ", "\n", 1);
                 if let Some(previous) = &previous {
-                    assert_eq!(&comparable, previous);
+                    diagnostic_assert_support::same_width_modes(
+                        &comparable,
+                        previous,
+                        &[
+                            "../rules/layer.json",
+                            "../rules",
+                            "variant",
+                            "/questions/variant",
+                            "/answers/..~1rules/variant",
+                        ],
+                    );
                 }
                 previous = Some(comparable);
                 assert_eq!(fs::read(app.join("layer.yaml")).unwrap(), original);

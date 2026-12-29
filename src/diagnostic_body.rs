@@ -1,8 +1,10 @@
 //! Compact CLI composition, after adapters have escaped every untrusted leaf.
 //!
-//! Strings here are presentation text, not raw errors or paths. Do not escape a
-//! completed body: its line breaks are intentional. This module does no delivery.
+//! Strings here are opaque presentation data, not proof of authored prose or
+//! escaping. Opt into wrapping with `DiagnosticText::prose`; escape raw leaves
+//! before composition, never a completed body. This module does no delivery.
 
+pub(crate) use crate::diagnostic_layout::DiagnosticText;
 use crate::presentation::{Presentation, Severity};
 
 /// Ordered logical blocks. Each block contains adjacent related rows; blocks
@@ -13,15 +15,15 @@ pub(crate) struct Supporting(Vec<Vec<Row>>);
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Row {
-    Prose(String),
+    Prose(DiagnosticText),
     Field {
         label: &'static str,
-        value: String,
+        value: DiagnosticText,
     },
     Numbered {
         label: &'static str,
         number: usize,
-        value: String,
+        value: DiagnosticText,
     },
     Source(SourceHeading),
 }
@@ -62,7 +64,7 @@ impl SourceHeading {
 }
 
 impl Row {
-    pub fn field(label: &'static str, value: impl Into<String>) -> Self {
+    pub fn field(label: &'static str, value: impl Into<DiagnosticText>) -> Self {
         Self::Field {
             label,
             value: value.into(),
@@ -71,7 +73,7 @@ impl Row {
 
     fn render(&self, decorated: bool) -> String {
         match self {
-            Self::Prose(text) => text.clone(),
+            Self::Prose(text) => text.to_string(),
             Self::Field { label, value } => {
                 format!(
                     "{} {value}",
@@ -90,23 +92,108 @@ impl Row {
             Self::Source(heading) => heading.render(decorated),
         }
     }
+
+    fn render_at_width(&self, decorated: bool, width: usize, indent: usize) -> String {
+        match self {
+            Self::Prose(text) => layout_row(text, "", "", width, indent),
+            Self::Field { label, value } => layout_row(
+                value,
+                &format!("{label} "),
+                &format!("{} ", crate::help::diagnostic_label(label, decorated)),
+                width,
+                indent,
+            ),
+            Self::Numbered {
+                label,
+                number,
+                value,
+            } => layout_row(
+                value,
+                &format!("{label} {number}: "),
+                &format!(
+                    "{} {number}{} ",
+                    crate::help::diagnostic_label(label, decorated),
+                    crate::help::diagnostic_label(":", decorated),
+                ),
+                width,
+                indent,
+            ),
+            Self::Source(heading) => {
+                let mut value = DiagnosticText::default();
+                if let Some(identity) = &heading.identity {
+                    value = value.then_literal(identity);
+                }
+                if let Some((kind, number)) = heading.occurrence {
+                    value = value.then_literal(format!(" ({kind} {number})"));
+                }
+                let space = if heading.identity.is_some() { " " } else { "" };
+                layout_row(
+                    &value,
+                    &format!("{}{space}", heading.role),
+                    &format!(
+                        "{}{space}",
+                        crate::help::diagnostic_label(heading.role, decorated)
+                    ),
+                    width,
+                    indent,
+                )
+            }
+        }
+    }
+}
+
+/// Labels are literal roles, not prose. Measure the final physical prefix line,
+/// then place unstyled value runs before substituting the styled prefix. A label
+/// with semantic newlines therefore gets its actual hanging column.
+fn layout_row(
+    text: &DiagnosticText,
+    prefix: &str,
+    styled_prefix: &str,
+    width: usize,
+    indent: usize,
+) -> String {
+    let column = indent + console::measure_text_width(prefix.rsplit('\n').next().unwrap_or(""));
+    let lines = text.lines(width, column, column);
+    let mut output = String::new();
+    for (index, line) in lines.iter().enumerate() {
+        if index != 0 {
+            output.push('\n');
+        }
+        if index == 0 && !prefix.is_empty() {
+            for (part_index, part) in styled_prefix.split('\n').enumerate() {
+                if part_index != 0 {
+                    output.push('\n');
+                }
+                if !part.is_empty() {
+                    output.push_str(&" ".repeat(indent));
+                    output.push_str(part);
+                }
+            }
+            output.push_str(line);
+        } else if !line.is_empty() {
+            output.push_str(&" ".repeat(if index == 0 { indent } else { column }));
+            output.push_str(line);
+        }
+    }
+    output
 }
 
 impl Supporting {
-    /// Prose is not inspected for colons, English prefixes, or ANSI roles.
-    pub fn push(&mut self, prose: String) {
+    /// Unlabelled text is not inspected for colons, English prefixes, or ANSI
+    /// roles. String conversions are opaque; authored prose must opt in.
+    pub fn push(&mut self, prose: DiagnosticText) {
         self.rows(vec![Row::Prose(prose)]);
     }
 
-    pub fn insert(&mut self, index: usize, prose: String) {
+    pub fn insert(&mut self, index: usize, prose: DiagnosticText) {
         self.0.insert(index, vec![Row::Prose(prose)]);
     }
 
-    pub fn field(&mut self, label: &'static str, value: impl Into<String>) {
+    pub fn field(&mut self, label: &'static str, value: impl Into<DiagnosticText>) {
         self.rows(vec![Row::field(label, value)]);
     }
 
-    pub fn prepend_field(&mut self, label: &'static str, value: impl Into<String>) {
+    pub fn prepend_field(&mut self, label: &'static str, value: impl Into<DiagnosticText>) {
         self.0.insert(0, vec![Row::field(label, value)]);
     }
 
@@ -144,6 +231,18 @@ impl Supporting {
             .collect()
     }
 
+    fn blocks_at_width(&self, decorated: bool, width: usize, indent: usize) -> Vec<String> {
+        self.0
+            .iter()
+            .map(|rows| {
+                rows.iter()
+                    .map(|row| row.render_at_width(decorated, width, indent))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .collect()
+    }
+
     #[cfg(test)]
     pub fn plain_blocks(&self) -> Vec<String> {
         self.blocks(false)
@@ -152,39 +251,39 @@ impl Supporting {
 
 #[derive(Default)]
 pub(crate) struct Diagnostic {
-    pub summary: String,
+    pub summary: DiagnosticText,
     pub details: Supporting,
-    pub correction: Option<String>,
+    pub correction: Option<DiagnosticText>,
     pub groups: Vec<SourceGroup>,
     pub usage: Option<String>,
     pub syntax: Option<crate::help::UsageSyntax>,
     pub example: Option<&'static str>,
-    pub help: Option<String>,
+    pub help: Option<DiagnosticText>,
     /// Supplied by the operation's control flow, never inferred from its cause.
-    pub state: Option<String>,
+    pub state: Option<DiagnosticText>,
 }
 
 pub(crate) struct SourceGroup {
     pub label: SourceHeading,
-    pub summary: String,
+    pub summary: DiagnosticText,
     pub details: Supporting,
-    pub correction: Option<String>,
+    pub correction: Option<DiagnosticText>,
 }
 
 fn supporting_blocks(
     details: &Supporting,
-    correction: Option<&str>,
+    correction: Option<&DiagnosticText>,
     decorated: bool,
 ) -> Vec<String> {
     let mut blocks = details.blocks(decorated);
     if let Some(correction) = correction {
-        blocks.push(Row::field("Tip:", correction).render(decorated));
+        blocks.push(Row::field("Tip:", correction.clone()).render(decorated));
     }
     blocks
 }
 
 impl Diagnostic {
-    pub fn new(summary: impl Into<String>) -> Self {
+    pub fn new(summary: impl Into<DiagnosticText>) -> Self {
         Self {
             summary: summary.into(),
             ..Self::default()
@@ -194,22 +293,22 @@ impl Diagnostic {
     /// Plain Display body without status prefix, base indentation or final newline.
     /// Terminal delivery must use render/render_severity to retain authored roles.
     pub fn body(&self) -> String {
-        self.compose(None)
+        self.compose()
     }
 
-    fn compose(&self, presentation: Option<Presentation>) -> String {
-        let mut blocks = vec![self.summary.clone()];
-        let decorated = presentation.is_some_and(|presentation| presentation.decorated);
+    fn compose(&self) -> String {
+        let mut blocks = vec![self.summary.to_string()];
+        let decorated = false;
         blocks.extend(supporting_blocks(
             &self.details,
-            self.correction.as_deref(),
+            self.correction.as_ref(),
             decorated,
         ));
         for group in &self.groups {
-            let mut nested = vec![group.summary.clone()];
+            let mut nested = vec![group.summary.to_string()];
             nested.extend(supporting_blocks(
                 &group.details,
-                group.correction.as_deref(),
+                group.correction.as_ref(),
                 decorated,
             ));
             let content = nested
@@ -228,18 +327,10 @@ impl Diagnostic {
             blocks.push(block);
         }
         if let Some(usage) = &self.usage {
-            let mut block = match (presentation, &self.syntax) {
-                (Some(presentation), Some(syntax)) => {
-                    syntax.render(presentation.decorated, crate::help::diagnostic_width())
-                }
-                _ => usage.clone(),
-            };
+            let mut block = usage.clone();
             if let Some(example) = self.example {
                 block.push('\n');
-                block.push_str(&crate::help::diagnostic_example(
-                    example,
-                    presentation.is_some_and(|presentation| presentation.decorated),
-                ));
+                block.push_str(&crate::help::diagnostic_example(example, false));
             }
             blocks.push(block);
         }
@@ -247,7 +338,7 @@ impl Diagnostic {
             blocks.push(format!("For more information, try '{help}'."));
         }
         if let Some(state) = &self.state {
-            blocks.push(state.clone());
+            blocks.push(state.to_string());
         }
         blocks.join("\n\n")
     }
@@ -257,18 +348,100 @@ impl Diagnostic {
     }
 
     pub fn render_severity(&self, presentation: Presentation, severity: Severity) -> String {
+        self.render_severity_at_width(presentation, severity, crate::help::diagnostic_width())
+    }
+
+    #[cfg(test)]
+    pub fn render_at_width(&self, presentation: Presentation, width: usize) -> String {
+        self.render_severity_at_width(presentation, Severity::Error, width)
+    }
+
+    pub fn render_severity_at_width(
+        &self,
+        presentation: Presentation,
+        severity: Severity,
+        width: usize,
+    ) -> String {
+        let width = crate::help::resolved_diagnostic_width(width);
+        let prefix = presentation.diagnostic_prefix(severity);
+        let prefix_width = console::measure_text_width(&prefix);
+        let headline = self.summary.lines(width, prefix_width, prefix_width);
+        let decorated = presentation.decorated;
+        let mut blocks = self.details.blocks_at_width(decorated, width, 2);
+        if let Some(correction) = &self.correction {
+            blocks
+                .push(Row::field("Tip:", correction.clone()).render_at_width(decorated, width, 2));
+        }
+        for group in &self.groups {
+            let mut nested = vec![layout_row(&group.summary, "", "", width, 4)];
+            nested.extend(group.details.blocks_at_width(decorated, width, 4));
+            if let Some(correction) = &group.correction {
+                nested.push(
+                    Row::field("Tip:", correction.clone()).render_at_width(decorated, width, 4),
+                );
+            }
+            blocks.push(format!(
+                "{}\n{}",
+                Row::Source(SourceHeading {
+                    role: group.label.role,
+                    identity: group.label.identity.clone(),
+                    occurrence: group.label.occurrence,
+                })
+                .render_at_width(decorated, width, 2),
+                nested.join("\n\n"),
+            ));
+        }
+        if let Some(usage) = &self.usage {
+            let native = match &self.syntax {
+                Some(syntax) => syntax.render(decorated, width),
+                None => usage.clone(),
+            };
+            let mut block = indent_native(&native, 2);
+            if let Some(example) = self.example {
+                block.push('\n');
+                block.push_str(&indent_native(
+                    &crate::help::diagnostic_example(example, decorated),
+                    2,
+                ));
+            }
+            blocks.push(block);
+        }
+        if let Some(help) = &self.help {
+            let text = DiagnosticText::prose("For more information, try '")
+                .then(help.clone())
+                .then_prose("'.");
+            blocks.push(layout_row(&text, "", "", width, 2));
+        }
+        if let Some(state) = &self.state {
+            blocks.push(layout_row(state, "", "", width, 2));
+        }
         format!(
             "{}\n",
-            presentation.diagnostic(severity, &self.compose(Some(presentation)))
+            presentation.diagnostic_parts(severity, &headline, &blocks.join("\n\n"))
         )
     }
+}
+
+fn indent_native(text: &str, indent: usize) -> String {
+    text.lines()
+        .map(|line| {
+            if line.is_empty() {
+                String::new()
+            } else {
+                format!("{}{line}", " ".repeat(indent))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The supporting palette is neutral only; model/adapter tests separately assert
 /// exact values, locations, attribution, and plain/styled equivalence.
 #[cfg(test)]
 pub(crate) fn assert_neutral_supporting(text: &str) {
-    for line in text.lines().skip(1) {
+    // Structured diagnostics separate the complete logical headline from body
+    // blocks. Every wrapped headline line may carry severity colour.
+    for line in text.split_once("\n\n").map_or("", |(_, body)| body).lines() {
         let without_supported_styles = line
             .replace("\x1b[1m", "")
             .replace("\x1b[2m", "")
@@ -286,6 +459,227 @@ pub(crate) fn assert_neutral_supporting(text: &str) {
 mod tests {
     use super::*;
     use hydragen::diagnostic_text::display;
+
+    fn presentation(decorated: bool) -> Presentation {
+        Presentation {
+            decorated,
+            basic: false,
+        }
+    }
+
+    #[test]
+    fn explicit_widths_cap_and_fallback_leave_canonical_body_unchanged() {
+        let mut model = Diagnostic::new(DiagnosticText::prose(
+            "Could not finish this requested operation because the selected configuration needs correction.",
+        ));
+        model.correction = Some(
+            DiagnosticText::prose(
+                "Check the selected layer name, then copy the dependency entry from ",
+            )
+            .then_literal("'layer.toml'")
+            .then_prose(" and retry the operation."),
+        );
+        model.state = Some(DiagnosticText::prose("No files were changed."));
+        let canonical = model.body();
+        assert_eq!(
+            canonical.lines().next().unwrap(),
+            "Could not finish this requested operation because the selected configuration needs correction."
+        );
+        for width in [1, 2, 40, 80, 100, 200, 0] {
+            for decorated in [false, true] {
+                let output = model.render_at_width(presentation(decorated), width);
+                if width >= 40 || width == 0 {
+                    for line in output.lines() {
+                        assert!(
+                            console::measure_text_width(line)
+                                <= crate::help::resolved_diagnostic_width(width),
+                            "{width}: {line:?}"
+                        );
+                    }
+                }
+                assert_eq!(model.body(), canonical);
+                assert_neutral_supporting(&output);
+            }
+        }
+        for decorated in [false, true] {
+            let at = |width| model.render_at_width(presentation(decorated), width);
+            assert_eq!(at(200), at(100));
+            assert_eq!(at(0), at(100));
+            assert_ne!(at(40), at(80));
+        }
+    }
+
+    #[test]
+    fn every_headline_continuation_is_severity_styled_with_actual_prefix_cost() {
+        let mut model = Diagnostic::new(DiagnosticText::prose(
+            "Could not remove this layer because it is not a dependency of the selected destination.",
+        ));
+        model
+            .details
+            .field("File:", "'a path with spaces/layer.yaml'");
+        for severity in [Severity::Error, Severity::Warning, Severity::Info] {
+            for decorated in [false, true] {
+                let policy = presentation(decorated);
+                let output = model.render_severity_at_width(policy, severity, 40);
+                let (headline, body) = output.split_once("\n\n").unwrap();
+                let prefix = policy.diagnostic_prefix(severity);
+                let column = console::measure_text_width(&prefix);
+                assert!(headline.lines().count() > 1);
+                for (index, line) in headline.lines().enumerate() {
+                    let plain = console::strip_ansi_codes(line);
+                    assert!(console::measure_text_width(line) <= 40);
+                    if index != 0 {
+                        assert!(plain.starts_with(&" ".repeat(column)));
+                    }
+                    if decorated {
+                        // Re-applying the known typed severity style reproduces
+                        // the whole line, not merely its first physical fragment.
+                        let style = match severity {
+                            Severity::Error => policy.style().red(),
+                            Severity::Warning => policy.style().yellow(),
+                            Severity::Info => policy.style().blue(),
+                        };
+                        assert_eq!(line, style.apply_to(&plain).to_string());
+                    } else {
+                        assert!(!line.contains('\x1b'));
+                    }
+                }
+                assert!(body.starts_with("  "));
+                assert_neutral_supporting(&output);
+            }
+        }
+        let plain = model.render_at_width(presentation(false), 40);
+        let styled = model.render_at_width(presentation(true), 42);
+        // The icon costs two cells. Giving those cells back yields identical
+        // message breaks, while each mode retains its actual hanging column.
+        let plain_head = plain.split("\n\n").next().unwrap();
+        let styled_head = console::strip_ansi_codes(styled.split("\n\n").next().unwrap());
+        assert_eq!(
+            plain_head.lines().map(str::trim_start).collect::<Vec<_>>(),
+            styled_head
+                .lines()
+                .map(|line| line.strip_prefix("✕ ").unwrap_or(line).trim_start())
+                .collect::<Vec<_>>(),
+        );
+    }
+
+    #[test]
+    fn nested_labels_numbers_tips_and_manual_actions_have_real_hanging_columns() {
+        let mut details = Supporting::default();
+        details.rows(vec![
+            Row::field(
+                "Context:",
+                DiagnosticText::prose("These related facts explain the selected problem clearly."),
+            ),
+            Row::Numbered {
+                label: "Matching declaration",
+                number: 12,
+                value: DiagnosticText::prose(
+                    "This authored explanation occupies several physical lines.",
+                ),
+            },
+        ]);
+        let model = Diagnostic {
+            summary: DiagnosticText::prose("Two dependency checks failed."),
+            groups: vec![SourceGroup {
+                label: SourceHeading::new("Source", Some("'../a path with spaces'".into())),
+                summary: DiagnosticText::prose(
+                    "The source needs a correction before this operation can continue.",
+                ),
+                details,
+                correction: Some(
+                    DiagnosticText::prose("Copy the listed entry from ")
+                        .then_literal("dependencies")
+                        .then_prose(" in ")
+                        .then_literal("'layer.jsonc'")
+                        .then_prose(".")
+                        .line_break()
+                        .then_prose("Then retry the requested operation.")
+                        .paragraph_break()
+                        .then_prose("Keep the source unchanged."),
+                ),
+            }],
+            ..Diagnostic::default()
+        };
+        for decorated in [false, true] {
+            let output = model.render_at_width(presentation(decorated), 40);
+            let plain = console::strip_ansi_codes(&output);
+            assert!(plain.contains("  Source '../a path with spaces'\n    The source"));
+            assert!(plain.contains("\n         Then retry the requested\n         operation."));
+            assert!(plain.contains("\n\n         Keep the source unchanged."));
+            assert!(plain.contains(
+                "\n    Matching declaration 12: This\n                             authored"
+            ));
+            assert!(!plain.contains("\n\n\n"));
+            for line in plain.lines() {
+                assert!(line.is_empty() || !line.chars().all(char::is_whitespace));
+                assert!(console::measure_text_width(line) <= 40, "{line:?}");
+            }
+            assert_neutral_supporting(&output);
+        }
+    }
+
+    #[test]
+    fn multiline_unicode_labels_measure_the_last_prefix_line_and_keep_values_neutral() {
+        let row = Row::field(
+            "長いラベル\n理由:",
+            DiagnosticText::prose("配置 e\u{301} needs a deliberate correction before continuing."),
+        );
+        let plain = row.render_at_width(false, 24, 4);
+        let styled = row.render_at_width(true, 24, 4);
+        assert_eq!(console::strip_ansi_codes(&styled), plain);
+        assert!(plain.starts_with("    長いラベル\n    理由: 配置"));
+        let continuation = 4 + console::measure_text_width("理由: ");
+        for line in plain.lines().skip(2) {
+            assert!(line.starts_with(&" ".repeat(continuation)), "{line:?}");
+            assert!(console::measure_text_width(line) <= 24, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn opaque_fields_and_literal_commands_keep_spaces_and_escape_bytes_when_overlong() {
+        let opaque = "opaque library cause: a path with spaces\\n\\x1b[2J  ";
+        let mut model = Diagnostic::new(DiagnosticText::prose("The operation failed."));
+        model.details.field("Cause:", opaque.to_owned());
+        model.correction = Some(
+            DiagnosticText::prose("Use '")
+                .then_literal("hydragen add --answers VALUE")
+                .then_prose("' and retry."),
+        );
+        let body = model.body();
+        for width in [1, 20, 40, 80] {
+            let output = model.render_at_width(presentation(false), width);
+            assert!(output.contains(&format!("  Cause: {opaque}\n")));
+            assert!(output.contains("'hydragen add --answers VALUE'"));
+            assert_eq!(model.body(), body);
+        }
+    }
+
+    #[test]
+    fn native_usage_and_atomic_examples_have_one_indent_and_no_prose_pass() {
+        use clap::CommandFactory;
+        let root = crate::Cli::command();
+        let command = root.find_subcommand("add").unwrap();
+        let usage = command.clone().render_usage().to_string();
+        let mut model = Diagnostic::new(DiagnosticText::prose("A source is required."));
+        model.usage = Some(usage.clone());
+        model.syntax = Some(crate::help::UsageSyntax::new(command, false));
+        model.example = Some("hydragen add '../a path with spaces'");
+        for decorated in [false, true] {
+            let output = model.render_at_width(presentation(decorated), 40);
+            let expected = model
+                .syntax
+                .as_ref()
+                .unwrap()
+                .render_indented(decorated, 40, 2);
+            assert!(output.contains(&indent_native(&expected, 2)));
+            assert!(
+                console::strip_ansi_codes(&output)
+                    .contains("\n  Example: hydragen add '../a path with spaces'\n")
+            );
+            assert!(model.body().contains(&usage));
+        }
+    }
 
     #[test]
     fn typed_source_occurrences_and_numbered_rows_never_accent_identity_or_counts() {
@@ -326,7 +720,7 @@ mod tests {
             crate::help::diagnostic_label(":", true)
         )));
         assert!(plain.contains("\n    The source is unchanged.\n\n    Matching declaration"));
-        assert!(plain.contains("\n    Then retry.\n"));
+        assert!(plain.contains("\n         Then retry.\n"));
         assert!(!plain.contains("\n\n\n"));
         assert!(
             plain
@@ -390,7 +784,7 @@ mod tests {
                 "Error: Dependency checks failed (2 errors).\n\n",
                 "  Paths are relative to '/work/app'.\n\n",
                 "  Source '../first'\n    No layer manifest found.\n\n",
-                "    Tip: Choose a layer directory.\n    Then retry.\n\n",
+                "    Tip: Choose a layer directory.\n         Then retry.\n\n",
                 "  Existing dependency '../second'\n    Invalid contents.\n\n    Field: /name\n    Constraint: Use lowercase.\n\n",
                 "  Usage: hydragen add [OPTIONS] <SOURCE>...\n  Example: hydragen add ../rules\n\n",
                 "  For more information, try 'hydragen add --help'.\n\n  No files were changed.\n"
@@ -468,16 +862,16 @@ mod tests {
             details
         };
         let model = Diagnostic {
-            summary: format!("Problem '{safe}'."),
+            summary: format!("Problem '{safe}'.").into(),
             details: details(),
-            correction: Some(format!("Check '{safe}'.")),
+            correction: Some(format!("Check '{safe}'.").into()),
             groups: vec![SourceGroup {
                 label: SourceHeading::new("Source", Some(format!("'{safe}'"))),
-                summary: format!("Problem '{safe}'."),
+                summary: format!("Problem '{safe}'.").into(),
                 details: details(),
-                correction: Some(format!("Check '{safe}'.")),
+                correction: Some(format!("Check '{safe}'.").into()),
             }],
-            state: Some(format!("Created '{safe}'.")),
+            state: Some(format!("Created '{safe}'.").into()),
             ..Diagnostic::default()
         };
         let body = model.body();

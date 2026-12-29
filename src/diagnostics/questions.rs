@@ -7,7 +7,7 @@ use hydragen::questions::{
     QuestionFailure, QuestionIssue, SuppliedAnswerOrigin,
 };
 
-use crate::diagnostic_body::{Diagnostic, Row, SourceGroup, SourceHeading};
+use crate::diagnostic_body::{Diagnostic, DiagnosticText as Text, Row, SourceGroup, SourceHeading};
 use crate::diagnostic_paths::{PathContext, PathRole};
 
 pub(super) fn definition_details(error: &DefinitionError, model: &mut Diagnostic) {
@@ -20,19 +20,29 @@ pub(super) fn definition_details(error: &DefinitionError, model: &mut Diagnostic
     ]);
     model.correction = Some(match &error.kind {
         DefinitionErrorKind::AliasConflict { canonical_path } => {
-            model.details.field("Conflicting field:", display(canonical_path).to_string());
-            "Use equal alias and canonical values, or keep only one spelling.".into()
+            model
+                .details
+                .field("Conflicting field:", display(canonical_path).to_string());
+            Text::prose("Give both reported fields the same value, or keep only one spelling.")
         }
-        DefinitionErrorKind::InvalidSchema =>
-            "Correct the source question's JSON Schema at the reported location.".into(),
-        DefinitionErrorKind::UnsupportedProfile =>
-            "Adjust the source question to the supported profile described by the reported constraint; no schema resources are retrieved.".into(),
+        DefinitionErrorKind::InvalidSchema => {
+            Text::prose("Correct the source question's JSON Schema at the reported location.")
+        }
+        DefinitionErrorKind::UnsupportedProfile => Text::prose(
+            "Change the source question's schema to use only the supported dialect and references described by the reported constraint. Hydragen does not download schema resources.",
+        ),
         DefinitionErrorKind::Resource { limit, observed } => {
-            model.details.rows(vec![Row::field("Limit:", limit.to_string()), Row::field("Observed:", format!("{observed}."))]);
-            "Reduce the source question schema to fit the reported resource limit.".into()
+            model.details.rows(vec![
+                Row::field("Limit:", limit.to_string()),
+                Row::field("Observed:", format!("{observed}.")),
+            ]);
+            Text::prose(
+                "Simplify the source question's schema to stay within the reported resource limit.",
+            )
         }
-        DefinitionErrorKind::Setup =>
-            "Report this internal question-validator error; changing valid answers will not resolve it.".into(),
+        DefinitionErrorKind::Setup => Text::prose(
+            "Report this internal question-validator error; changing valid answers will not resolve it.",
+        ),
     });
 }
 
@@ -42,37 +52,40 @@ pub(super) fn file_in(error: &AnswerFileError, paths: &PathContext) -> Diagnosti
             let mut model =
                 super::operations::io_failure_in("read answer file", path, source, paths);
             if source.kind() == std::io::ErrorKind::InvalidData {
-                model.correction = Some("Save the answer file as UTF-8 strict JSON.".into());
+                model.correction = Some(Text::prose("Save the answer file as UTF-8 strict JSON."));
             }
             model
         }
         AnswerFileError::Decode { path, message } => {
-            let mut model = Diagnostic::new(format!(
-                "Could not decode strict-JSON answer file '{}'.",
-                paths.path(path, PathRole::FileSystem)
-            ));
+            let mut model = Diagnostic::new(
+                Text::prose("Could not decode strict-JSON answer file '")
+                    .then_literal(paths.path(path, PathRole::FileSystem))
+                    .then_prose("'."),
+            );
             model
                 .details
                 .field("Details:", display(message).to_string());
-            model.correction = Some(
-                "Correct the reported JSON decoding error; the answer file must use strict JSON."
-                    .into(),
-            );
+            model.correction = Some(Text::prose(
+                "Correct the reported JSON decoding error; the answer file must use strict JSON.",
+            ));
             model
         }
         AnswerFileError::Shape { path, source } => {
-            let mut model = Diagnostic::new(format!(
-                "Invalid answer map in '{}'.",
-                paths.path(path, PathRole::FileSystem)
-            ));
+            let mut model = Diagnostic::new(
+                Text::prose("Invalid answer map in '")
+                    .then_literal(paths.path(path, PathRole::FileSystem))
+                    .then_prose("'."),
+            );
             super::content::schema_details(source, &mut model);
             if !matches!(
                 source,
                 hydragen::layer_manifest::schema::Error::Setup { .. }
             ) {
-                model.correction = Some("Use a JSON object mapping effective requested answer keys to question/value objects, without an 'answers' wrapper. Local keys use the exact retained dependency path; correct the reported field.".into());
+                model.correction = Some(
+                    answer_map_tip().then_prose(" Correct the reported field in the answer file."),
+                );
             } else {
-                model.summary = "Internal layer manifest schema error.".into();
+                model.summary = Text::prose("Internal layer manifest schema error.");
                 model.details.prepend_field(
                     "Answer file:",
                     format!("'{}'", paths.path(path, PathRole::FileSystem)),
@@ -81,66 +94,97 @@ pub(super) fn file_in(error: &AnswerFileError, paths: &PathContext) -> Diagnosti
             model
         }
     };
-    model.state = Some("No files were changed.".into());
+    model.state = Some(Text::prose("No files were changed."));
     model
 }
 
 pub(super) fn inline(error: &InlineAnswerError) -> Diagnostic {
     let mut model = match error {
         InlineAnswerError::Decode { message } => {
-            let mut model = Diagnostic::new("Could not decode inline strict JSON in '--answers'.");
+            let mut model = Diagnostic::new(
+                Text::prose("Could not decode inline strict JSON in '")
+                    .then_literal("--answers")
+                    .then_prose("'."),
+            );
             model
                 .details
                 .field("Details:", display(message).to_string());
-            model.correction = Some("Correct the reported JSON decoding error in --answers VALUE; inline input must use strict JSON and never falls back to a file.".into());
+            model.correction = Some(
+                Text::prose("Correct the reported JSON decoding error in ")
+                    .then_literal("--answers VALUE")
+                    .then_prose(
+                        "; inline input must use strict JSON and never falls back to a file.",
+                    ),
+            );
             model
         }
         InlineAnswerError::Shape { source } => {
-            let mut model = Diagnostic::new("Invalid inline answer map in '--answers'.");
+            let mut model = Diagnostic::new(
+                Text::prose("Invalid inline answer map in '")
+                    .then_literal("--answers")
+                    .then_prose("'."),
+            );
             super::content::schema_details(source, &mut model);
             if matches!(
                 source.as_ref(),
                 hydragen::layer_manifest::schema::Error::Setup { .. }
             ) {
-                model.summary = "Internal layer manifest schema error.".into();
-                model
-                    .details
-                    .prepend_field("Input:", "inline '--answers' object.");
+                model.summary = Text::prose("Internal layer manifest schema error.");
+                model.details.prepend_field(
+                    "Input:",
+                    Text::prose("inline '")
+                        .then_literal("--answers")
+                        .then_prose("' object."),
+                );
             } else {
-                model.correction = Some("Use an object mapping effective requested answer keys to question/value objects, without an 'answers' wrapper. Local keys use the exact retained dependency path; correct the reported field in --answers VALUE.".into());
+                model.correction = Some(
+                    answer_map_tip()
+                        .then_prose(" Correct the reported field in ")
+                        .then_literal("--answers VALUE")
+                        .then_prose("."),
+                );
             }
             model
         }
     };
-    model.state = Some("No files were changed.".into());
+    model.state = Some(Text::prose("No files were changed."));
     model
+}
+
+fn answer_map_tip() -> Text {
+    Text::prose("Use a JSON object whose outer keys identify the requested dependencies and whose values map question IDs to answers, without an '")
+        .then_literal("answers").then_prose("' wrapper. ")
+        .then(answer_key_tip())
+}
+
+fn answer_key_tip() -> Text {
+    Text::prose("For a local dependency already listed in ")
+        .then_literal("dependencies")
+        .then_prose(" in the destination layer manifest, use that entry unchanged, even when requesting it through another path. For a new local dependency, use the first path supplied for that source, unchanged; later paths to the same source do not change the key. For a published dependency, use its layer name without the version.")
 }
 
 fn location(location: &AnswerLocation, paths: &PathContext) -> Row {
     match location {
         AnswerLocation::Saved { path, pointer } => Row::field(
             "Saved answer:",
-            format!(
-                "'{}' at {}",
-                paths.path(path, PathRole::FileSystem),
-                display(pointer)
-            ),
+            Text::prose("'")
+                .then_literal(paths.path(path, PathRole::FileSystem))
+                .then_prose("' at ")
+                .then_literal(display(pointer).to_string()),
         ),
         AnswerLocation::File { path, pointer } => Row::field(
             "Answer file:",
-            format!(
-                "'{}' at {}",
-                paths.path(path, PathRole::FileSystem),
-                display(pointer)
-            ),
+            Text::prose("'")
+                .then_literal(paths.path(path, PathRole::FileSystem))
+                .then_prose("' at ")
+                .then_literal(display(pointer).to_string()),
         ),
         AnswerLocation::Definition { path, pointer } => Row::field(
             "Question definition:",
-            format!(
-                "'{}' at {}",
-                paths.path(path, PathRole::FileSystem),
-                display(pointer)
-            ),
+            Text::prose("'")
+                .then_literal(paths.path(path, PathRole::FileSystem))
+                .then_prose("' at ")
+                .then_literal(display(pointer).to_string()),
         ),
         AnswerLocation::Collected { pointer } => {
             Row::field("Collected answer:", display(pointer).to_string())
@@ -151,53 +195,75 @@ fn location(location: &AnswerLocation, paths: &PathContext) -> Row {
     }
 }
 
-fn identity(issue: &QuestionIssue) -> String {
+fn identity(issue: &QuestionIssue) -> Text {
     if matches!(issue.error, QuestionError::UnknownAnswerKey { .. }) {
-        return format!("answer key '{}'", display(&issue.answer_key));
+        return Text::prose("answer key '")
+            .then_literal(display(&issue.answer_key).to_string())
+            .then_prose("'");
     }
     match &issue.question_id {
-        Some(id) => format!(
-            "layer '{}', question '{}'",
-            display(&issue.layer_name),
-            display(id)
-        ),
-        None => format!("layer '{}'", display(&issue.layer_name)),
+        Some(id) => Text::prose("layer '")
+            .then_literal(display(&issue.layer_name).to_string())
+            .then_prose("', question '")
+            .then_literal(display(id).to_string())
+            .then_prose("'"),
+        None => Text::prose("layer '")
+            .then_literal(display(&issue.layer_name).to_string())
+            .then_prose("'"),
     }
 }
 
 fn issue(issue: &QuestionIssue, origin: &SuppliedAnswerOrigin, paths: &PathContext) -> Diagnostic {
     let identity = identity(issue);
     let supplied = match origin {
-        SuppliedAnswerOrigin::Inline => "Inline --answers",
-        SuppliedAnswerOrigin::File(_) => "Answer file",
-        SuppliedAnswerOrigin::Collected => "Supplied answers",
+        SuppliedAnswerOrigin::Inline => Text::prose("Inline ").then_literal("--answers"),
+        SuppliedAnswerOrigin::File(_) => Text::prose("Answer file"),
+        SuppliedAnswerOrigin::Collected => Text::prose("Supplied answers"),
     };
     let mut model = Diagnostic::new(match &issue.error {
         QuestionError::InvalidAnswer {
             source: AnswerValidationError::RequiredEmpty(_),
             ..
-        } => format!("Required answer is empty for {identity}."),
+        } => Text::prose("Required answer is empty for ")
+            .then(identity.clone())
+            .then_prose("."),
         QuestionError::InvalidAnswer {
             source: AnswerValidationError::Rejected(_),
             ..
-        } => format!("Invalid answer for {identity}."),
+        } => Text::prose("Invalid answer for ")
+            .then(identity.clone())
+            .then_prose("."),
         QuestionError::InvalidAnswer {
             source: AnswerValidationError::Resource { .. },
             ..
-        } => format!("Answer resource limit exceeded for {identity}."),
+        } => Text::prose("Answer resource limit exceeded for ")
+            .then(identity.clone())
+            .then_prose("."),
         QuestionError::InvalidAnswer {
             source: AnswerValidationError::Evaluation(_),
             ..
-        } => format!("Could not evaluate the answer for {identity}."),
-        QuestionError::Conflict { .. } => format!("Conflicting answers for {identity}."),
-        QuestionError::UnknownAnswerKey { .. } => {
-            format!("{supplied} names an unrequested {identity}.")
-        }
-        QuestionError::UnknownQuestion { .. } => {
-            format!("{supplied} names an undefined question for {identity}.")
-        }
-        QuestionError::Missing => format!("Missing answer for {identity}."),
-        QuestionError::Unanswerable { .. } => format!("No admissible answer for {identity}."),
+        } => Text::prose("Could not evaluate the answer for ")
+            .then(identity.clone())
+            .then_prose("."),
+        QuestionError::Conflict { .. } => Text::prose("Conflicting answers for ")
+            .then(identity.clone())
+            .then_prose("."),
+        QuestionError::UnknownAnswerKey { .. } => supplied
+            .clone()
+            .then_prose(" names an unrequested ")
+            .then(identity.clone())
+            .then_prose("."),
+        QuestionError::UnknownQuestion { .. } => supplied
+            .clone()
+            .then_prose(" names an undefined question for ")
+            .then(identity.clone())
+            .then_prose("."),
+        QuestionError::Missing => Text::prose("Missing answer for ")
+            .then(identity.clone())
+            .then_prose("."),
+        QuestionError::Unanswerable { .. } => Text::prose("No admissible answer for ")
+            .then(identity.clone())
+            .then_prose("."),
     });
     if !matches!(issue.error, QuestionError::UnknownAnswerKey { .. }) {
         model
@@ -250,31 +316,45 @@ fn issue(issue: &QuestionIssue, origin: &SuppliedAnswerOrigin, paths: &PathConte
             }
             model.correction = Some(match (at, source) {
                 (AnswerLocation::Saved { .. }, AnswerValidationError::RequiredEmpty(_)) =>
-                    "Correct the recorded required answer so it is not the empty string. Add does not replace saved answers, even with --answers.".into(),
+                    Text::prose("Correct the recorded required answer so it is not the empty string. Add does not replace saved answers, even with ")
+                        .then_literal("--answers").then_prose("."),
                 (_, AnswerValidationError::RequiredEmpty(_)) =>
-                    "Provide an answer that is not the empty string; required answers cannot be omitted.".into(),
+                    Text::prose("Provide an answer that is not the empty string; required answers cannot be omitted."),
                 (_, AnswerValidationError::Evaluation(_)) =>
-                    "Inspect the source constraint and reported evaluation failure; this is not an ordinary invalid-answer retry.".into(),
+                    Text::prose("Inspect the source question's schema and the reported evaluation failure. The validator could not evaluate the answer; changing the answer alone may not resolve it."),
+                (AnswerLocation::Saved { .. }, AnswerValidationError::Resource { .. }) =>
+                    Text::prose("Reduce the recorded answer to fit the reported resource limit without changing its intended meaning. Add does not replace saved answers, even with ")
+                        .then_literal("--answers").then_prose("."),
                 (AnswerLocation::Saved { .. }, _) =>
-                    "Correct the recorded answer or source constraint. Add does not replace saved answers, even with --answers.".into(),
+                    Text::prose("Correct the recorded answer or source question's schema. Add does not replace saved answers, even with ")
+                        .then_literal("--answers").then_prose("."),
                 (_, AnswerValidationError::Resource { .. }) =>
-                    "Reduce the answer to fit the reported resource limit without changing its intended meaning.".into(),
-                _ => "Correct the answer using the reported source constraint.".into(),
+                    Text::prose("Reduce the answer to fit the reported resource limit without changing its intended meaning."),
+                _ => Text::prose("Correct the answer to meet the reported rule in the source question's schema."),
             });
         }
         QuestionError::Conflict { saved, supplied } => {
             model
                 .details
                 .rows(vec![location(saved, paths), location(supplied, paths)]);
-            model.correction = Some("Supply the recorded value or omit that supplied entry; add does not replace saved answers.".into());
+            model.correction = Some(Text::prose(
+                "Supply the recorded value or omit that supplied entry; add does not replace saved answers.",
+            ));
         }
         QuestionError::UnknownAnswerKey { location: at } => {
             model.details.row(location(at, paths));
-            model.correction = Some("Use the exact retained dependency path for a requested local source, or remove this supplied group. Only effective explicitly requested answer keys accept supplied answers; alias arguments do not change a saved key.".into());
+            model.correction = Some(Text::prose("Remove this supplied group, or use the answer key for a dependency explicitly requested in this command. ")
+                .then(answer_key_tip()));
         }
         QuestionError::UnknownQuestion { location: at } => {
             model.details.row(location(at, paths));
-            model.correction = Some("Remove or correct this supplied key using the requested source's declared question identifiers.".into());
+            model.correction = Some(
+                Text::prose(
+                    "Remove this supplied question ID, or replace it with an ID declared in ",
+                )
+                .then_literal("questions")
+                .then_prose(" in the requested source's layer manifest."),
+            );
         }
         QuestionError::Missing => {
             if let SuppliedAnswerOrigin::Inline = origin {
@@ -288,17 +368,25 @@ fn issue(issue: &QuestionIssue, origin: &SuppliedAnswerOrigin, paths: &PathConte
                     .row(location(&AnswerLocation::Inline { pointer }, paths));
             }
             model.correction = Some(match origin {
-                SuppliedAnswerOrigin::File(_) => "Complete the strict-JSON map supplied with --answers VALUE. File input never falls back to questions; saved valid answers are reused.",
-                SuppliedAnswerOrigin::Inline => "Complete the inline object supplied with --answers VALUE. Inline input never falls back to files or questions; saved valid answers are reused.",
-                SuppliedAnswerOrigin::Collected => "Run without --non-interactive or CI in a terminal with all three standard streams attached, or supply a complete strict-JSON map with --answers VALUE.",
-            }.into());
+                SuppliedAnswerOrigin::File(_) => Text::prose("Complete the strict-JSON map supplied with ")
+                    .then_literal("--answers VALUE")
+                    .then_prose(". File input never falls back to questions; saved valid answers are reused."),
+                SuppliedAnswerOrigin::Inline => Text::prose("Complete the inline object supplied with ")
+                    .then_literal("--answers VALUE")
+                    .then_prose(". Inline input never falls back to files or questions; saved valid answers are reused."),
+                SuppliedAnswerOrigin::Collected => Text::prose("Run without ")
+                    .then_literal("--non-interactive")
+                    .then_prose(" or CI in a terminal with all three standard streams attached, or supply a complete strict-JSON map with ")
+                    .then_literal("--answers VALUE").then_prose("."),
+            });
         }
         QuestionError::Unanswerable { reason } => {
             model
                 .details
                 .field("Reason:", format!("{}.", display(reason)));
-            model.correction =
-                Some("Correct the source question so its schema admits an answer.".into());
+            model.correction = Some(Text::prose(
+                "Correct the source question's schema so it allows an answer.",
+            ));
         }
     }
     model
@@ -329,14 +417,14 @@ pub(super) fn input_failure_in(
     let mut model = if let [problem] = failure.issues.as_slice() {
         issue(problem, origin, paths)
     } else {
-        let mut model = Diagnostic::new(format!(
+        let mut model = Diagnostic::new(Text::prose(format!(
             "Dependency checks failed ({} errors).",
             failure.issues.len()
-        ));
+        )));
         for problem in &failure.issues {
             let content = issue(problem, origin, paths);
             model.groups.push(SourceGroup {
-                label: SourceHeading::new("Source", Some(identity(problem))),
+                label: SourceHeading::new("Source", Some(identity(problem).to_string())),
                 summary: content.summary,
                 details: content.details,
                 correction: content.correction,
@@ -344,13 +432,143 @@ pub(super) fn input_failure_in(
         }
         model
     };
-    model.state = Some("No files were changed.".into());
+    model.state = Some(Text::prose("No files were changed."));
     model
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn assert_local_answer_key_recovery(existing: bool) {
+        use hydragen::dependencies::prepare_add;
+        use hydragen::questions::{decode_inline_answers, prepare_questions};
+
+        let root = tempfile::tempdir().unwrap();
+        let source_name = "rules space\x1b[2J\n";
+        let source = root.path().join(source_name);
+        std::fs::create_dir(&source).unwrap();
+        std::fs::write(
+            source.join("layer.json"),
+            r#"{"name":"rules","questions":{"q":{"type":"string"}}}"#,
+        )
+        .unwrap();
+        let stored = format!("./{source_name}");
+        let alias = format!("{stored}/.");
+        let document = if existing {
+            serde_json::json!({"name":"app","dependencies":[stored.clone()]})
+        } else {
+            serde_json::json!({"name":"app"})
+        };
+        let path = root.path().join("layer.json");
+        let original = document.to_string();
+        std::fs::write(&path, &original).unwrap();
+        let plan = prepare_add(root.path(), &[alias.clone(), stored.clone()]).unwrap();
+        let expected = if existing { &stored } else { &alias };
+        assert_eq!(plan.requested_sources().len(), 1);
+        assert_eq!(
+            plan.requested_sources()[0].answer_key.as_str(),
+            expected.as_str()
+        );
+        let questions = prepare_questions(&plan).unwrap();
+        assert_eq!(
+            questions.missing()[0].answer_key.as_str(),
+            expected.as_str()
+        );
+
+        let rejected = "./unrequested key\x1b[2J\n";
+        let supplied =
+            decode_inline_answers(&serde_json::json!({rejected: {"q":"value"}}).to_string())
+                .unwrap();
+        let problem = questions.complete(&supplied).unwrap_err();
+        assert_eq!(problem.issues.len(), 2);
+        assert!(matches!(
+            problem.issues[0].error,
+            QuestionError::UnknownAnswerKey { .. }
+        ));
+        assert_eq!(problem.issues[0].answer_key, rejected);
+        assert!(matches!(problem.issues[1].error, QuestionError::Missing));
+        assert_eq!(&problem.issues[1].answer_key, expected);
+        let model = input_failure(&problem, supplied.origin());
+        let body = model.body();
+        assert!(
+            body.contains(&format!("Answer key: '{}'", display(expected))),
+            "{body}"
+        );
+        assert!(
+            body.contains(&format!("answer key '{}'", display(rejected))),
+            "{body}"
+        );
+        assert!(!body.contains('\x1b'));
+        assert!(body.contains("already listed in dependencies in the destination layer manifest"));
+        assert!(
+            body.contains("use that entry unchanged, even when requesting it through another path")
+        );
+        assert!(body.contains(
+            "For a new local dependency, use the first path supplied for that source, unchanged"
+        ));
+        assert!(body.contains("later paths to the same source do not change the key"));
+        assert!(!body.contains("copy its unchanged path from dependencies"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        assert_eq!(body.matches("No files were changed.").count(), 1);
+        if !existing {
+            assert!(document.get("dependencies").is_none());
+        }
+
+        // Shape failures carry no requested-source keys; their recovery must
+        // explain both cases rather than invent an expected key or a declaration.
+        let shape = inline(&decode_inline_answers("[]").unwrap_err()).body();
+        assert!(shape.contains(&answer_key_tip().to_string()));
+        assert!(!shape.contains("copy its unchanged path from dependencies"));
+    }
+
+    #[test]
+    fn new_local_answer_key_recovery_does_not_assume_a_written_dependency() {
+        assert_local_answer_key_recovery(false);
+    }
+
+    #[test]
+    fn existing_local_alias_recovery_preserves_original_stored_answer_key() {
+        assert_local_answer_key_recovery(true);
+    }
+
+    #[test]
+    fn answer_file_prose_wraps_while_path_and_command_stay_atomic() {
+        let path = std::path::PathBuf::from("a directory with spaces/answers.json");
+        let model = file_in(
+            &AnswerFileError::Decode {
+                path,
+                message: "opaque decoder details with internal spaces".into(),
+            },
+            &PathContext::default(),
+        );
+        let canonical = model.body();
+        let output = model.render_at_width(
+            crate::presentation::Presentation {
+                decorated: false,
+                basic: false,
+            },
+            40,
+        );
+        assert!(output.contains("'a directory with spaces/answers.json'"));
+        assert!(output.contains("Details: opaque decoder details with internal spaces"));
+        assert!(output.contains("\n       "));
+        assert_eq!(model.body(), canonical);
+        let inline_model = inline(&InlineAnswerError::Decode {
+            message: "invalid JSON".into(),
+        });
+        assert!(
+            inline_model
+                .render_at_width(
+                    crate::presentation::Presentation {
+                        decorated: false,
+                        basic: false,
+                    },
+                    20
+                )
+                .contains("--answers VALUE")
+        );
+    }
 
     #[test]
     fn definition_locations_and_layer_level_inline_missing_answers_keep_attribution() {
@@ -459,7 +677,12 @@ mod tests {
                     },
                 }],
             });
-            assert!(model.summary.contains("Required answer is empty"));
+            assert!(
+                model
+                    .summary
+                    .to_string()
+                    .contains("Required answer is empty")
+            );
             assert!(
                 model
                     .details
@@ -485,8 +708,9 @@ mod tests {
                 assert!(
                     model
                         .correction
-                        .as_deref()
+                        .as_ref()
                         .unwrap()
+                        .to_string()
                         .contains("does not replace saved answers")
                 );
             }
@@ -545,7 +769,7 @@ mod tests {
         let model = inline(&InlineAnswerError::Decode {
             message: raw.into(),
         });
-        assert!(model.summary.contains("'--answers'"));
+        assert!(model.summary.to_string().contains("'--answers'"));
         assert!(model.body().contains(&display(raw).to_string()));
         assert!(!model.body().contains(['\x1b', '\u{202e}']));
         let model = input_failure(

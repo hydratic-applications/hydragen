@@ -230,6 +230,10 @@ impl UsageSyntax {
     }
 
     pub fn render(&self, decorated: bool, width: usize) -> String {
+        self.render_indented(decorated, width, 2)
+    }
+
+    pub fn render_indented(&self, decorated: bool, width: usize, indent: usize) -> String {
         // Use styled wrapping in both modes so style boundaries cannot change
         // line breaks. The outer diagnostic supplies two columns of indentation.
         let usage = usage_only(&self.command, self.root, true);
@@ -238,7 +242,7 @@ impl UsageSyntax {
             .clone()
             .help_template("{before-help}")
             .before_help(usage)
-            .term_width(width.saturating_sub(2).max(1))
+            .term_width(width.saturating_sub(indent).max(1))
             .render_help();
         let rendered = trim_line_ends(document);
         let rendered = rendered.trim_end_matches('\n');
@@ -251,7 +255,15 @@ impl UsageSyntax {
 }
 
 pub(crate) fn diagnostic_width() -> usize {
-    let width = console::Term::stderr().size().1 as usize;
+    // `size()` supplies console's own default when detection fails. Keep our
+    // explicit 100-cell fallback instead of accidentally inheriting that value.
+    let width = console::Term::stderr()
+        .size_checked()
+        .map_or(0, |(_, columns)| columns as usize);
+    resolved_diagnostic_width(width)
+}
+
+pub(crate) fn resolved_diagnostic_width(width: usize) -> usize {
     if width == 0 { 100 } else { width.min(100) }
 }
 
@@ -483,6 +495,13 @@ pub fn explicit(plain: String, command: &Command, presentation: Presentation) ->
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn diagnostic_width_resolution_shares_cap_and_zero_fallback() {
+        for (input, expected) in [(0, 100), (1, 1), (40, 40), (80, 80), (100, 100), (200, 100)] {
+            assert_eq!(super::resolved_diagnostic_width(input), expected);
+        }
+    }
+
     #[test]
     fn neutral_counted_headings_accent_authored_labels_and_dim_only_the_count() {
         for label in ["Added", "Already present", "Removed", "Answers saved"] {

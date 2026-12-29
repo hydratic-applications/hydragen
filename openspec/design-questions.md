@@ -90,16 +90,24 @@ design everything upfront.
       `hydragen remove` batch command selecting declared names or exact stored
        references. The initial rule removed complete declaration-derived answer
        groups together; the bounded prerequisite refinement below replaces that
-       unconditional cleanup/full-validity rule. Exact-reference selection needs
-       no source access;
+        unconditional cleanup/full-validity rule. Exact-reference selection and
+        cleanup need no source access;
       name lookup requires all direct local identities, including for
       published-name requests, and rejects unavailable or ambiguous identities
       with exact-reference recovery. The answer-key prerequisite and removal are
       implemented and verified together in one branch, for one PR. Content
       deletion and contribution reconciliation remain deferred. See the
-      [removal design](changes/remove-layer-dependencies/design.md#verify-only-what-selection-and-cleanup-require),
+       [removal design](changes/remove-layer-dependencies/design.md#verify-only-what-selection-and-cleanup-require),
       [cleanup decision](changes/remove-layer-dependencies/design.md#delete-declarations-and-complete-answer-groups-in-one-plan),
-      and [verification evidence and limits](changes/remove-layer-dependencies/verification.md).
+       and [verification evidence and limits](changes/remove-layer-dependencies/verification.md).
+    - **Agreed reference-first removal result:** Report the unchanged stored
+      dependency reference, regardless of the selector used. Local paths add a
+      declared name in parentheses when available; published references retain
+      their full version without parentheses. After successful plan preparation,
+      optional reads of selected local sources may supply display names, silently
+      falling back to the reference alone. This supersedes the earlier ban on
+      display-only source reads, not source-independent exact selection/cleanup.
+      See the [presentation boundary](changes/show-removal-references/design.md).
     - **Proposed guided-removal follow-up:** An eligible argument-free
       `hydragen remove` would offer a native multi-select of direct stored
        references, with nothing preselected, no source reads, and the same proven
@@ -552,8 +560,27 @@ design everything upfront.
       cover all production families, not just the reported answer-group error.
       See the [shared label decision](changes/unify-diagnostic-context-presentation/design.md#2-share-one-authored-label-palette-not-one-layout-for-every-output)
       and [audit closure contract](changes/unify-diagnostic-context-presentation/design.md#7-require-a-closed-audit-disposition-and-a-durable-regression-guard).
-      Stable and Rust 1.89.0 full suites each passed 1,017 tests with one existing
-      ignored test; see the [verification and limitations](changes/unify-diagnostic-context-presentation/verification.md).
+       Stable and Rust 1.89.0 full suites each passed 1,017 tests with one existing
+       ignored test; see the [verification and limitations](changes/unify-diagnostic-context-presentation/verification.md).
+    - **Implemented diagnostic clarity and wrapping increment:** Keep a single
+      failed action and concise known reason in one logical severity headline;
+      preserve independent batch groups and neutral supporting details. Recovery
+      gives a concrete next action in plain language; unknown removal points to
+      `dependencies` in the actual selected layer manifest filename. Compact
+      authored prose uses width-aware hanging layout, with explicit prose/literal
+      boundaries and opaque defaults, preserving literal values and semantic
+      breaks. Canonical `.body()`/Display stays unwrapped; actual rendering
+      retains headline/body roles and uses help's cap/fallback independently of
+      colour. See the [decisions and finite adoption inventory](changes/clarify-and-wrap-diagnostics/design.md#decisions).
+      Stable and Rust 1.89.0 suites each passed 1,128 tests with one existing
+      ignored test; all 72 standalone smoke cases passed. See the
+      [verification record](changes/clarify-and-wrap-diagnostics/verification.md).
+      This diagnostic increment does not change matching, operation policy,
+      native controls, path defaults, streams, exits or write/delivery guarantees,
+      or rewrite earlier verification. The separately approved
+      [reference-first removal result](changes/show-removal-references/design.md)
+      adds optional selected-local display lookup without changing selection
+      or cleanup prerequisites.
     - **Approved review reporting clarification:** Completion write/flush errors
       returned by the established fallible path remain fatal and retain the actual
       created, updated or unchanged state. Warning/error diagnostic delivery stays

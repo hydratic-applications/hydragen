@@ -2,6 +2,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use crate::diagnostic_body::DiagnosticText as Text;
 use hydragen::diagnostic_text::display;
 
 #[derive(Clone, Copy)]
@@ -88,10 +89,9 @@ impl PathContext {
         if let Some(root) = self.base_context() {
             model.details.insert(
                 0,
-                format!(
-                    "Paths are relative to layer root '{}'.",
-                    display(root.display())
-                ),
+                Text::prose("Paths are relative to layer root '")
+                    .then_literal(display(root.display()).to_string())
+                    .then_prose("'."),
             );
         }
     }

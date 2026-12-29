@@ -1,3 +1,4 @@
+mod diagnostic_assert_support;
 mod diagnostic_body_support;
 mod operation_diagnostic_support;
 #[cfg(unix)]

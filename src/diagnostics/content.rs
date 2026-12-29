@@ -1,31 +1,50 @@
 //! Shared schema and metadata facts for init, loading and add diagnostics.
 //! This adapts existing validation results; it never validates input itself.
 
-use crate::diagnostic_body::{Diagnostic, Row};
+use crate::diagnostic_body::{Diagnostic, DiagnosticText as Text, Row};
 use hydragen::diagnostic_text::display;
 use hydragen::layer_manifest::{MetadataError, schema};
 
+#[cfg(test)]
 pub(super) const DECLARED_REFERENCE_CORRECTION: &str = "Use an explicit local path beginning with ./ or ../, an absolute path, or a published reference with an exact version, such as '@scope/shared-config@1.2.3'.";
+
+pub(super) fn declared_reference_correction() -> Text {
+    Text::prose("Use an explicit local path beginning with ")
+        .then_literal("./")
+        .then_prose(" or ")
+        .then_literal("../")
+        .then_prose(", an absolute path, or a published reference with an exact version, such as '")
+        .then_literal("@scope/shared-config@1.2.3")
+        .then_prose("'.")
+}
 
 /// `path` is already escaped presentation text, supplied by the path-aware adapter.
 pub(super) fn metadata_diagnostic(source: &MetadataError, path: &str) -> Diagnostic {
-    let mut model = Diagnostic::new(format!("Invalid layer manifest '{path}'."));
+    let mut model = Diagnostic::new(
+        Text::prose("Invalid layer manifest '")
+            .then_literal(path)
+            .then_prose("'."),
+    );
     if let MetadataError::Schema(schema::Error::Association(_)) = source {
-        model.summary = format!("Invalid answer association in layer manifest '{path}'.");
+        model.summary = Text::prose("Invalid answer association in layer manifest '")
+            .then_literal(path)
+            .then_prose("'.");
     }
     if let MetadataError::Schema(schema::Error::Content(violation)) = source
         && declared_reference_location(violation)
     {
-        model.summary = format!("Invalid dependency reference in layer manifest '{}'.", path);
+        model.summary = Text::prose("Invalid dependency reference in layer manifest '")
+            .then_literal(path)
+            .then_prose("'.");
         model
             .details
             .field("Field:", display(&violation.instance_path).to_string());
-        model.correction = Some(DECLARED_REFERENCE_CORRECTION.into());
+        model.correction = Some(declared_reference_correction());
     } else {
         metadata_details(source, &mut model);
     }
     if matches!(source, MetadataError::Schema(schema::Error::Setup { .. })) {
-        model.summary = "Internal layer manifest schema error.".into();
+        model.summary = Text::prose("Internal layer manifest schema error.");
         model
             .details
             .prepend_field("Layer manifest:", format!("'{path}'"));
@@ -35,14 +54,20 @@ pub(super) fn metadata_diagnostic(source: &MetadataError, path: &str) -> Diagnos
     {
         use hydragen::questions::schema::DefinitionErrorKind;
         model.summary = match error.kind {
-            DefinitionErrorKind::Setup => "Internal question-validator error.".into(),
+            DefinitionErrorKind::Setup => Text::prose("Internal question-validator error."),
             DefinitionErrorKind::UnsupportedProfile => {
-                format!("Unsupported question schema in layer manifest '{path}'.")
+                Text::prose("Unsupported question schema in layer manifest '")
+                    .then_literal(path)
+                    .then_prose("'.")
             }
             DefinitionErrorKind::Resource { .. } => {
-                format!("Question schema resource limit exceeded in layer manifest '{path}'.")
+                Text::prose("Question schema resource limit exceeded in layer manifest '")
+                    .then_literal(path)
+                    .then_prose("'.")
             }
-            _ => format!("Invalid question definition in layer manifest '{path}'."),
+            _ => Text::prose("Invalid question definition in layer manifest '")
+                .then_literal(path)
+                .then_prose("'."),
         };
     }
     model
@@ -70,26 +95,49 @@ fn declared_reference_location(violation: &schema::Violation) -> bool {
 pub(super) fn metadata_details(source: &MetadataError, model: &mut Diagnostic) {
     let (detail, correction) = match source {
         MetadataError::NotObject => (
-            "Layer manifest must be one object/mapping document.".into(),
-            "Use one object/mapping document for the layer manifest.".into(),
+            Text::prose("Layer manifest must be one object/mapping document."),
+            Text::prose("Use one object/mapping document for the layer manifest."),
         ),
         MetadataError::MissingField { field } => (
-            format!("Missing required metadata field '{}'.", display(field)),
-            format!("Add the required '{}' field to the selected layer manifest.", display(field)),
+            Text::prose("Missing required metadata field '")
+                .then_literal(display(field).to_string())
+                .then_prose("'."),
+            Text::prose("Add the required '")
+                .then_literal(display(field).to_string())
+                .then_prose("' field to the selected layer manifest."),
         ),
         MetadataError::NotString { field } => (
-            format!("Metadata field '{}' must be a string.", display(field)),
-            format!("Set '{}' to a string, or omit it only if it is optional.", display(field)),
+            Text::prose("Metadata field '")
+                .then_literal(display(field).to_string())
+                .then_prose("' must be a string."),
+            Text::prose("Set '")
+                .then_literal(display(field).to_string())
+                .then_prose("' to a string, or omit it only if it is optional."),
         ),
         MetadataError::Blank { field } => (
-            format!("Metadata field '{}' must contain at least one non-whitespace character.", display(field)),
-            format!("Provide a non-blank '{}' string, or omit it only if it is optional.", display(field)),
+            Text::prose("Metadata field '")
+                .then_literal(display(field).to_string())
+                .then_prose("' must contain at least one non-whitespace character."),
+            Text::prose("Provide a non-blank '")
+                .then_literal(display(field).to_string())
+                .then_prose("' string, or omit it only if it is optional."),
         ),
         MetadataError::InvalidName { guidance } => (
-            format!("Metadata field 'name' is invalid. {}", display(guidance)),
-            "Correct the 'name' field using the guidance above; names are not rewritten automatically.".into(),
+            // Guidance is already-authored upstream, but arrives as an opaque String.
+            Text::prose("Metadata field '")
+                .then_literal("name")
+                .then_prose("' is invalid. ")
+                .then_literal(display(guidance).to_string()),
+            Text::prose("Correct the '")
+                .then_literal("name")
+                .then_prose(
+                    "' field using the guidance above; names are not rewritten automatically.",
+                ),
         ),
-        MetadataError::Schema(source) => { schema_details(source, model); return; }
+        MetadataError::Schema(source) => {
+            schema_details(source, model);
+            return;
+        }
     };
     model.details.push(detail);
     model.correction = Some(correction);
@@ -107,9 +155,9 @@ pub(super) fn schema_details(source: &schema::Error, model: &mut Diagnostic) {
             if let Some(detail) = detail {
                 violation_details(detail, model);
             }
-            model.correction = Some(
-                "Report this internal error; changing valid input will not resolve it.".into(),
-            );
+            model.correction = Some(Text::prose(
+                "Report this internal error; changing valid input will not resolve it.",
+            ));
         }
         schema::Error::Content(violation) => {
             if let schema::ViolationKind::QuestionDefinition(error) = &violation.kind {
@@ -135,12 +183,26 @@ pub(super) fn schema_details(source: &schema::Error, model: &mut Diagnostic) {
                 violation_details(violation, model);
             }
             model.correction = Some(match &violation.kind {
-                schema::ViolationKind::NonBlank => "Provide a string containing at least one non-whitespace character at the reported field.".into(),
-                schema::ViolationKind::Name { .. } => "Correct the layer name at the reported field; names are not rewritten automatically.".into(),
-                schema::ViolationKind::Type => "Use the value type required by the reported schema constraint.".into(),
-                schema::ViolationKind::Format { format } => format!("Provide a value in the required {} format at the reported field.", display(format)),
-                schema::ViolationKind::Required { property } => format!("Add the required '{}' property at the reported location.", display(property)),
-                schema::ViolationKind::Other => "Correct the value at the reported location using the schema constraint above.".into(),
+                schema::ViolationKind::NonBlank => Text::prose(
+                    "Provide a string containing at least one non-whitespace character at the reported field.",
+                ),
+                schema::ViolationKind::Name { .. } => Text::prose(
+                    "Correct the layer name at the reported field; names are not rewritten automatically.",
+                ),
+                schema::ViolationKind::Type => {
+                    Text::prose("Use the value type required by the reported schema constraint.")
+                }
+                schema::ViolationKind::Format { format } => {
+                    Text::prose("Provide a value in the required ")
+                        .then_literal(display(format).to_string())
+                        .then_prose(" format at the reported field.")
+                }
+                schema::ViolationKind::Required { property } => Text::prose("Add the required '")
+                    .then_literal(display(property).to_string())
+                    .then_prose("' property at the reported location."),
+                schema::ViolationKind::Other => Text::prose(
+                    "Correct the value at the reported location using the schema constraint above.",
+                ),
                 schema::ViolationKind::QuestionDefinition(_) => unreachable!("handled above"),
             });
         }
@@ -164,9 +226,9 @@ fn association_details(error: &schema::AssociationError, model: &mut Diagnostic)
                     ),
                 );
             }
-            model.correction = Some(
-                "Keep only one dependency declaration for each answer key; different published versions of the same name share one key.".into()
-            );
+            model.correction = Some(Text::prose(
+                "Keep only one dependency declaration for each answer key; different published versions of the same name share one key.",
+            ));
         }
         AssociationError::Orphan {
             instance_path,
@@ -175,7 +237,10 @@ fn association_details(error: &schema::AssociationError, model: &mut Diagnostic)
         } => {
             model.details.field(
                 "Answer group:",
-                format!("'{}' at {}", display(key), display(instance_path)),
+                Text::prose("'")
+                    .then_literal(display(key).to_string())
+                    .then_prose("' at ")
+                    .then_literal(display(instance_path).to_string()),
             );
             model.details.field(
                 "Available answer keys:",
@@ -198,6 +263,8 @@ pub(super) fn constraint_details(
     message: &str,
     model: &mut Diagnostic,
 ) {
+    // Validator messages and schema-authored guidance remain opaque, including
+    // their punctuation and internal spaces; this adapter cannot classify them.
     let path = if violation.instance_path.is_empty() {
         "<root>"
     } else {
@@ -237,7 +304,7 @@ mod tests {
             "name":"app", "dependencies":["@team/ui@1.0.0", "@team/ui@2.0.0"]
         }));
         assert_eq!(
-            model.summary,
+            model.summary.to_string(),
             "Invalid answer association in layer manifest 'layer.yaml'."
         );
         assert_eq!(
@@ -252,6 +319,7 @@ mod tests {
             model
                 .correction
                 .unwrap()
+                .to_string()
                 .contains("different published versions")
         );
         assert!(model.state.is_none());
@@ -279,5 +347,45 @@ mod tests {
         assert!(model.correction.is_none());
         let model = association_model(json!({"name":"app", "answers":{"legacy":{}}}));
         assert!(model.body().contains("Available answer keys: (none)"));
+    }
+
+    #[test]
+    fn reference_recovery_wraps_without_splitting_literal_syntax_or_reescaping_paths() {
+        let violation = schema::Violation {
+            instance_path: "/dependencies/0".into(),
+            schema_path: "/$defs/reference/oneOf".into(),
+            keyword: "oneOf".into(),
+            message: "opaque constraint".into(),
+            kind: schema::ViolationKind::Other,
+        };
+        let path = r"folder with spaces/layer\n.yaml";
+        let model = metadata_diagnostic(
+            &MetadataError::Schema(schema::Error::Content(Box::new(violation))),
+            path,
+        );
+        let canonical = model.body();
+        assert!(canonical.contains(DECLARED_REFERENCE_CORRECTION));
+        let output = model.render_at_width(
+            crate::presentation::Presentation {
+                decorated: false,
+                basic: false,
+            },
+            40,
+        );
+        assert!(output.contains(path));
+        assert!(!output.contains(r"layer\\n.yaml"));
+        assert!(output.contains("@scope/shared-config@1.2.3"));
+        assert!(output.contains("./"));
+        assert!(output.contains("../"));
+        let tip = output
+            .split("\n\n")
+            .find(|block| block.starts_with("  Tip: "))
+            .unwrap();
+        assert!(tip.lines().count() > 1, "{output}");
+        assert!(
+            tip.lines().skip(1).all(|line| line.starts_with("       ")),
+            "{output}"
+        );
+        assert_eq!(model.body(), canonical);
     }
 }

@@ -305,8 +305,11 @@ mod tests {
                     .recovery(origin, ErrorKind::InvalidValue, "--format <FORMAT>")
                     .is_none()
             );
-            let model =
-                super::super::Diagnostic::for_usage("Invalid input.".into(), &catalog, origin);
+            let model = super::super::Diagnostic::for_usage(
+                crate::diagnostic_body::DiagnosticText::prose("Invalid input."),
+                &catalog,
+                origin,
+            );
             let body = model.body();
             assert!(body.contains("hydragen --help"));
             assert!(!body.contains("hydragen init --help"));

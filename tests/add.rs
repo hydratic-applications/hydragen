@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use hydragen::LayerManifestFormat;
 use serde_json::json;
 
+mod diagnostic_assert_support;
 mod diagnostic_body_support;
 #[cfg(unix)]
 mod output_failure_support;
@@ -119,7 +120,10 @@ fn assert_plain(output: &Output) {
         for unwanted in ['\x1b', '✓', 'ℹ', '✕', '▲', '┌', '│', '└', '⠀'] {
             assert!(!message.contains(unwanted), "{message}");
         }
-        assert!(!message.contains("Hydragen"), "{message}");
+        assert!(
+            !message.lines().any(|line| line.starts_with("Hydragen")),
+            "unexpected product banner: {message}"
+        );
     }
 }
 
@@ -535,7 +539,12 @@ fn discovery_warnings_are_once_per_directory_before_selected_failure_without_fal
             2,
             "{error}"
         );
-        assert_eq!(error.matches("layer.yaml, layer.json.").count(), 2);
+        assert_eq!(
+            diagnostic_assert_support::prose(&error, &["layer.yaml", "layer.json"])
+                .matches("layer.yaml, layer.json.")
+                .count(),
+            2
+        );
         assert!(error.contains("layer.yaml takes priority"));
         if malformed {
             assert!(error.rfind("Warning:").unwrap() < error.find("Error:").unwrap());
@@ -1181,7 +1190,11 @@ fn incomplete_file_guidance_never_suggests_falling_back_to_guided_input() {
     let output = fixture.run(&["add", "../rules", "--answers", input.to_str().unwrap()]);
     let error = assert_answer_refusal(&output, &path, b"name: app\n");
     assert!(
-        error.contains("File input never falls back to questions"),
+        diagnostic_assert_support::contains(
+            &error,
+            "File input never falls back to questions",
+            &[]
+        ),
         "{error}"
     );
     assert!(

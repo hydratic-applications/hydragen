@@ -200,9 +200,11 @@ is still removable.
 
 Selection first compares each argument with the exact stored references. It
 does not trim, change case, expand home/environment syntax, normalise paths or
-resolve aliases for matching. An all-exact-reference batch reads no dependency
-directories or source layer manifests, selected or unselected. Missing or invalid
-sources therefore do not prevent this route. Exact selection removes **all**
+resolve aliases for matching. All-exact selection and cleanup do not depend on
+reading dependency sources. Completion may make a best-effort lookup of selected
+local names for display, but lookup failures are silent and cannot prevent
+removal or change answer ownership. Unselected sources are not read for display.
+Exact selection removes **all**
 occurrences of an identical stored string as one effective selection, including
 strings that are not valid references. Other strings and non-string entries in a
 mixed dependency array remain unchanged.

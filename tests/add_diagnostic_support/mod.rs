@@ -8,6 +8,8 @@ use std::time::SystemTime;
 
 use hydragen::LayerManifestFormat;
 
+use crate::diagnostic_assert_support as prose_support;
+
 pub const CASES: &[&str] = &[
     "missing-manifest",
     "missing-directory",
@@ -133,7 +135,7 @@ impl Case {
                 case.facts
                     .push(format!("in '{reference}' to initialise it as a layer."));
                 if label == "missing-manifest" {
-                    case.exact = Some("Error: No layer manifest found in '../layer-b'.\n\n  Tip: Choose an existing layer directory, or run 'hydragen init'\n  in '../layer-b' to initialise it as a layer.\n\n  No files were changed.\n".into());
+                    case.exact = Some("Error: No layer manifest found in '../layer-b'.\n\n  Tip: Choose an existing layer directory, or run 'hydragen init' in '../layer-b' to initialise it as a layer.\n\n  No files were changed.\n".into());
                     case.absent.push(case.root.path().display().to_string());
                 }
             }
@@ -373,7 +375,7 @@ impl Case {
                 if label == "current-nonregular" {
                     case.facts.push("'layer.yaml'".into());
                     case.facts
-                        .push("The selected current layer manifest is not a regular file.".into());
+                        .push("the selected path is not a regular file.".into());
                     case.absent.push("../rules".into());
                 } else {
                     case.facts.push(format!(
@@ -720,6 +722,9 @@ impl Case {
 
     pub fn assert_diagnostic(&self, text: &str) {
         let text = text.strip_prefix('\n').unwrap_or(text);
+        let atoms = self.literal_atoms();
+        let literals = atoms.iter().map(String::as_str).collect::<Vec<_>>();
+        let comparable = prose_support::prose(text, &literals);
         let failures = self.labels.len().max(1);
         let labels = self.labels.iter().map(String::as_str).collect::<Vec<_>>();
         super::diagnostic_body_support::assert_verification(text, failures, &labels);
@@ -727,7 +732,8 @@ impl Case {
         // are observed. Only the distinct-alias case reaches source verification.
         let same_identity = self.label == "existing-alias-duplicates";
         assert_eq!(
-            text.matches("Both declarations refer to the same layer directory.")
+            comparable
+                .matches("Both declarations refer to the same layer directory.")
                 .count(),
             usize::from(same_identity),
             "{} must state shared identity exactly once, and only when proven: {text}",
@@ -736,27 +742,33 @@ impl Case {
         if same_identity {
             let references = "Existing dependency '../rules/.'\n\n  Conflicting source: Existing dependency '../rules'";
             assert!(
-                text.contains(&format!(
-                    "\n  {references}\n\n  Both declarations refer to the same layer directory.\n"
-                )),
+                prose_support::contains(
+                    text,
+                    &format!(
+                        "\n  {references}\n\n  Both declarations refer to the same layer directory.\n"
+                    ),
+                    &literals
+                ),
                 "{} must retain declaration roles, positions and order: {text}",
                 self.label
             );
         }
         for fact in &self.facts {
-            assert!(text.contains(fact), "{} lost {fact:?}: {text}", self.label);
+            assert!(
+                prose_support::contains(text, fact, &literals),
+                "{} lost {fact:?}: {text}",
+                self.label
+            );
         }
         // Base context legitimately contains the root. Absence assertions still
         // forbid leaking that root anywhere in the actual error facts/recovery.
-        let without_base = text
-            .lines()
-            .filter(|line| {
-                !line
-                    .trim_start()
-                    .starts_with("Paths are relative to layer root '")
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
+        let without_base = comparable.replace(
+            &format!(
+                "Paths are relative to layer root '{}'.",
+                fs::canonicalize(&self.app).unwrap().display()
+            ),
+            "",
+        );
         for absent in &self.absent {
             assert!(
                 !without_base.contains(absent),
@@ -765,28 +777,50 @@ impl Case {
             );
         }
         assert_eq!(
-            text.contains("Paths are relative to layer root '"),
+            comparable.contains("Paths are relative to layer root '"),
             self.base,
             "{} base: {text}",
             self.label
         );
         if self.base {
             assert!(
-                text.contains(&format!(
-                    "Paths are relative to layer root '{}'.",
-                    fs::canonicalize(&self.app).unwrap().display()
-                )),
+                prose_support::contains(
+                    text,
+                    &format!(
+                        "Paths are relative to layer root '{}'.",
+                        fs::canonicalize(&self.app).unwrap().display()
+                    ),
+                    &literals
+                ),
                 "{text}"
             );
         }
         if let Some(exact) = &self.exact {
-            assert_eq!(
-                text.strip_prefix("✕ ").unwrap_or(text),
-                exact,
-                "approved direct transcript"
-            );
+            prose_support::equivalent(text.strip_prefix("✕ ").unwrap_or(text), exact, &literals);
         }
         self.assert_unchanged();
+    }
+
+    fn literal_atoms(&self) -> Vec<String> {
+        let mut atoms: Vec<_> = self
+            .arguments
+            .iter()
+            .skip(1)
+            .map(|value| hydragen::diagnostic_text::display(value).to_string())
+            .collect();
+        atoms.extend([
+            "hydragen init".into(),
+            "layer.yaml".into(),
+            "../rules/layer.yaml".into(),
+            "../stored/layer.yaml".into(),
+            fs::canonicalize(&self.app).unwrap().display().to_string(),
+        ]);
+        atoms.extend(
+            self.preserved
+                .iter()
+                .map(|entry| hydragen::diagnostic_text::display(entry.path.display()).to_string()),
+        );
+        atoms
     }
 
     pub fn assert_unchanged(&self) {

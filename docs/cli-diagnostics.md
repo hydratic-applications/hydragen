@@ -50,6 +50,14 @@ apply to every style.
 
 ## Shared body structure
 
+The implemented
+[`clarify-and-wrap-diagnostics` design](../openspec/changes/clarify-and-wrap-diagnostics/design.md)
+refines single-failure headlines, recovery wording and compact prose wrapping.
+The rules below describe that implementation contract; its
+[verification record](../openspec/changes/clarify-and-wrap-diagnostics/verification.md)
+records runtime adoption and executed coverage. Existing native controls,
+statuses, operation policy and delivery guarantees remain unchanged.
+
 ### Opening separation and syntax
 
 In an invocation with all three standard streams connected to terminals and CI
@@ -104,9 +112,12 @@ footer. Wrap natively with the supporting indentation accounted for.
 For compact errors, compose useful blocks in this order, omitting those the
 failure does not need. Neutral one-shot messages may need only a headline:
 
-1. **Problem:** One sentence-case, punctuated `Error:` headline explaining what
-   failed. A single failure leads directly with its concrete problem and affected
-   source when useful, without a generic count or numbered wrapper.
+1. **Problem:** One sentence-case, punctuated logical `Error:` headline explaining
+   the concrete problem. When the failed action and concise reason are known,
+   keep them together, not a generic failed-action line followed by its reason in
+   the body. Include the affected source when useful, without a generic count or
+   numbered wrapper. Every wrapped headline line keeps the headline's severity
+   role; paths, fields and opaque supporting details remain neutral.
 2. **Useful context, then correction:** Argument details, cause, field/file location,
    resolution base, choices or suggestion. Keep related rows together and distinct
    facts in separate blocks. Correction follows context in its own final `Tip:`
@@ -124,9 +135,11 @@ failure does not need. Neutral one-shot messages may need only a headline:
 5. **Known operation state:** Report what was or was not written when relevant,
    once for the whole report. See [mutation and reporting state](#mutation-and-reporting-state).
 
-Indent supporting lines two spaces and source-group content two more, including
-every multiline recovery or wrapped continuation. A group can contain several
-context/recovery blocks; a blank line does not end its ownership. Use one
+Indent supporting rows two spaces and source-group content two more.
+Unlabelled prose continuations retain that base; labelled-value and Tip
+continuations hang under their text after the label, not column zero.
+A group can contain several context/recovery blocks; a blank line does not end its
+ownership. Use one
 literally empty line between blocks, without spaces or tabs, and consecutive
 lines within them. Preserve indentation on nonempty lines; do not trim user data
 or normalise whitespace-only separators in test assertions. Keep labels
@@ -188,19 +201,37 @@ Here `../layer-b` is an existing directory with no supported layer manifest:
 ```text
 ✕ Error: No layer manifest found in '../layer-b'.
 
-  Tip: Choose an existing layer directory, or run 'hydragen init'
-  in '../layer-b' to initialise it as a layer.
+  Tip: Choose an existing layer directory, or run 'hydragen init' in '../layer-b' to initialise it as a layer.
 
   No files were changed.
 ```
+
+### Unknown removal
+
+Here selection established that `layer-z` is not a dependency, and the selected
+file is `layer.yaml`:
+
+```text
+✕ Error: Could not remove layer-z: it is not a dependency of this layer.
+
+  Tip: Check the layer name, or copy its entry from dependencies in 'layer.yaml'.
+
+  No files were changed.
+```
+
+Use the actual selected filename for other formats. This example is a logical
+body, not a fixed-width layout: the renderer wraps prose and hangs Tip
+continuations beneath `Check`, preserving literal entries. An unavailable source
+identity is uncertain, not evidence for this unknown-selection cause.
 
 ## Operational prerequisites and paths
 
 For add/remove's missing current layer, use `No layer manifest found in this directory
 or its parents.`, then the tip `Run this command from an existing layer directory,
 or run 'hydragen init' in the directory you want to use as a layer.` and the
-no-files-changed result in separate blocks. Split the tip before `'hydragen init'`
-so the command and explanation stay together. Omit a generic counted/numbered
+no-files-changed result in separate blocks. Keep `'hydragen init'` an indivisible
+command atom and let the renderer wrap the prose; do not embed a fixed-width
+sentence break. Omit a generic counted/numbered
 wrapper, absolute invocation path and separate search paragraph: the headline
 already explains the search without identifying a file to fix.
 
@@ -237,13 +268,16 @@ final directory component, not the absolute path as though it were the name.
 This distinction does not remove useful paths from genuine filesystem failures.
 
 For remove, distinguish exact stored-reference selection from name lookup.
-Exact references take priority and an all-exact batch must not inspect any
-dependency source, even to improve a result label. Do not diagnose unavailable
-unselected sources for this route. For name lookup, every direct local identity
+Exact references take priority; selection and answer cleanup must not depend on
+source access. After successful plan preparation, optional guarded lookup of
+selected local sources may supply supplementary names for completion. Discard
+display-only failures and discoveries without warnings; never inspect unselected
+sources just for display. For name lookup, every direct local identity
 must be established; an unreadable identity leaves uncertainty even when a
 published declaration has the requested name. Retain the actual source failure
-and reference, then recommend retrying with exact stored references from the
-current layer manifest. Do not claim that an unavailable source cannot match.
+and reference, then tell the developer to copy an entry from `dependencies` in
+the actual selected layer manifest and retry with that spelling. Do not claim
+that an unavailable source cannot match.
 Identical raw references form one effective group and exact matching selects all
 their occurrences, including invalid strings. Different references with the same
 name need attributed matches and exact-reference recovery, not an arbitrary
@@ -255,7 +289,11 @@ Removal failures lead with the requested removal and concrete obstacle rather
 than treating every schema finding as a refusal. Keep actual file/field locations,
 safe interpretation and preservation causes, and useful recovery. Completion uses
 the destination's schema-valid name or actual selected layer manifest path, never
-an invented or invalid name.
+an invented or invalid name. Identify each removed dependency by its unchanged
+stored reference, appending an available local declared name in parentheses.
+Published references retain their full version without parentheses. See the
+[reference-first decision](../openspec/changes/show-removal-references/design.md)
+for the explicit exception to the earlier display-only source-read prohibition.
 
 ## Recovery and interaction variants
 
@@ -271,10 +309,14 @@ references, explain the stored choices, including exact-version published
 declarations. Do not confuse that with add's separate refusal to add published
 dependencies.
 
-For an unknown remove selection, identify the unchanged argument and explain that
-selection accepts a declared name or exact stored reference. A different spelling
-that reaches the same directory is not an exact match; a different published
-version is not the stored declaration. Do not recommend add's path resolution,
+For one unknown remove selection, identify the unchanged argument and explain in
+the headline that it is not a dependency of this layer. The tip gives a concrete
+action: check the name or copy its entry from `dependencies` in the actual selected
+layer manifest filename. Do not substitute unexplained “exact stored dependency
+reference” terminology or recite unrelated batch/path rules in that single tip.
+The matching contract itself is unchanged: a different spelling that reaches the
+same directory is not an exact match; a different published version is not the
+stored declaration. Do not recommend add's path resolution,
 a registry lookup, force removal or a tolerant unknown-selection mode. If a name
 lookup is blocked by an unavailable local identity, offer the exact-reference
 route rather than requiring source repair or initialisation just to remove it.
@@ -288,6 +330,15 @@ Unknown/ambiguous selections fail the whole batch without changes, including
 requests that matched exactly. Distinguish requests from existing declarations
 when reporting multiple failures, preserving request order. A later invocation
 for an already-removed dependency is unknown, not a successful no-op.
+
+Apply this clarity review to all current caller-authored tips, not only removal.
+Give a concrete next action in plain language, including a useful known
+file/field. Do not fabricate a cause or erase independently necessary recovery:
+optional omission, saved-answer nonreplacement, answer keys, inline/file
+no-fallback, setup/resource failures, collisions, native paths/permissions,
+decoder locations, staging inspection/cleanup and already-completed state remain
+important where applicable. Brevity removes noise, not facts; no fixed word count
+substitutes for first-time-reader review.
 
 After schema rejection, explain only established applicable causes. For example,
 an uppercase-only Name failure needs `Name contains uppercase letters. Use lowercase
@@ -401,6 +452,37 @@ layout instructions. Do not match English messages, regex-patch prose, introduce
 second parser or per-command body templates. Trusted examples are command content,
 not a reason for command-specific layout.
 
+### Width-aware compact prose
+
+Resolve width at actual rendering using the existing help/diagnostic policy:
+available stderr terminal width, capped at 100 display cells, or 100 when size is
+zero/unavailable. NO_COLOR/basic terminals still wrap at available width; CI and
+redirected plain output use the same resolution and fallback, not a colour-based
+bypass. Keep width explicit in renderer tests. Measure display cells, including
+wide and combining Unicode, not bytes or character counts. Renderer-added ANSI
+has no width.
+
+Account for the whole visible line: severity symbol/label, two-space supporting
+base, four-space group base, and field/number/source/Tip labels. Headline
+continuations hang under the message and remain severity-styled; labelled values
+and Tip continuations hang under their text. Semantic manual next-action lines
+retain the same ownership and hanging indent. Paragraph/block separators are
+literally empty. Authored line breaks express meaningful paragraphs, alternatives
+or actions, not fixed-column sentence wrapping.
+
+Distinguish authored prose from indivisible literal/opaque atoms before layout.
+Literal paths, commands, flags, identifiers and escaped values retain internal
+spaces and spelling. Opaque parser/schema/I/O details remain verbatim display data;
+do not split them to make a line fit. Move an atom to the next useful line when
+possible, then allow truthful overflow if it cannot fit. Never truncate, rewrite,
+break tokens or escape again. Static tips can contain command atoms too:
+`hydragen init` and `--answers VALUE` are not prose word sequences.
+
+Do not detect atoms by quotes, parse English/ANSI roles or blanket-wrap a finished
+body. Native usage keeps clap's wrapping with indentation accounted for once;
+trusted examples keep their command layout, without a second prose pass.
+Prompts, provenance, controls and result statuses retain their own layouts.
+
 ### Construction and delivery conventions
 
 `Diagnostic.details` and each `SourceGroup.details` use `Supporting`: an ordered
@@ -416,8 +498,9 @@ construction that describes the facts:
   optional escaped identity and typed occurrence. `SourceHeading::plain()` is
   appropriate for a plain summary/comparison or an ordinary field value such as
   `Conflicting source:`; it is not a styled-delivery route.
-- `push`/`insert` add authored or escaped **prose blocks**, not preformatted
-  labels or manually inserted blank lines. `extend` transfers supporting blocks.
+- Existing `push`/`insert` add unclassified string blocks, not preformatted labels
+  or manually inserted blank lines. Their string contents are not proof of
+  wrappable prose. `extend` transfers supporting blocks.
 - Set `correction` only when useful; the compositor supplies the final typed
   `Tip:` block. Keep syntax/help and report state in their dedicated fields.
 
@@ -430,11 +513,33 @@ layout may contain intentional line breaks; external data may not introduce
 layout. Never escape the assembled body, trim accepted payloads, or interpret
 data as a role. Preserve ordinary Unicode and literal backslashes.
 
+The planned small text/run facility adds explicit authored prose, literal atoms
+and semantic breaks. Existing String conversions and field-value methods default
+to opaque preservation; opt in explicitly at authored mixed prose/data sites.
+Do not force a library-cause field value through prose wrapping. An atom is not
+an escaping/safety certificate: raw data still needs the existing escape boundary.
+No new text framework or dependency is required by this contract.
+
 Actual operational errors go through `diagnostics::render_error` to
 `Diagnostic::render`. Warnings retain the diagnostic through `report_warning`
 and `render_severity`. Do not call `.body()` and then apply headline styling:
 that flattens the roles before delivery. `.body()` and plain `Display` remain
-valid for plain audiences. Help and guided controls keep their native renderers.
+valid for plain audiences: canonical unwrapped composition, authored semantic
+breaks, no terminal I/O or width dependence. Actual rendering accepts resolved
+width and retains separate typed logical headline/body roles through final
+presentation. Wrapping summary into a flattened string before the old
+first-physical-line renderer would incorrectly demote its continuation to body;
+do not reconstruct those roles from completed lines. Direct/native/opaque
+presentation callers retain narrow explicit handling. Help and guided controls
+keep their native renderers.
+
+The finite adoption inventory in the
+[design](../openspec/changes/clarify-and-wrap-diagnostics/design.md#5-finite-production-family-adoption)
+covers parser facts/catalog, operations, content, add verification, questions,
+removal, discovery/output/path context and shared delivery. Each authored compact
+prose site needs migration or a narrow native/opaque disposition and coverage;
+wrapping only Tip does not finish the increment. Preserve opaque defaults during
+migration without treating whole mixed files as opaque exceptions.
 
 When adapting a child diagnostic, transfer only the supporting facts appropriate
 to the outer operation. Observation, removal and edit wrappers deliberately choose
@@ -509,6 +614,9 @@ When adding an error or known variant:
   which rows belong together, put context before correction, and ensure grouped
   continuation lines retain their source's indentation. Omitted facts leave no
   empty label or spacer.
+- Explicitly distinguish wrappable prose from literal/opaque runs; include
+  commands with spaces and external leaves. Keep the logical headline separate
+  from supporting content through final rendering, not just its first line.
 - Use shared composition or the supported guided variant, with a safe unexpected
   fallback rather than a panic or silently missing detail.
 - Preserve semantic roles through actual error **and warning** delivery. Check
@@ -537,8 +645,9 @@ occurrences, nested invocation bases, same-identity aliases, genuine conflicts a
 current versus dependency symlinks. Exercise rare state, I/O, reporting and cleanup
 failures through deterministic test seams, not unreliable real-disk failures.
 For remove, include unknown mixed batches, ambiguous names, unavailable local
-identities (including published-name uncertainty), all-exact batches with no
-source access, and already-updated completion-reporting failures.
+identities (including published-name uncertainty), source-independent exact
+selection/cleanup, silent selected-local display lookup and fallback, and
+already-updated completion-reporting failures.
 Review uppercase-only and mixed-cause name failures beside other error families;
 include changed/unknown schema policy and internal setup failures so concise
 feedback does not become incomplete, stale or misleading.
@@ -560,6 +669,14 @@ call-order review: silence alone does not prove parsing preceded project access.
 Preserve operational safety assertions.
 
 Inspect representative errors together at normal and narrow terminal widths.
+Use deterministic width 40, 80, above-cap and unavailable-size cases, plus tiny
+widths for termination. Cover wide/combining Unicode, ANSI-independent cells,
+literal spaces and escaped newlines, long atoms, semantic manual paragraphs,
+field/number/source labels, nested Tip hanging indentation and all wrapped
+headline lines. Test actual styled/plain rendering at the same width (including
+real prefix costs), separately from canonical `.body()`/Display assertions.
+Update shared helpers that assume first-physical-line headline punctuation rather
+than weakening safety/role/state checks.
 Assess beauty, enjoyment, functionality, and ease of use explicitly: the hierarchy
 should be calm and readable, choices and recovery actionable, and one-shot output
 free of unnecessary ceremony. Passing snapshots alone do not establish a coherent

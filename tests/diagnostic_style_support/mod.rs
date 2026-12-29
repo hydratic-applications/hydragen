@@ -84,6 +84,7 @@ pub fn assert_compact_roles(raw: &str, decorated: bool) {
         assert!(!raw.contains('\x1b'), "plain output acquired ANSI: {raw:?}");
     }
     let mut syntax = false;
+    let mut headline = None;
     for line in raw.lines() {
         let line = line.trim_end_matches('\r');
         let plain = console::strip_ansi_codes(line);
@@ -92,16 +93,27 @@ pub fn assert_compact_roles(raw: &str, decorated: bool) {
         let content = line.strip_prefix(&" ".repeat(indentation)).unwrap_or(line);
         if body.is_empty() {
             syntax = false;
+            headline = None;
             assert!(!line.contains('\x1b'), "styled empty separator: {line:?}");
             continue;
         }
-        if body.starts_with("✕ Error:") || body.starts_with("▲ Warning:") {
-            let colour = if body.starts_with('✕') {
-                "\x1b[31m"
-            } else {
-                "\x1b[33m"
-            };
-            assert!(line.contains(colour), "missing severity role: {line:?}");
+        if indentation == 0 {
+            if body.starts_with("✕ Error:") || body.starts_with("Error:") {
+                headline = Some(true);
+            } else if body.starts_with("▲ Warning:") || body.starts_with("Warning:") {
+                headline = Some(false);
+            }
+        }
+        if let Some(error) = headline {
+            if decorated {
+                let style = console::Style::new().force_styling(true);
+                let style = if error { style.red() } else { style.yellow() };
+                assert_eq!(
+                    line,
+                    style.apply_to(&plain).to_string(),
+                    "every logical headline line must retain exactly its severity role: {line:?}"
+                );
+            }
             continue;
         }
         if body.starts_with("Usage:") {
@@ -145,10 +157,16 @@ pub fn assert_compact_roles(raw: &str, decorated: bool) {
         let role = LABELS
             .iter()
             .filter(|label| {
+                if !matches!(indentation, 2 | 4) {
+                    return false;
+                }
                 let Some(rest) = body.strip_prefix(**label) else {
                     return false;
                 };
                 label.ends_with(':')
+                    || (["Source", "Existing dependency", "Current layer", "Layer"]
+                        .contains(&**label)
+                        && rest.trim().is_empty())
                     || rest.starts_with(" '")
                     || (**label == "Source"
                         && (rest.starts_with(" layer '") || rest.starts_with(" answer key '")))

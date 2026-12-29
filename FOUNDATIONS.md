@@ -128,6 +128,13 @@ useful choice over existing approaches.
    relevant context rather than unrelated rule lists. Preserve uncertainty when
    the cause is unknown, and retain useful locations, independent failures, and
    an accurate account of any work already completed.
+   For a single failure, keep the failed action and concise known reason together
+   so the headline explains the problem without requiring a second paragraph.
+   Recovery should tell developers what to do in plain language, naming the
+   relevant file or field when useful. Fit authored diagnostic prose to the
+   available terminal width with readable continuation indentation, while
+   preserving literal paths, commands and values even when they are too long to
+   fit. Plain output deserves the same care as styled output.
 
    Make blocking validation depend on the requested operation. If an operation
    can be completed safely without the whole layer manifest being valid, proceed;
@@ -831,6 +838,15 @@ sentence before the actual success. Prefer one clear layer context and relevant
 locations, with success primary. For a command run in `layer-b/src`, a displayed
 `layer.yaml` still refers to the layer-b root, not `src`; explain that base when
 needed rather than changing it to match the invocation directory.
+
+If the developer instead requests `layer-z`, which is not a dependency, the
+headline should explain both the action and reason:
+`Could not remove layer-z: it is not a dependency of this layer.` A useful next
+action is to check the name or copy its entry from `dependencies` in the selected
+`layer.yaml` (or the actual selected format's filename), not learn internal
+selection terminology or read unrelated batch rules. On a narrow terminal,
+recovery prose should wrap beneath its text rather than run across the screen or
+restart at the left edge. Literal dependency entries must remain unchanged.
 
 ### Intentional local changes and partially shared files
 

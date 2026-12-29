@@ -5,6 +5,7 @@ use std::process::{Command, Output};
 
 use hydragen::LayerManifestFormat;
 use serde_json::json;
+mod diagnostic_assert_support;
 
 fn run(directory: &Path, arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_hydragen"))
@@ -93,7 +94,7 @@ fn all_five_formats_batch_cleanup_preserves_every_other_file_and_readd_has_no_ol
         let before = snapshot(root.path(), &path);
         success(
             &run(&nested, &["remove", "@team/pub", "rules", "../source"]),
-            "Removed layers from app.\n\nRemoved (2):\n  @team/pub\n  rules\n",
+            "Removed layers from app.\n\nRemoved (2):\n  @team/pub@1.2.3\n  ../source (rules)\n",
         );
         let loaded = hydragen::discover(&app).unwrap().load().unwrap();
         let mut expected = document.clone();
@@ -126,7 +127,7 @@ fn all_five_formats_batch_cleanup_preserves_every_other_file_and_readd_has_no_ol
                 &app,
                 &["--non-interactive", "remove", "../source", "../source"],
             ),
-            "Removed ../source from app.\n",
+            "Removed ../source (rules) from app.\n",
         );
     }
 }
@@ -146,12 +147,16 @@ fn mixed_unknown_batch_and_repeated_later_removal_leave_original_bytes_unformatt
         "{error}"
     );
     assert!(error.find("'unknown'").unwrap() < error.find("'other@3.0.0'").unwrap());
-    assert!(error.contains("exact stored dependency reference"));
+    assert!(diagnostic_assert_support::contains(
+        &error,
+        "copy an entry from dependencies in 'layer.yaml'",
+        &["dependencies", "layer.yaml"]
+    ));
     assert_eq!(error.matches("No files were changed.").count(), 1);
     assert_eq!(fs::read_to_string(&path).unwrap(), original);
     success(
         &run(root.path(), &["remove", "rules"]),
-        "Removed rules from app.\n",
+        "Removed rules@1.0.0 from app.\n",
     );
     let updated = fs::read(&path).unwrap();
     let output = run(root.path(), &["remove", "rules"]);
@@ -190,7 +195,11 @@ fn exact_selection_ignores_missing_sources_and_escapes_hostile_reference_feedbac
     assert!(error.contains(&safe));
     assert!(!error.contains('\x1b'));
     assert!(!error.contains('\u{202e}'));
-    assert!(error.contains("exact stored"));
+    assert!(diagnostic_assert_support::contains(
+        &error,
+        "copy an entry from dependencies in 'layer.json'",
+        &["dependencies", "layer.json"]
+    ));
 }
 
 #[test]
@@ -208,10 +217,17 @@ fn unavailable_name_lookup_reports_actual_causes_and_exact_recovery_not_add_advi
     for expected in [
         "./absent",
         "./file",
-        "exact stored dependency references",
-        "identity",
+        "copying an entry from dependencies in 'layer.json'",
+        "Cannot identify a direct dependency",
     ] {
-        assert!(error.contains(expected), "{error}");
+        assert!(
+            diagnostic_assert_support::contains(
+                &error,
+                expected,
+                &["./absent", "./file", "dependencies", "layer.json"]
+            ),
+            "{error}"
+        );
     }
     for wrong in [
         "hydragen init",

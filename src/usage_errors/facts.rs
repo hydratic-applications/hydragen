@@ -1,7 +1,7 @@
 //! The single ErrorKind-to-presentation-facts adapter. clap still decides validity,
 //! supplies choices/suggestions, and owns all argument parsing.
 
-use crate::diagnostic_body::Supporting;
+use crate::diagnostic_body::{DiagnosticText, Supporting};
 use clap::error::{ContextKind as K, ContextValue as V, ErrorKind as E};
 
 use super::{
@@ -30,41 +30,49 @@ pub(super) fn adapt(
             };
             match fields.value(K::PriorArg)? {
                 V::String(prior) if prior == invalid => {
-                    format!("The {noun} '{invalid}' cannot be used multiple times.")
+                    DiagnosticText::prose(format!("The {noun} '"))
+                        .then_literal(invalid)
+                        .then_prose("' cannot be used multiple times.")
                 }
-                V::String(prior) => {
-                    format!("The {noun} '{invalid}' cannot be used with '{prior}'.")
-                }
+                V::String(prior) => DiagnosticText::prose(format!("The {noun} '"))
+                    .then_literal(invalid)
+                    .then_prose("' cannot be used with '")
+                    .then_literal(prior)
+                    .then_prose("'."),
                 V::Strings(prior) if !prior.is_empty() => {
-                    details.field("Conflicting arguments:", quoted(prior));
-                    format!("The {noun} '{invalid}' conflicts with other arguments.")
+                    details.field("Conflicting arguments:", choices(prior, true));
+                    DiagnosticText::prose(format!("The {noun} '"))
+                        .then_literal(invalid)
+                        .then_prose("' conflicts with other arguments.")
                 }
-                V::None => format!("The {noun} '{invalid}' cannot be used with other arguments."),
+                V::None => DiagnosticText::prose(format!("The {noun} '"))
+                    .then_literal(invalid)
+                    .then_prose("' cannot be used with other arguments."),
                 _ => return None,
             }
         }
-        E::NoEquals => format!(
-            "An equals sign is required for '{}'.",
-            fields.string(K::InvalidArg)?
-        ),
+        E::NoEquals => DiagnosticText::prose("An equals sign is required for '")
+            .then_literal(fields.string(K::InvalidArg)?)
+            .then_prose("'."),
         E::InvalidValue => {
             let argument = fields.string(K::InvalidArg)?;
             let value = fields.string(K::InvalidValue)?;
             let values = fields.strings(K::ValidValue)?;
             if !values.is_empty() {
-                details.field("Possible values:", values.join(", "));
+                details.field("Possible values:", choices(values, false));
             }
             recovery = catalog.recovery(origin, error.kind(), argument);
             if value.is_empty() {
-                format!("A value is required for '{argument}'.")
+                DiagnosticText::prose("A value is required for '")
+                    .then_literal(argument)
+                    .then_prose("'.")
             } else {
-                format!("Invalid value '{value}' for '{argument}'.")
+                invalid_value(value, argument)
             }
         }
-        E::InvalidSubcommand => format!(
-            "Unrecognized command '{}'.",
-            fields.string(K::InvalidSubcommand)?
-        ),
+        E::InvalidSubcommand => DiagnosticText::prose("Unrecognized command '")
+            .then_literal(fields.string(K::InvalidSubcommand)?)
+            .then_prose("'."),
         E::MissingRequiredArgument => {
             let missing = fields.strings(K::InvalidArg)?;
             if missing.is_empty() {
@@ -74,10 +82,10 @@ pub(super) fn adapt(
                 recovery = catalog.recovery(origin, error.kind(), argument);
             }
             match recovery.and_then(|content| content.summary) {
-                Some(summary) => summary.to_owned(),
+                Some(summary) => DiagnosticText::prose(summary),
                 None => {
-                    details.field("Required arguments:", missing.join(", "));
-                    "Required arguments are missing.".to_owned()
+                    details.field("Required arguments:", choices(missing, false));
+                    DiagnosticText::prose("Required arguments are missing.")
                 }
             }
         }
@@ -85,49 +93,65 @@ pub(super) fn adapt(
             let parent = fields.string(K::InvalidSubcommand)?;
             let commands = fields.strings(K::ValidSubcommand)?;
             if !commands.is_empty() {
-                details.field("Commands:", commands.join(", "));
+                details.field("Commands:", choices(commands, false));
             }
-            format!("'{parent}' requires a command.")
+            DiagnosticText::prose("'")
+                .then_literal(parent)
+                .then_prose("' requires a command.")
         }
-        E::InvalidUtf8 => "Invalid UTF-8 was detected in an argument.".to_owned(),
+        E::InvalidUtf8 => DiagnosticText::prose("Invalid UTF-8 was detected in an argument."),
         E::TooManyValues => {
             let argument = fields.string(K::InvalidArg)?;
             let value = fields.string(K::InvalidValue)?;
-            format!("Unexpected value '{value}' for '{argument}'; no more values were expected.")
+            DiagnosticText::prose("Unexpected value '")
+                .then_literal(value)
+                .then_prose("' for '")
+                .then_literal(argument)
+                .then_prose("'; no more values were expected.")
         }
         E::TooFewValues => {
             let argument = fields.string(K::InvalidArg)?;
             let minimum = fields.number(K::MinValues)?;
             let actual = fields.number(K::ActualNumValues)?;
-            format!(
-                "At least {minimum} {} required for '{argument}'; {actual} {} provided.",
+            DiagnosticText::prose(format!(
+                "At least {minimum} {} required for '",
                 value_verb(minimum, "required"),
+            ))
+            .then_literal(argument)
+            .then_prose(format!(
+                "'; {actual} {} provided.",
                 value_verb(actual, "provided")
-            )
+            ))
         }
         E::ValueValidation => {
             let argument = fields.string(K::InvalidArg)?;
             let value = fields.string(K::InvalidValue)?;
-            format!("Invalid value '{value}' for '{argument}'.")
+            invalid_value(value, argument)
         }
         E::WrongNumberOfValues => {
             let argument = fields.string(K::InvalidArg)?;
             let expected = fields.number(K::ExpectedNumValues)?;
             let actual = fields.number(K::ActualNumValues)?;
-            format!(
-                "Expected {expected} {} for '{argument}', but {actual} {} provided.",
+            DiagnosticText::prose(format!(
+                "Expected {expected} {} for '",
                 if expected == 1 { "value" } else { "values" },
+            ))
+            .then_literal(argument)
+            .then_prose(format!(
+                "', but {actual} {} provided.",
                 value_verb(actual, "provided")
-            )
+            ))
         }
-        E::UnknownArgument => format!("Unexpected argument '{}'.", fields.string(K::InvalidArg)?),
+        E::UnknownArgument => DiagnosticText::prose("Unexpected argument '")
+            .then_literal(fields.string(K::InvalidArg)?)
+            .then_prose("'."),
         E::DisplayHelpOnMissingArgumentOrSubcommand => {
             let commands = catalog.commands(origin)?;
             if commands.is_empty() {
-                "Arguments are required.".to_owned()
+                DiagnosticText::prose("Arguments are required.")
             } else {
-                details.field("Commands:", commands.join(", "));
-                "A command is required.".to_owned()
+                details.field("Commands:", choices(&commands, false));
+                DiagnosticText::prose("A command is required.")
             }
         }
         _ => return None,
@@ -140,10 +164,18 @@ pub(super) fn adapt(
         K::SuggestedValue,
     ] {
         match fields.value(kind) {
-            Some(V::String(value)) => details.field("Tip:", format!("Did you mean '{value}'?")),
-            Some(V::Strings(values)) if !values.is_empty() => {
-                details.field("Tip:", format!("Did you mean {}?", quoted(values)))
-            }
+            Some(V::String(value)) => details.field(
+                "Tip:",
+                DiagnosticText::prose("Did you mean '")
+                    .then_literal(value)
+                    .then_prose("'?"),
+            ),
+            Some(V::Strings(values)) if !values.is_empty() => details.field(
+                "Tip:",
+                DiagnosticText::prose("Did you mean ")
+                    .then(choices(values, true))
+                    .then_prose("?"),
+            ),
             Some(V::Strings(_)) | None => {}
             _ => return None,
         }
@@ -162,7 +194,12 @@ pub(super) fn adapt(
                 } else {
                     "."
                 };
-                details.field("Tip:", format!("{suggestion}{punctuation}"));
+                // Copied clap prose has no authored run boundaries. Preserve it
+                // as one opaque payload, unlike the four typed suggestions above.
+                details.field(
+                    "Tip:",
+                    DiagnosticText::literal(format!("{suggestion}{punctuation}")),
+                );
             }
         }
     }
@@ -176,12 +213,31 @@ pub(super) fn adapt(
     Some(model)
 }
 
-fn quoted(values: &[String]) -> String {
-    values
-        .iter()
-        .map(|value| format!("'{value}'"))
-        .collect::<Vec<_>>()
-        .join(", ")
+/// Context values are already escaped. Only authored list separators are prose;
+/// each value (including internal spaces) stays an indivisible literal.
+fn choices(values: &[String], quoted: bool) -> DiagnosticText {
+    let mut text = DiagnosticText::default();
+    for (index, value) in values.iter().enumerate() {
+        if index != 0 {
+            text = text.then_prose(", ");
+        }
+        if quoted {
+            text = text.then_prose("'");
+        }
+        text = text.then_literal(value);
+        if quoted {
+            text = text.then_prose("'");
+        }
+    }
+    text
+}
+
+fn invalid_value(value: &str, argument: &str) -> DiagnosticText {
+    DiagnosticText::prose("Invalid value '")
+        .then_literal(value)
+        .then_prose("' for '")
+        .then_literal(argument)
+        .then_prose("'.")
 }
 
 fn value_verb(count: isize, purpose: &str) -> &'static str {

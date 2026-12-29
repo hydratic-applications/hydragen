@@ -1,6 +1,7 @@
 #![cfg(unix)]
 
 mod add_pty_support;
+mod diagnostic_assert_support;
 mod diagnostic_body_support;
 mod diagnostic_style_support;
 mod operation_diagnostic_support;

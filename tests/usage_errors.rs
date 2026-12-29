@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
+mod diagnostic_assert_support;
+mod diagnostic_body_support;
 mod usage_body_support;
 use usage_body_support::{CASES, Scope, assert_body, assert_case};
 
@@ -509,14 +511,15 @@ fn valid_add_syntax_alone_reaches_missing_current_layer_discovery() {
         let output = run(directory.path(), &arguments);
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         let stderr = safe_text(&output.stderr);
-        assert_eq!(
-            stderr,
+        diagnostic_assert_support::equivalent(
+            &stderr,
             concat!(
                 "Error: No layer manifest found in this directory or its parents.\n\n",
                 "  Tip: Run this command from an existing layer directory, or run\n",
                 "  'hydragen init' in the directory you want to use as a layer.\n\n",
                 "  No files were changed.\n"
-            )
+            ),
+            &["hydragen init"],
         );
         assert!(!stderr.contains(&directory.path().display().to_string()));
         assert!(output.stdout.is_empty());

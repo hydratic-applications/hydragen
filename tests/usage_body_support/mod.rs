@@ -1,7 +1,7 @@
 //! One public-output contract, shared by captured and actual-terminal tests.
 
-#[path = "../diagnostic_body_support/mod.rs"]
-mod diagnostic_body_support;
+use crate::diagnostic_assert_support as prose_support;
+use crate::diagnostic_body_support;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
@@ -284,15 +284,17 @@ pub fn assert_body(text: &str, expected_scope: Option<Scope>) {
         }
     }
     let footer = blocks.last().unwrap();
-    assert_eq!(
-        footer.len(),
-        1,
-        "footer must be its own final block: {text:?}"
-    );
+    let footer_text = footer
+        .iter()
+        .map(|line| line.trim_start())
+        .collect::<Vec<_>>()
+        .join(" ");
     let scope = [Scope::Root, Scope::Init, Scope::Add, Scope::Remove]
         .into_iter()
         .find(|scope| {
-            footer[0] == format!("  For more information, try '{} --help'.", scope.command())
+            let command = format!("{} --help", scope.command());
+            footer_text == format!("For more information, try '{command}'.")
+                && footer.join("\n").contains(&command)
         })
         .expect("footer must name a full trusted help command");
     if let Some(expected_scope) = expected_scope {
@@ -341,7 +343,7 @@ pub fn assert_case(text: &str, case: &Case) {
     assert_body(text, Some(case.scope));
     for fact in case.facts {
         assert!(
-            text.contains(fact),
+            prose_support::contains(text, fact, case.arguments),
             "{} lost {fact:?}: {text:?}",
             case.label
         );
@@ -361,8 +363,8 @@ pub fn assert_case(text: &str, case: &Case) {
     };
     if let Some(suggested) = suggested {
         assert!(
-            text.lines()
-                .any(|line| line.starts_with("  Tip:") && line.contains(suggested)),
+            text.split("\n\n")
+                .any(|block| block.starts_with("  Tip:") && block.contains(suggested)),
             "{} lost its actual suggested correction {suggested}: {text:?}",
             case.label
         );
@@ -376,7 +378,7 @@ pub fn assert_case(text: &str, case: &Case) {
                 "only be used once"
             ]
             .iter()
-            .any(|fact| text.contains(fact)),
+            .any(|fact| prose_support::contains(text, fact, case.arguments)),
             "repeat-count fact lost: {text:?}"
         );
     }

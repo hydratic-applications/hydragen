@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+mod diagnostic_assert_support;
 use std::{
     fs,
     path::Path,
@@ -48,11 +49,15 @@ fn orphan_answer_key_and_directory_basename_never_establish_dependency_selection
         assert!(!output.status.success(), "{error}");
         assert!(output.stdout.is_empty());
         assert!(
-            error.starts_with("Error: Could not remove 'layer-a'."),
+            error.starts_with("Error: Could not remove 'layer-a':"),
             "{error}"
         );
         assert!(
-            error.contains("No direct dependency matches 'layer-a'."),
+            diagnostic_assert_support::contains(
+                &error,
+                "it is not a dependency of this layer.",
+                &[]
+            ),
             "{error}"
         );
         assert!(error.contains("No files were changed."), "{error}");
@@ -85,7 +90,7 @@ fn nested_unclassified_name_failure_identifies_the_selected_parent_layer_manifes
     assert!(!output.status.success(), "{error}");
     assert!(output.stdout.is_empty());
     assert!(
-        error.starts_with("Error: Could not remove 'pub'."),
+        error.starts_with("Error: Could not remove 'pub':"),
         "{error}"
     );
     assert!(error.contains("Layer manifest: layer.json"), "{error}");
@@ -96,7 +101,11 @@ fn nested_unclassified_name_failure_identifies_the_selected_parent_layer_manifes
     assert_eq!(error.matches("Paths are relative").count(), 1);
     assert!(error.contains("Location: /dependencies/0"), "{error}");
     assert!(
-        error.contains("Select exact stored dependency references"),
+        diagnostic_assert_support::contains(
+            &error,
+            "copy the entry to remove from dependencies in 'layer.json'",
+            &["dependencies", "layer.json"]
+        ),
         "{error}"
     );
     assert!(error.contains("No files were changed."), "{error}");
@@ -123,7 +132,7 @@ fn actual_legacy_yaml_preserves_author_and_answers_for_both_routes() {
         assert!(output.status.success(), "{warning}");
         assert_eq!(
             String::from_utf8(output.stdout).unwrap(),
-            format!("Removed {selection} from layer-b.\n")
+            "Removed ../layer-a (layer-a) from layer-b.\n"
         );
         assert!(warning.is_empty(), "{warning}");
         let observed: Value =
@@ -243,12 +252,12 @@ fn unsafe_containers_unclassified_name_sources_and_unknown_batches_are_task_firs
         (
             json!({"name":"app","dependencies":["./missing","pub@1.0.0"]}),
             vec!["pub"],
-            "identity",
+            "Cannot identify a direct dependency",
         ),
         (
             json!({"name":"app","dependencies":["pub@1.0.0"]}),
             vec!["pub", "unknown"],
-            "No direct dependency",
+            "it is not a dependency of this layer",
         ),
     ] {
         let root = tempfile::tempdir().unwrap();
@@ -258,8 +267,16 @@ fn unsafe_containers_unclassified_name_sources_and_unknown_batches_are_task_firs
         let error = String::from_utf8(output.stderr).unwrap();
         assert!(!output.status.success());
         assert!(error.starts_with("Error: Could not remove "), "{error}");
-        assert!(error.contains(obstacle), "{error}");
-        assert!(error.contains("'pub'"), "{error}");
+        assert!(
+            diagnostic_assert_support::contains(&error, obstacle, &["/dependencies/0"]),
+            "{error}"
+        );
+        let selected = if selections.contains(&"unknown") {
+            "unknown"
+        } else {
+            "pub"
+        };
+        assert!(error.contains(&format!("'{selected}'")), "{error}");
         assert!(error.contains("No files were changed"));
         assert!(!error.contains("Removal completed"));
         assert_eq!(
@@ -329,10 +346,14 @@ fn invalid_source_name_blocks_name_lookup_but_not_exact_selection() {
     let output = run(root.path(), &["pub"]);
     let error = String::from_utf8(output.stderr).unwrap();
     assert!(!output.status.success());
-    assert!(error.starts_with("Error: Could not remove 'pub'."));
+    assert!(error.starts_with("Error: Could not remove 'pub':"));
     assert!(error.contains("source/layer.json"));
     assert!(error.contains("lowercase"));
-    assert!(error.contains("exact stored dependency references"));
+    assert!(diagnostic_assert_support::contains(
+        &error,
+        "by copying an entry from dependencies in 'layer.json'",
+        &["dependencies", "layer.json"]
+    ));
     assert_eq!(
         fs::read_to_string(root.path().join("layer.json")).unwrap(),
         original

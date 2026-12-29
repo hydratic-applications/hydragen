@@ -1,5 +1,6 @@
 mod author_discovery;
 mod diagnostic_body;
+mod diagnostic_layout;
 mod diagnostic_paths;
 mod diagnostics;
 mod help;
@@ -1635,7 +1636,20 @@ mod tests {
                 |_, _, _| panic!("remove cannot collect input"),
             )
             .unwrap_err();
-            assert!(diagnostics::error_message(error.as_ref()).contains("No direct dependency"));
+            let body = diagnostics::error_message(error.as_ref());
+            assert!(
+                body.starts_with(
+                    "Could not remove '../absent': it is not a dependency of this layer."
+                ),
+                "{body}"
+            );
+            assert!(
+                body.contains(
+                    "Tip: Check the name, or copy an entry from dependencies in 'layer.yaml'."
+                ),
+                "{body}"
+            );
+            assert_eq!(body.matches("No files were changed.").count(), 1);
             assert_eq!(
                 std::fs::read_to_string(root.path().join("layer.yaml")).unwrap(),
                 "name: app\n"

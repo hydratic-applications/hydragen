@@ -368,9 +368,9 @@ removal does not check whether contributions still work without the dependency.
 An exact stored reference takes priority over name lookup. Copy the reference
 unchanged from `dependencies`: alternative path spellings and symlink aliases do
 not match. All occurrences of an identical stored string are selected together
-and reported once, even if that string is an invalid reference. A batch using
-only exact references needs no dependency-source access, even if selected or unselected
-sources are missing or invalid. Published declarations can be removed offline.
+and reported once, even if that string is an invalid reference. Exact selection
+and answer cleanup do not depend on reading sources, so missing or invalid
+sources do not prevent this route. Published declarations can be removed offline.
 
 Otherwise, selection uses declared names, not directory basenames. Name lookup
 needs every direct local source's identity to rule out conflicting names—even
@@ -381,6 +381,13 @@ unknown selection rejects the whole batch without changing declarations, answers
 or formatting. Unrelated metadata or question problems do not block a safely
 proven removal. Success does not certify remaining configuration.
 Repeated selections within one invocation are removed once.
+
+Results identify the unchanged entry from `dependencies`, whichever selector
+you used. For local paths, an available declared name is supplementary:
+`Removed ../layer-a (layer-a) from layer-b.` Remove reuses a name already read for
+selection or makes a best-effort lookup of the selected local source for display.
+If that lookup fails, the result uses the path alone, without an extra warning.
+Published references keep their full stored version, without parentheses.
 
 Like add, remove uses the nearest enclosing layer manifest. If that file cannot
 be safely read or interpreted, it does not try another filename or an ancestor

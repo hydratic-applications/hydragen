@@ -4,6 +4,8 @@ use std::fs;
 use std::path::Path;
 
 mod add_pty_support;
+mod diagnostic_assert_support;
+mod diagnostic_body_support;
 mod diagnostic_style_support;
 use add_pty_support::{Settings, run};
 
@@ -43,7 +45,9 @@ fn prompt_free_plain_and_styled_remove_results_errors_and_help_at_review_widths(
             let prefix = if environment.is_empty() { "✓ " } else { "" };
             assert_eq!(
                 output.plain(),
-                format!("\n{prefix}Removed layers from app.\n\nRemoved (2):\n  ../absent\n  pub\n")
+                format!(
+                    "\n{prefix}Removed layers from app.\n\nRemoved (2):\n  ../absent\n  pub@1.0.0\n"
+                )
             );
             assert_eq!(output.raw.contains('\x1b'), environment.is_empty());
             if environment.is_empty() {
@@ -70,8 +74,13 @@ fn prompt_free_plain_and_styled_remove_results_errors_and_help_at_review_widths(
                 },
             );
             assert_eq!(output.status.exit_code(), 1);
-            assert!(output.plain().contains("No direct dependency matches"));
+            assert!(diagnostic_assert_support::contains(
+                &output.plain(),
+                "Could not remove 'unknown': it is not a dependency of this layer.",
+                &["unknown"]
+            ));
             assert!(output.plain().contains("No files were changed."));
+            diagnostic_body_support::assert_compact(&output.plain());
             assert!(output.plain().starts_with('\n'));
             assert!(!output.plain().starts_with("\n\n"));
             diagnostic_style_support::assert_compact_roles(&output.raw, environment.is_empty());
@@ -154,7 +163,7 @@ fn retained_legacy_answers_are_silent_with_only_the_named_result() {
             assert_eq!(
                 plain,
                 format!(
-                    "{gap}{}Removed layer-a from layer-b.\n",
+                    "{gap}{}Removed ../layer-a (layer-a) from layer-b.\n",
                     if decorated { "✓ " } else { "" }
                 )
             );
@@ -222,8 +231,13 @@ fn relevant_cleanup_warning_follows_primary_result_and_other_preservation_is_qui
                             < plain.find("Warning:").unwrap(),
                         "{plain}"
                     );
-                    assert!(plain.contains("Removal completed; unresolved surviving ownership"));
+                    assert!(diagnostic_assert_support::contains(
+                        &plain,
+                        "Removal completed; unresolved surviving ownership",
+                        &[]
+                    ));
                     assert!(plain.contains("/answers/.~1absent"));
+                    diagnostic_body_support::assert_hanging_block(&plain, "Retained answer group:");
                     assert_eq!(plain.matches("layer.json").count(), 1);
                     assert!(
                         !plain.contains("/dependencies/1"),
@@ -407,7 +421,11 @@ fn task_first_unclassified_name_failure_keeps_neutral_location_and_single_openin
         );
         assert_eq!(output.status.exit_code(), 1);
         let plain = output.plain();
-        assert!(plain.contains("Could not remove 'pub'."));
+        assert!(diagnostic_assert_support::contains(
+            &plain,
+            "Could not remove 'pub': A dependency entry cannot be identified for name lookup.",
+            &["pub"]
+        ));
         assert!(plain.contains("Location: /dependencies/0"));
         assert!(plain.starts_with('\n'));
         assert!(!plain.starts_with("\n\n"));

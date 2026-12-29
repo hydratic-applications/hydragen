@@ -3,6 +3,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 mod add_diagnostic_support;
+mod diagnostic_assert_support;
 mod diagnostic_body_support;
 mod permission_support;
 
