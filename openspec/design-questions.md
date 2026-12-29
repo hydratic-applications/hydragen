@@ -465,7 +465,19 @@ design everything upfront.
        Guided/unguided streams, persistence and
       no-op/formatting distinctions remain unchanged.
       See the [completion decision](changes/simplify-add-answer-summary/design.md#report-the-operations-result-not-a-second-answer-inventory)
-      and [answer-only decision](changes/simplify-add-answer-summary/design.md#make-answer-only-success-one-sentence-for-any-batch-size).
+       and [answer-only decision](changes/simplify-add-answer-summary/design.md#make-answer-only-success-one-sentence-for-any-batch-size).
+      **Implemented list-presentation follow-up:** Choose
+      inline or vertical layout for readability before applying punctuation.
+      Short inline enumerations use `and` and an Oxford comma for three or more
+      items; alternatives retain `or`. Vertical result groups, source-grouped
+      failures, and native selector options remain vertical. Apply this as a
+      standing rule across current and future commands, superseding comma-only
+      answer and author/contact source summaries without changing their other
+      contracts. See the
+      [layout decision](changes/archive/2026-12-29-improve-cli-inline-lists/design.md#choose-the-layout-before-choosing-separators)
+      and [grammar decision](changes/archive/2026-12-29-improve-cli-inline-lists/design.md#use-english-conjunctions-and-oxford-commas).
+      The [verification record](changes/archive/2026-12-29-improve-cli-inline-lists/verification.md)
+      records the passing serial suite, terminal review, and lint/platform limits.
     - **Approved usage-error follow-up:** Root and subcommand parser failures use
       the shared compact red-cross error style in eligible terminals and meaningful
       plain output otherwise, under the existing colour controls. Explicit help

@@ -98,6 +98,109 @@ fn field(layer: &str, id: &str, title: Option<&str>) -> String {
 }
 
 #[test]
+fn inline_grammar_and_vertical_groups_stay_distinct_at_review_widths() {
+    for columns in [40, 60, 80] {
+        for no_color in [false, true] {
+            for outcome in ["answers", "groups", "failures"] {
+                let mut fixture = Fixture::new();
+                let mut document = json!({"name":"app", "hydragen":"=0.1.0"});
+                for name in ["tooling", "rules", "ui"] {
+                    fixture.source(
+                        name,
+                        if outcome == "answers" {
+                            json!({"q":{"title":"Choose a value","enum":["yes"]}})
+                        } else {
+                            json!({})
+                        },
+                    );
+                }
+                if outcome == "answers" {
+                    document["dependencies"] = json!(["../tooling", "../rules", "../ui"]);
+                } else if outcome == "groups" {
+                    document["dependencies"] = json!(["../rules"]);
+                }
+                fs::write(fixture.path(), document.to_string()).unwrap();
+                let args = if outcome == "failures" {
+                    vec!["add", "../missing-one", "../missing-two"]
+                } else {
+                    vec!["add", "../tooling", "../rules", "../ui", "../tooling"]
+                };
+                let mut terminal = Session::spawn(
+                    &fixture.app,
+                    &args,
+                    Settings {
+                        columns: Some(columns),
+                        no_color,
+                        require_terminals: true,
+                        ..Default::default()
+                    },
+                );
+                if outcome == "answers" {
+                    let mut since = 0;
+                    for name in ["tooling", "rules", "ui"] {
+                        terminal.frame(since, "◆", &field(name, "q", Some("Choose a value")));
+                        since = terminal.send(b"\r");
+                    }
+                }
+                let status = terminal.finish();
+                assert_eq!(status.success(), outcome != "failures");
+                let stdout = plain(&terminal.stdout);
+                let stderr = plain(&terminal.stderr);
+                match outcome {
+                    "answers" => {
+                        assert!(stdout.is_empty());
+                        assert!(
+                            stderr.contains("Add tooling, rules, and ui to app"),
+                            "{stderr}"
+                        );
+                        assert!(
+                            stderr.contains("Saved answers for tooling, rules, and ui to app."),
+                            "{stderr}"
+                        );
+                        assert_eq!(
+                            fixture.stored()["answers"],
+                            json!({
+                                "tooling":{"q":"yes"}, "rules":{"q":"yes"}, "ui":{"q":"yes"}
+                            })
+                        );
+                    }
+                    "groups" => {
+                        assert!(stderr.is_empty());
+                        assert!(stdout.contains("Added (2)\n  tooling\n  ui"), "{stdout}");
+                        assert!(stdout.contains("Already present (1)\n  rules"), "{stdout}");
+                        assert!(!stdout.contains("tooling and ui"));
+                    }
+                    _ => {
+                        assert!(stdout.is_empty());
+                        assert!(
+                            stderr.contains("Dependency checks failed (2 errors)."),
+                            "{stderr}"
+                        );
+                        assert!(stderr.contains("../missing-one"), "{stderr}");
+                        assert!(stderr.contains("../missing-two"), "{stderr}");
+                        assert_eq!(
+                            stderr.matches("Could not resolve local directory").count(),
+                            2,
+                            "{stderr}"
+                        );
+                        assert!(
+                            stderr.find("../missing-one").unwrap()
+                                < stderr.find("../missing-two").unwrap()
+                        );
+                        assert_eq!(fixture.stored(), document);
+                    }
+                }
+                if no_color {
+                    assert_no_colour(&terminal.stderr);
+                    assert_no_colour(&terminal.stdout);
+                }
+                terminal.evidence(&format!("inline-list-{outcome}-{columns}-{no_color}"));
+            }
+        }
+    }
+}
+
+#[test]
 fn invocation_opening_uses_only_the_first_actual_channel_in_split_terminal_streams() {
     for narrow in [false, true] {
         for no_color in [false, true] {
@@ -433,7 +536,7 @@ fn guided_add_and_answer_only_completions_end_at_one_concise_outro() {
                 let expected = match kind {
                     "added" => "Added layer-a to layer-b.",
                     "answer-only" => "Saved answers for layer-a to layer-b.",
-                    _ => "Saved answers for layer-a, layer-c to layer-b.",
+                    _ => "Saved answers for layer-a and layer-c to layer-b.",
                 };
                 let (_, outro) = stderr.rsplit_once("\n└  ").expect("guided outro");
                 assert_eq!(
@@ -609,7 +712,7 @@ fn native_controls_preserve_typed_values_retry_constraints_and_follow_frozen_req
     assert!(terminal.stdout.is_empty());
     let stderr = plain(&terminal.stderr);
     assert!(!stderr.contains("Hydragen"));
-    assert_eq!(stderr.matches("Add b, a to app").count(), 1, "{stderr}");
+    assert_eq!(stderr.matches("Add b and a to app").count(), 1, "{stderr}");
     assert_eq!(stderr.matches("Dependencies updated for app.").count(), 1);
     assert!(!String::from_utf8_lossy(&terminal.stderr).contains("\x1b[2J"));
     assert!(!String::from_utf8_lossy(&terminal.stderr).contains('\u{202e}'));

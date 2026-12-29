@@ -400,9 +400,8 @@ impl fmt::Display for LayerManifestError {
                 formatter,
                 "No layer manifest found in '{}'; expected one of: {}.",
                 display(directory.display()),
-                LayerManifestFormat::ALL
-                    .map(LayerManifestFormat::filename)
-                    .join(", ")
+                crate::inline_list::Conjunction::Or
+                    .join(&LayerManifestFormat::ALL.map(LayerManifestFormat::filename))
             ),
             Self::Io {
                 action,
@@ -908,6 +907,17 @@ mod coverage_contracts {
     use super::*;
     use serde_json::json;
     use std::error::Error;
+
+    #[test]
+    fn missing_layer_manifest_lists_filename_alternatives_without_changing_path_escaping() {
+        let error = LayerManifestError::Missing {
+            directory: "missing\nlayer".into(),
+        };
+        assert_eq!(
+            error.to_string(),
+            r"No layer manifest found in 'missing\nlayer'; expected one of: layer.yaml, layer.yml, layer.toml, layer.json, or layer.jsonc."
+        );
+    }
 
     #[test]
     fn unknown_required_property_retains_the_real_schema_violation() {

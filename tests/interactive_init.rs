@@ -1465,7 +1465,7 @@ fn contextual_organisation_rows_and_contacts_stay_stable_at_review_widths() {
             session.send(b"\r");
             let initial = session.author_frame();
             session.evidence(&format!("context-author-active-{cols}-{term}-{colour}"));
-            let detail = format!("Git, GitHub organisation on {host}, GitHub remote on {host}");
+            let detail = format!("Git, GitHub organisation on {host}, and GitHub remote on {host}");
             assert_eq!(
                 focused_author(&initial),
                 ("Context organisation", true),
@@ -1700,7 +1700,11 @@ fn contextual_ranking_preserves_declared_individual_and_team_order_and_other_sel
                 "{organisation}"
             );
             assert!(
-                author_detail(&organisation).ends_with("GitHub organisation, GitHub remote"),
+                author_detail(&organisation).ends_with(if declared == "Context organisation" {
+                    "GitHub organisation, and GitHub remote"
+                } else {
+                    "GitHub organisation and GitHub remote"
+                }),
                 "{organisation}"
             );
             if declared != "Context organisation" {
@@ -1759,7 +1763,10 @@ fn context_promotion_survives_missing_or_insufficient_optional_viewer_email_scop
             session.identity.calls("git"),
             session.identity.calls("gh")
         );
-        assert_eq!(author_detail(&frame), "GitHub organisation, GitHub remote");
+        assert_eq!(
+            author_detail(&frame),
+            "GitHub organisation and GitHub remote"
+        );
         let checkpoint = session.stderr.len();
         session.send(b"\r");
         let email = session.contact_frame_since(checkpoint, "Author email (optional)");
@@ -2221,12 +2228,12 @@ fn compact_identity_summaries_keep_medium_width_picker_rows_short() {
         session.send(b"example\r");
         let frame = session.author_frame();
         assert_eq!(focused_author(&frame), (DEFAULT_AUTHOR, true));
-        assert_eq!(author_detail(&frame), "Git, GitHub");
+        assert_eq!(author_detail(&frame), "Git and GitHub");
         let selected = frame
             .lines()
             .find(|line| line.starts_with("│  ● "))
             .unwrap();
-        assert_eq!(selected, format!("│  ● {DEFAULT_AUTHOR} (Git, GitHub)"));
+        assert_eq!(selected, format!("│  ● {DEFAULT_AUTHOR} (Git and GitHub)"));
         if cols >= 60 {
             assert!(console::measure_text_width(selected) <= usize::from(cols));
             assert!(session.screen().lines().any(|line| line == selected));
@@ -2652,14 +2659,14 @@ fn help_adapts_to_terminal_width_and_style_without_prompts_or_writes() {
                             )
                         );
                         assert!(prose.contains(
-                            "Input flags are --name, --author, --author-email, --author-url, --description and --format."
+                            "Input flags are --name, --author, --author-email, --author-url, --description, and --format."
                         ));
                         assert!(prose.contains("Format defaults to yaml (layer.yaml)."));
                         assert!(prose.contains(
                             "Init generates the 'hydragen' declaration of supported CLI versions from this executable's version, without another question or flag."
                         ));
                         for expected in [
-                            "Guided Author offers project-declared authors first; other suggestions can come from Git, local accounts and optional GitHub lookups",
+                            "Guided Author offers project-declared authors first; other suggestions can come from Git, local accounts, and optional GitHub lookups",
                             "with grouped source hints",
                             "Choose a name, Enter another author, or Skip",
                             "With no suggestions or after Enter another author, use an empty optional input; empty text and Skip omit author",
@@ -3470,7 +3477,7 @@ fn project_sources_are_grouped_once_with_all_hints_before_identity_alternatives(
     let python = frame.find("Python alternative").unwrap();
     assert!(first < cargo && cargo < python, "{frame}");
     assert_eq!(frame.matches("Cargo alternative").count(), 1, "{frame}");
-    assert_eq!(grouped, "project metadata, Git");
+    assert_eq!(grouped, "project metadata and Git");
     assert!(
         frame.contains(&format!("{DEFAULT_AUTHOR} ({grouped})")),
         "{frame}"
@@ -3852,9 +3859,9 @@ fn author_choices_and_hints_remain_meaningful_without_colour_or_on_basic_termina
 fn focused_summaries_collapse_repeated_project_sources_without_losing_grouped_names() {
     for (count, expected) in [
         (1, "Git"),
-        (2, "project metadata, Git"),
-        (3, "project metadata, Git"),
-        (4, "project metadata, Git"),
+        (2, "project metadata and Git"),
+        (3, "project metadata and Git"),
+        (4, "project metadata and Git"),
     ] {
         let directory = tempdir().unwrap();
         if count >= 2 {
@@ -3947,12 +3954,12 @@ fn equal_project_identity_profile_and_memberships_keep_the_same_compact_summary_
     );
     assert_eq!(
         author_detail(&frame),
-        "project metadata, Git, GitHub, GitHub organisation"
+        "project metadata, Git, GitHub, and GitHub organisation"
     );
     let alternate = session.focus_author("Enter another author", true);
     assert!(
         alternate.contains(&format!(
-            "{DEFAULT_AUTHOR} (project metadata, Git, GitHub, GitHub organisation)"
+            "{DEFAULT_AUTHOR} (project metadata, Git, GitHub, and GitHub organisation)"
         )),
         "{alternate}"
     );
@@ -4159,7 +4166,7 @@ fn contact_sources_wrap_and_clear_independently_with_scoped_themes_in_real_termi
             let checkpoint = session.stderr.len();
             session.send(b"\r");
             let email_frame = session.contact_frame_since(checkpoint, "Author email (optional)");
-            let hint = format!("project metadata, GitHub on {host}");
+            let hint = format!("project metadata and GitHub on {host}");
             assert!(
                 email_frame.contains(&format!("{email} ({hint})")),
                 "{email_frame}"
