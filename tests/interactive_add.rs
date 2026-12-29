@@ -990,15 +990,33 @@ fn duplicate_warning_uses_shared_yellow_headline_once_before_red_errors() {
         "{\"name\":\"ignored\",\"hydragen\":\"=0.1.0\"}",
     )
     .unwrap();
-    let output = fixture.run(&["add", "../rules", "../rules"], Settings::default());
-    let plain = output.plain();
-    assert!(!output.status.success());
-    assert!(output.raw.contains("\x1b[33m"));
-    assert!(output.raw.contains("\x1b[31m"));
-    assert_eq!(plain.matches("▲ Warning:").count(), 1);
-    assert!(plain.find("▲ Warning:").unwrap() < plain.find("✕ Error:").unwrap());
-    assert!(plain.contains("layer.yaml and layer.json."));
-    assert!(plain.contains("layer.yaml takes priority"));
-    diagnostic_style_support::assert_compact_roles(&output.raw, true);
-    output.evidence("warning-before-errors-80");
+    for width in [20, 40, 80] {
+        let output = fixture.run(
+            &["add", "../rules", "../rules"],
+            Settings {
+                width,
+                ..Settings::default()
+            },
+        );
+        let plain = output.plain();
+        assert!(!output.status.success());
+        assert!(output.raw.contains("\x1b[33m"));
+        assert!(output.raw.contains("\x1b[31m"));
+        assert_eq!(plain.matches("▲ Warning:").count(), 1);
+        assert!(plain.find("▲ Warning:").unwrap() < plain.find("✕ Error:").unwrap());
+        // Paths differ in length between hosts, so authored prose may wrap at
+        // different words. Filenames must remain intact, not merely equivalent
+        // after whitespace normalization.
+        let filenames = ["layer.yaml", "layer.json"];
+        assert!(
+            diagnostic_assert_support::contains(&plain, "layer.yaml and layer.json.", &filenames),
+            "{plain}"
+        );
+        assert!(
+            diagnostic_assert_support::contains(&plain, "layer.yaml takes priority", &filenames),
+            "{plain}"
+        );
+        diagnostic_style_support::assert_compact_roles(&output.raw, true);
+        output.evidence(&format!("warning-before-errors-{width}"));
+    }
 }
