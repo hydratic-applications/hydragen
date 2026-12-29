@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
+mod diagnostic_assert_support;
+mod diagnostic_body_support;
 mod usage_body_support;
 use usage_body_support::{CASES, Scope, assert_body, assert_case};
 
@@ -174,6 +176,7 @@ fn missing_root_command_is_an_error_not_successful_explicit_help() {
         assert!(stderr.contains("Usage: hydragen"), "{stderr}");
         assert!(stderr.contains("init"));
         assert!(stderr.contains("add"));
+        assert!(stderr.contains("remove"));
         assert!(stderr.contains("Commands:"), "{stderr}");
         assert!(
             !stderr.contains("Options:"),
@@ -221,7 +224,7 @@ fn parser_failures_across_root_init_and_add_retain_clap_context() {
 #[test]
 fn family_contract_accepts_approved_blocks_and_rejects_the_previous_mixed_templates() {
     let add = "Error: Add requires at least one source.\n\n  Usage: hydragen add [OPTIONS] <SOURCE>...\n  Example: hydragen add ../shared-config\n\n  For more information, try 'hydragen add --help'.\n";
-    let init = "Error: Invalid value 'yam' for '--format <FORMAT>'.\n\n  Possible values: yaml, yml, toml, json, or jsonc\n  Tip: Did you mean 'yaml'?\n\n  Usage: hydragen init [OPTIONS]\n  Example: hydragen init --format yaml\n\n  For more information, try 'hydragen init --help'.\n";
+    let init = "Error: Invalid value 'yam' for '--format <FORMAT>'.\n\n  Possible values: yaml, yml, toml, json, or jsonc\n\n  Tip: Did you mean 'yaml'?\n\n  Usage: hydragen init [OPTIONS]\n  Example: hydragen init --format yaml\n\n  For more information, try 'hydragen init --help'.\n";
     assert_body(add, Some(Scope::Add));
     assert_body(init, Some(Scope::Init));
     for invalid in [
@@ -234,8 +237,8 @@ fn family_contract_accepts_approved_blocks_and_rejects_the_previous_mixed_templa
         init.replace("Tip:", "tip:"),
         init.replacen("Error: Invalid", "Error: invalid", 1),
         init.replace(
-            "  Possible values: yaml, yml, toml, json, or jsonc\n  Tip: Did you mean 'yaml'?",
-            "  Tip: Did you mean 'yaml'?\n  Possible values: yaml, yml, toml, json, or jsonc",
+            "  Possible values: yaml, yml, toml, json, or jsonc\n\n  Tip: Did you mean 'yaml'?",
+            "  Tip: Did you mean 'yaml'?\n\n  Possible values: yaml, yml, toml, json, or jsonc",
         ),
         init.replace(
             "Possible values: yaml, yml, toml, json, or jsonc",
@@ -344,7 +347,7 @@ fn command_words_and_option_separators_still_reach_unchanged_operational_values(
         serde_json::from_slice(&fs::read(app.join("layer.json")).unwrap()).unwrap();
     assert_eq!(initial["author"], serde_json::json!({"name": "init"}));
     assert_eq!(initial["description"], "add");
-    for command_word in ["init", "add", "help"] {
+    for command_word in ["init", "add", "remove", "help"] {
         let target = app.join(command_word);
         fs::create_dir(&target).unwrap();
         fs::write(
@@ -353,17 +356,20 @@ fn command_words_and_option_separators_still_reach_unchanged_operational_values(
         )
         .unwrap();
     }
-    let output = run(&app, &["add", "--", "./init", "./add", "./help"]);
+    let output = run(
+        &app,
+        &["add", "--", "./init", "./add", "./remove", "./help"],
+    );
     assert!(output.status.success(), "{output:?}");
     assert!(output.stderr.is_empty());
     let updated: serde_json::Value =
         serde_json::from_slice(&fs::read(app.join("layer.json")).unwrap()).unwrap();
     assert_eq!(
         updated["dependencies"],
-        serde_json::json!(["./init", "./add", "./help"])
+        serde_json::json!(["./init", "./add", "./remove", "./help"])
     );
     let before = snapshot(&app);
-    for word in ["init", "add", "help", "--format"] {
+    for word in ["init", "add", "remove", "help", "--format"] {
         let output = run(&app, &["add", "--", word]);
         assert_eq!(output.status.code(), Some(1), "{word}: {output:?}");
         let text = safe_text(&output.stderr);
@@ -376,6 +382,12 @@ fn command_words_and_option_separators_still_reach_unchanged_operational_values(
         assert!(output.stdout.is_empty());
         assert_eq!(snapshot(&app), before);
     }
+    let output = run(&app, &["remove", "--", "init", "add", "remove", "help"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty());
+    let final_document: serde_json::Value =
+        serde_json::from_slice(&fs::read(app.join("layer.json")).unwrap()).unwrap();
+    assert!(final_document.get("dependencies").is_none());
 }
 
 fn exercise_bypass(directory: &Path) {
@@ -388,12 +400,15 @@ fn exercise_bypass(directory: &Path) {
         vec!["help"],
         vec!["help", "init"],
         vec!["help", "add"],
+        vec!["help", "remove"],
         vec!["help", "help", "add"],
         vec!["init", "unexpected"],
         vec!["init", "--name"],
         vec!["init", "--format", "yam"],
         vec!["init", "--name", "one", "--name", "two"],
         vec!["add"],
+        vec!["remove"],
+        vec!["remove", "--force", "../rules"],
         vec!["--non-interactive", "add"],
         vec!["add", "--non-interactive"],
         vec!["add", "--path", "../rules"],
@@ -421,9 +436,12 @@ fn explicit_help_and_version() -> Vec<Vec<&'static str>> {
         vec!["init", "--help"],
         vec!["add", "-h"],
         vec!["add", "--help"],
+        vec!["remove", "-h"],
+        vec!["remove", "--help"],
         vec!["--non-interactive", "--help"],
         vec!["init", "--non-interactive", "--help"],
         vec!["add", "--non-interactive", "--help"],
+        vec!["remove", "--non-interactive", "--help"],
         vec!["-V"],
         vec!["--version"],
         vec!["--non-interactive", "--version"],
@@ -497,14 +515,15 @@ fn valid_add_syntax_alone_reaches_missing_current_layer_discovery() {
         let output = run(directory.path(), &arguments);
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         let stderr = safe_text(&output.stderr);
-        assert_eq!(
-            stderr,
+        diagnostic_assert_support::equivalent(
+            &stderr,
             concat!(
                 "Error: No layer manifest found in this directory or its parents.\n\n",
                 "  Tip: Run this command from an existing layer directory, or run\n",
                 "  'hydragen init' in the directory you want to use as a layer.\n\n",
                 "  No files were changed.\n"
-            )
+            ),
+            &["hydragen init"],
         );
         assert!(!stderr.contains(&directory.path().display().to_string()));
         assert!(output.stdout.is_empty());
@@ -573,6 +592,8 @@ fn spoofed_argv_zero_never_supplies_help_or_usage_binary_name() {
         vec!["--help"],
         vec!["init", "--help"],
         vec!["add", "--help"],
+        vec!["remove"],
+        vec!["remove", "--help"],
     ] {
         let mut command = command(directory.path());
         command.arg0(spoofed).args(&arguments);

@@ -195,11 +195,27 @@ an empty string.
 ## Layer answer
 
 A consumer-supplied value for a [layer question](#layer-question), persisted in the
-consuming [layer's](#layer) [layer manifest](#layer-manifest) under the source
-[layer's](#layer) name and question identifier. It is an input to applying the
-source [layer](#layer). Answers configure what a [dependency](#dependency) supplies;
+consuming [layer's](#layer) [layer manifest](#layer-manifest) under an
+[answer key](#answer-key) and exact question identifier. It is an input to applying
+the source [layer](#layer). Answers configure what a [dependency](#dependency) supplies;
 they are distinct from the consumer's [contributions](#contribution) beyond that
 configured content.
+
+## Answer key
+
+The outer key that groups [layer answers](#layer-answer) for a direct
+[dependency](#dependency). For a [local dependency](#local-dependency), it is the
+exact stored path; for a [published dependency](#published-dependency), it is the
+name including any scope, without the version, prerelease, or build data.
+For example, `../shared-ui` uses `../shared-ui`, while `@team/ui@1.2.0` uses
+`@team/ui`. Saved groups must match a declaration in the consuming
+[layer's](#layer) [layer manifest](#layer-manifest), and declarations must derive
+unique keys. The same keys identify saved and supplied [answers](#layer-answer).
+Removing direct [dependency](#dependency) declarations deletes a complete saved
+[answer](#layer-answer) group only when every possible owner is proven selected.
+Unmatched groups or data whose ownership is uncertain are retained, not assigned
+to a [dependency](#dependency) by name similarity. Removal does not delete the
+source [layer](#layer) or its content.
 
 ## Contribution
 

@@ -1,0 +1,13 @@
+{
+  "id": "fix-wrapped-duplicate-warning-test",
+  "impact": "none",
+  "rationale": "Correct a current terminal regression test that incorrectly requires authored duplicate-warning prose to remain on one physical line. Use the existing literal-preserving prose assertion and exercise 20-, 40-, and 80-cell terminals. No implementation, persisted data, CLI behaviour, support policy, historical corpus, or evaluator expectation changes.",
+  "contracts": [
+    "No public contract changes; retain warning count, warning-before-error order, severity colours, structured styling, and intact literal filenames"
+  ],
+  "evidence": [
+    "tests/interactive_add.rs::duplicate_warning_uses_shared_yellow_headline_once_before_red_errors",
+    "tests/diagnostic_assert_support/mod.rs::contains",
+    "tests/diagnostic_presentation_guard.rs"
+  ]
+}

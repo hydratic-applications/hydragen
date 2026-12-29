@@ -1,7 +1,9 @@
 #![cfg(unix)]
 
 mod add_pty_support;
+mod diagnostic_assert_support;
 mod diagnostic_body_support;
+mod diagnostic_style_support;
 mod operation_diagnostic_support;
 mod output_failure_support;
 mod permission_support;
@@ -81,27 +83,7 @@ fn terminal_operations_share_captured_contract_and_plain_styled_meaning_at_revie
                     output.raw
                 );
                 assert_eq!(text.contains("✕ Error:"), styled, "{label}: {text}");
-                for line in output.raw.lines() {
-                    let plain = console::strip_ansi_codes(line);
-                    if plain.starts_with("✕ Error:") {
-                        assert!(
-                            line.contains("\x1b[31m"),
-                            "error headline must be red: {line:?}"
-                        );
-                    }
-                    if plain.starts_with("▲ Warning:") {
-                        assert!(
-                            line.contains("\x1b[33m"),
-                            "warning headline must be yellow: {line:?}"
-                        );
-                    }
-                    if !(plain.starts_with("✕ Error:") || plain.starts_with("▲ Warning:")) {
-                        assert!(
-                            !line.contains('\x1b'),
-                            "supporting text is styled: {line:?}"
-                        );
-                    }
-                }
+                diagnostic_style_support::assert_compact_roles(&output.raw, styled);
                 case.assert_output(&text);
                 let comparable =
                     case.comparable(&text.replace("▲ ", "").replace("\n✕ Error:", "\nError:"));

@@ -749,6 +749,19 @@ fn existing_duplicates_fail_even_when_the_same_source_is_repeated() {
         write_layer(&app, "app", &refs);
         let failure = prepare_add(&app, &[]).unwrap_err();
         assert_eq!(failure.errors.len(), 1, "{refs:?}");
+        let first_key = schema::AnswerKey::from_reference(refs[0]).unwrap();
+        let second_key = schema::AnswerKey::from_reference(refs[1]).unwrap();
+        if first_key == second_key {
+            assert_eq!(failure.errors[0].origin, SourceOrigin::Current);
+            assert!(matches!(
+                &failure.errors[0].error,
+                DependencyError::LayerManifest(error)
+                    if matches!(error.as_ref(), LayerManifestError::Metadata {
+                        source: hydragen::MetadataError::Schema(schema::Error::Association(_)), ..
+                    })
+            ));
+            continue;
+        }
         assert!(matches!(
             failure.errors[0].origin,
             SourceOrigin::Existing { index: 1, .. }

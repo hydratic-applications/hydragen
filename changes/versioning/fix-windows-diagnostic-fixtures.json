@@ -1,0 +1,20 @@
+{
+  "id": "fix-windows-diagnostic-fixtures",
+  "impact": "none",
+  "rationale": "Repair current diagnostic test fixtures without changing production code or public contracts. Synthetic resolved identities now use native absolute paths and native displayed separators; child test processes use canonical fixture directories to avoid incidental Windows short-path aliases. Filesystem fixtures retain spaces and Unicode direction controls on Windows, where ASCII control characters are forbidden in filenames; supplied hostile answer keys remain tested on every host. The source guard recognizes CRLF before identifying the test-only boundary. No cases are removed, and historical corpus, evaluator, schema, support policy, and runtime path interpretation are unchanged.",
+  "contracts": [
+    "No consumer-visible changes; retain dependency identity, path attribution, escaping, source-role ordering, and no-write assertions on every supported host"
+  ],
+  "evidence": [
+    "src/diagnostics/add_verification.rs::tests",
+    "src/diagnostics/questions.rs::tests",
+    "tests/add.rs",
+    "tests/add_diagnostic_support/mod.rs",
+    "tests/diagnostic_presentation_guard.rs",
+    "tests/init.rs",
+    "tests/layer_context_diagnostics.rs",
+    "tests/operation_aware_remove_cli.rs",
+    "tests/removal_reference_results.rs",
+    "tests/remove_compatibility.rs"
+  ]
+}

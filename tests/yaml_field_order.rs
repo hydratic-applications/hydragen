@@ -28,11 +28,11 @@ fn assert_values_preserved(source: &str) {
 #[test]
 fn native_block_output_replaces_flow_layout_and_comments() {
     for format in [F::Yaml, F::Yml] {
-        let source = "{answers: {shared: {enabled: false, count: 0, settings: {theme: dark}}}, name: app, hydragen: '=0.1.0'} # discarded";
+        let source = "{answers: {../shared: {enabled: false, count: 0, settings: {theme: dark}}}, dependencies: [../shared], name: app, hydragen: '=0.1.0'} # discarded";
         let layer = parse_source(Path::new(format.filename()), format, source.into()).unwrap();
         assert_eq!(
-            append_dependencies(&layer, &["../shared"]).unwrap(),
-            "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../shared\nanswers:\n  shared:\n    count: 0\n    enabled: false\n    settings:\n      theme: dark\n"
+            append_dependencies(&layer, &[]).unwrap(),
+            "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../shared\nanswers:\n  ../shared:\n    count: 0\n    enabled: false\n    settings:\n      theme: dark\n"
         );
     }
 }

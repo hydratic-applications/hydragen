@@ -6,6 +6,9 @@ use std::path::Path;
 
 mod add_pty_support;
 use add_pty_support::{Output, Settings, run, run_os};
+mod diagnostic_assert_support;
+mod diagnostic_body_support;
+mod diagnostic_style_support;
 mod usage_body_support;
 use usage_body_support::{CASES, assert_body, assert_case};
 mod help_output_support;
@@ -35,27 +38,7 @@ fn assert_styled_failure(output: &Output) {
         "{:?}",
         output.raw
     );
-    let mut usage = false;
-    for line in output.raw.lines().skip(2) {
-        let plain = console::strip_ansi_codes(line);
-        if plain.trim_start().starts_with("Usage:") {
-            usage = true;
-        }
-        if plain.trim().is_empty() || plain.trim_start().starts_with("Example:") {
-            usage = false;
-        }
-        if usage {
-            assert!(
-                !line.contains("\x1b[31m"),
-                "severity leaked into syntax: {line:?}"
-            );
-        } else {
-            assert!(
-                !line.contains('\x1b'),
-                "ordinary supporting text is styled: {line:?}"
-            );
-        }
-    }
+    diagnostic_style_support::assert_compact_roles(&output.raw, true);
     assert_no_session(&plain);
     assert_body(&plain, None);
 }
@@ -89,6 +72,8 @@ fn parser_error_families_share_body_policy_and_plain_styled_content_at_review_wi
             assert_eq!(plain.status.exit_code(), 2);
             assert!(!plain.raw.contains('\x1b'));
             let body = plain.plain();
+            assert!(body.starts_with("\nError:"), "{body:?}");
+            assert!(!body.starts_with("\n\n"), "{body:?}");
             let usage = body
                 .split("\n\n")
                 .find(|block| block.trim_start().starts_with("Usage:"))
@@ -103,11 +88,20 @@ fn parser_error_families_share_body_policy_and_plain_styled_content_at_review_wi
                 );
             }
             assert_case(&plain.plain(), case);
-            assert_eq!(
-                output.plain().replacen("\n✕ ", "\n", 1),
-                plain.plain(),
-                "decoration changed body content: {}",
-                case.label
+            let mut literals = case.arguments.to_vec();
+            literals.extend([
+                "hydragen init",
+                "hydragen add",
+                "hydragen remove",
+                "hydragen --help",
+                "hydragen init --help",
+                "hydragen add --help",
+                "hydragen remove --help",
+            ]);
+            diagnostic_assert_support::same_width_modes(
+                &output.plain().replacen("\n✕ ", "\n", 1),
+                &plain.plain(),
+                &literals,
             );
         }
     }
@@ -120,6 +114,8 @@ fn non_interactive_before_or_after_each_subcommand_does_not_disable_error_stylin
     for (label, arguments) in [
         ("add-before", vec!["--non-interactive", "add"]),
         ("add-after", vec!["add", "--non-interactive"]),
+        ("remove-before", vec!["--non-interactive", "remove"]),
+        ("remove-after", vec!["remove", "--non-interactive"]),
         ("init-before", vec!["--non-interactive", "init", "--name"]),
         ("init-after", vec!["init", "--non-interactive", "--name"]),
     ] {
@@ -146,6 +142,7 @@ fn shared_colour_gates_win_over_both_force_variables_for_every_command() {
             ("root", vec!["--bogus"]),
             ("init", vec!["init", "--format", "yam"]),
             ("add", vec!["add"]),
+            ("remove", vec!["remove"]),
         ] {
             let output = run(
                 directory.path(),
@@ -209,6 +206,7 @@ fn every_redirected_stream_mask_is_plain_and_usage_errors_stay_on_stderr() {
             ("root", vec!["--bogus"]),
             ("init", vec!["init", "--format", "yam"]),
             ("add", vec!["add"]),
+            ("remove", vec!["remove"]),
         ] {
             let capture = captures.path().join(format!("{streams}-{label}.txt"));
             let output = run(
@@ -331,7 +329,7 @@ fn explicit_help_and_version_keep_streams_and_widths_in_hostile_layer_state() {
 
 fn help_forms() -> Vec<(&'static str, String, Vec<&'static str>)> {
     let mut forms = Vec::new();
-    for target in ["root", "init", "add"] {
+    for target in ["root", "init", "add", "remove"] {
         for flag in ["-h", "--help"] {
             let base = if target == "root" {
                 vec![flag]
@@ -361,7 +359,7 @@ fn help_forms() -> Vec<(&'static str, String, Vec<&'static str>)> {
 #[test]
 fn help_caps_at_100_and_unknown_width_matches_the_same_native_layout() {
     let directory = tempfile::tempdir().unwrap();
-    for target in ["root", "init", "add"] {
+    for target in ["root", "init", "add", "remove"] {
         for flag in ["-h", "--help"] {
             let arguments = if target == "root" {
                 vec![flag]
@@ -459,7 +457,7 @@ fn help_obeys_every_shared_colour_gate_and_force_precedence() {
         ("dumb", ("TERM", "dumb")),
     ] {
         let environment = [disabled, ("FORCE_COLOR", "1"), ("CLICOLOR_FORCE", "1")];
-        for target in ["root", "init", "add"] {
+        for target in ["root", "init", "add", "remove"] {
             for flag in ["-h", "--help"] {
                 let arguments = if target == "root" {
                     vec![flag]
@@ -511,7 +509,7 @@ fn help_obeys_every_shared_colour_gate_and_force_precedence() {
             vec![("FORCE_COLOR", "false"), ("CLICOLOR_FORCE", "false")],
         ),
     ] {
-        for target in ["root", "init", "add"] {
+        for target in ["root", "init", "add", "remove"] {
             let arguments = if target == "root" {
                 vec!["--help"]
             } else {
@@ -547,7 +545,7 @@ fn help_is_plain_stdout_with_every_mixed_redirected_stream_mask() {
         "stdout,stderr",
         "stdin,stdout,stderr",
     ] {
-        for target in ["root", "init", "add"] {
+        for target in ["root", "init", "add", "remove"] {
             for flag in ["-h", "--help"] {
                 let capture = captures.path().join("output");
                 let arguments = if target == "root" {
@@ -655,11 +653,14 @@ fn parser_failures_never_warn_or_change_invalid_duplicate_layer_manifests_on_a_t
         vec!["help"],
         vec!["help", "init"],
         vec!["help", "add"],
+        vec!["help", "remove"],
         vec!["init", "unexpected"],
         vec!["init", "--name"],
         vec!["init", "--format", "yam"],
         vec!["add"],
         vec!["add", "--path", "../rules"],
+        vec!["remove"],
+        vec!["remove", "--force"],
     ] {
         let output = run(directory.path(), &arguments, Settings::default());
         assert_styled_failure(&output);

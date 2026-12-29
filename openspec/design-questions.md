@@ -107,6 +107,83 @@ design everything upfront.
       and [regression decision](changes/amend-local-add-review-findings/design.md#test-permitted-source-changes-independently).
       Canonical formatting replaces insertion editing, but still requires exact
       configuration-value checks and no writes on failed or lossy preparation.
+    - **Implemented direct-removal decision:** Add a prompt-free
+      `hydragen remove` batch command selecting declared names or exact stored
+       references. The initial rule removed complete declaration-derived answer
+       groups together; the bounded prerequisite refinement below replaces that
+        unconditional cleanup/full-validity rule. Exact-reference selection and
+        cleanup need no source access;
+      name lookup requires all direct local identities, including for
+      published-name requests, and rejects unavailable or ambiguous identities
+      with exact-reference recovery. The answer-key prerequisite and removal are
+      implemented and verified together in one branch, for one PR. Content
+      deletion and contribution reconciliation remain deferred. See the
+       [removal design](changes/remove-layer-dependencies/design.md#verify-only-what-selection-and-cleanup-require),
+      [cleanup decision](changes/remove-layer-dependencies/design.md#delete-declarations-and-complete-answer-groups-in-one-plan),
+       and [verification evidence and limits](changes/remove-layer-dependencies/verification.md).
+    - **Agreed reference-first removal result:** Report the unchanged stored
+      dependency reference, regardless of the selector used. Local paths add a
+      declared name in parentheses when available; published references retain
+      their full version without parentheses. After successful plan preparation,
+      optional reads of selected local sources may supply display names, silently
+      falling back to the reference alone. This supersedes the earlier ban on
+      display-only source reads, not source-independent exact selection/cleanup.
+      See the [presentation boundary](changes/show-removal-references/design.md).
+    - **Agreed consistent dependency labels:** Extend reference-first identity
+      to add outcomes, saved-answer feedback, guided intent and known-question
+      context, using retained verified declarations and no new lookups. Preserve
+      destination names, answer keys, raw source evidence and name-validation
+      facts as distinct concepts. This supersedes earlier name-only introduction
+      and question-context presentation, not answer association or controls.
+      See the [shared-label decision](changes/unify-dependency-labels/design.md).
+    - **Proposed guided-removal follow-up:** An eligible argument-free
+      `hydragen remove` would offer a native multi-select of direct stored
+       references, with nothing preselected, no source reads, and the same proven
+       whole-member cleanup or uncertain-data retention as explicit removal.
+       Explicit arguments remain prompt-free; bare automation
+      retains its pre-project-access usage failure. This deliberately changes the
+      initial always-prompt-free rule and is not implemented. See the
+      [route decision](changes/guide-dependency-removal/design.md#select-the-route-before-project-access)
+      and [selection design](changes/guide-dependency-removal/design.md#make-selection-deliberate-and-native).
+     - **Agreed operation-specific validation policy:** Continue when the requested
+       operation can be completed safely without full validity; error and stop when
+       its required facts cannot be established. Do not silently discard data or
+       guess ambiguous answer ownership. The approved reporting refinement below
+       limits warnings to relevant operation limitations/consequences, not every
+       remaining defect. Once a checking command exists, relevant warnings should
+       direct developers to it; its name and interface remain undecided. This
+       supersedes blanket full-validity gating as a product rule, not the schema's
+       definition of valid content. The implemented bounded remove contract uses
+       all-occurrence exact selection, conservative retention of
+       legacy/shared/opaque/uncertain answers, a complete name universe for name
+       lookup and exact decoded preservation proof. Its broad warning/inspection
+       policy is superseded by the implemented reporting refinement below. Generic
+       strict loading, validation, encoding, add and init remain unchanged; this is not
+       implementation across all operations. The earlier implementation and CLI
+       integration passed full stable and Rust 1.89.0 suites; see the
+       [verification evidence and limits](changes/validate-removal-prerequisites/verification.md),
+       [removal prerequisite decision](changes/validate-removal-prerequisites/design.md),
+       [product scenario](../FOUNDATIONS.md#repairing-configuration-without-unrelated-blockers)
+       and [guided-removal design boundary](changes/guide-dependency-removal/design.md#respect-the-operation-specific-validation-policy).
+     - **Implemented operation-focused diagnostic refinement:**
+       All CLI commands default filesystem path display to the established layer
+       root, not a nested invocation or an absolute self path. Keep unchanged
+       references distinct from displayed paths and metadata, with meaningful
+       outside/base/absolute recovery context. Report primary success before
+       relevant post-write warnings; preserve streams, exits, best-effort
+       diagnostics and already-written failure states. Unmatched legacy groups,
+       known surviving shared ownership and opaque answers alone are silent;
+       warn only for demonstrated selected-cleanup limitations. Stop removal's
+       broad warning-only content/own-question audits, not required schema setup,
+       selection, ownership or exact preservation checks. This supersedes broad
+       remaining-finding/retention reporting and advisory inspection in the
+       implemented prerequisite increment, not its historical verification or
+        schema authority. See the
+        [shared decisions and relevance matrix](changes/focus-operation-diagnostics/design.md#decisions)
+        and [verification evidence and limits](changes/focus-operation-diagnostics/verification.md).
+       No checking command is implemented or named. The separate guided-removal
+       proposal has been reconciled with this reporting baseline but remains
+       unimplemented; its picker and interaction decisions are unchanged.
 3. **Files and tool dependency.** Are shared files committed into a consumer's
    repository, or created or linked by Hydragen when needed? What project layout
    does this require? Can collaborators and continuous integration (CI) build,
@@ -175,8 +252,10 @@ design everything upfront.
      edits in its contributions rather than requiring users to author patches or
      deletion markers during ordinary editing. See
      [the layer model](../FOUNDATIONS.md#the-layer-model).
-     Commands and translation timing, handling shared-source improvements, stopping
-     sharing, and update behaviour remain open.
+      Commands and translation timing, handling shared-source improvements,
+      reconciling content and contributions after stopping a declared relationship,
+      and update behaviour remain open. The bounded declaration-and-answer removal
+      decision above does not resolve those content consequences.
 5. **Partially shared files.** How are shared dependencies, scripts, or settings
    combined with consumer-owned content in one file? How are conflicting choices
    resolved while preserving one [authoritative source](../GLOSSARY.md#authoritative-source)
@@ -426,7 +505,7 @@ design everything upfront.
       unchanged. Application-owned parser summaries now use command rather than
       subcommand, without rewriting opaque fallback details. See the
       [help presentation design](changes/improve-help-presentation/design.md#use-a-restrained-hierarchy-drawn-from-the-existing-prompt-style)
-      and [diagnostic isolation](changes/improve-help-presentation/design.md#keep-claps-command-definition-authoritative-and-diagnostics-plain).
+       and [diagnostic isolation](changes/improve-help-presentation/design.md#keep-claps-command-definition-authoritative-and-diagnostic-evidence-plain).
       The selected content refinement keeps a broader development-system
       description at the start of root help and adds a repository documentation
       footer to root/init/add help, without moving essential guidance online. See
@@ -526,7 +605,38 @@ design everything upfront.
       new-error checklist require family-wide tests and wording review without
       changing operation or safety rules. See the
       [shared composition decision](changes/archive/2026-10-19-unify-cli-diagnostics/design.md#compose-structured-facts-once-at-the-cli-boundary)
-      and [new-error contract](changes/archive/2026-10-19-unify-cli-diagnostics/design.md#make-new-errors-join-the-same-contract).
+       and [new-error contract](changes/archive/2026-10-19-unify-cli-diagnostics/design.md#make-new-errors-join-the-same-contract).
+    - **Implemented diagnostic hierarchy refinement:**
+      Application-owned context, choice, recovery and source-role labels share
+      help's neutral bold-cyan palette; escaped values and ordinary prose remain
+      normal. Explicit related rows/blocks govern spacing, and structured roles
+      must survive actual error and warning delivery. Compact result section
+      headings share the palette with dim counts; native controls and opaque
+      payloads retain their own boundaries. The audit and regression guard must
+      cover all production families, not just the reported answer-group error.
+      See the [shared label decision](changes/unify-diagnostic-context-presentation/design.md#2-share-one-authored-label-palette-not-one-layout-for-every-output)
+      and [audit closure contract](changes/unify-diagnostic-context-presentation/design.md#7-require-a-closed-audit-disposition-and-a-durable-regression-guard).
+       Stable and Rust 1.89.0 full suites each passed 1,017 tests with one existing
+       ignored test; see the [verification and limitations](changes/unify-diagnostic-context-presentation/verification.md).
+    - **Implemented diagnostic clarity and wrapping increment:** Keep a single
+      failed action and concise known reason in one logical severity headline;
+      preserve independent batch groups and neutral supporting details. Recovery
+      gives a concrete next action in plain language; unknown removal points to
+      `dependencies` in the actual selected layer manifest filename. Compact
+      authored prose uses width-aware hanging layout, with explicit prose/literal
+      boundaries and opaque defaults, preserving literal values and semantic
+      breaks. Canonical `.body()`/Display stays unwrapped; actual rendering
+      retains headline/body roles and uses help's cap/fallback independently of
+      colour. See the [decisions and finite adoption inventory](changes/clarify-and-wrap-diagnostics/design.md#decisions).
+      Stable and Rust 1.89.0 suites each passed 1,128 tests with one existing
+      ignored test; all 72 standalone smoke cases passed. See the
+      [verification record](changes/clarify-and-wrap-diagnostics/verification.md).
+      This diagnostic increment does not change matching, operation policy,
+      native controls, path defaults, streams, exits or write/delivery guarantees,
+      or rewrite earlier verification. The separately approved
+      [reference-first removal result](changes/show-removal-references/design.md)
+      adds optional selected-local display lookup without changing selection
+      or cleanup prerequisites.
     - **Approved review reporting clarification:** Completion write/flush errors
       returned by the established fallible path remain fatal and retain the actual
       created, updated or unchanged state. Warning/error diagnostic delivery stays
@@ -603,12 +713,38 @@ design everything upfront.
       and secret handling remain future design work.
     - **Proposed single-layer answer shorthand:** When one verified, deduplicated
       layer is explicitly requested, accept its direct question/value object
-      alongside the existing layer-name-grouped input, for both inline JSON and
-      answer files. Multiple requests still require layer-name groups. Matching
-      layer keys keep grouped precedence, and stored answers remain grouped.
+      alongside grouped input, for both inline JSON and answer files. The proposal
+      predates declaration-derived answer keys: its name-keyed examples need
+      reconciliation with the answer-key decision below before implementation.
+      Its grouped-versus-unwrapped precedence remains part of that separate design;
+      this merge does not introduce shorthand at runtime.
       This follow-up is separate from help presentation and is not implemented.
       See the [request-count decision](changes/allow-unwrapped-single-layer-answers/design.md#count-effective-explicit-requests-after-verification)
       and [unambiguous layout rule](changes/allow-unwrapped-single-layer-answers/design.md#preserve-grouped-input-precedence-without-validation-retries).
+    - **Implemented answer-removal boundary:** Explicit removal
+      of a direct dependency deletes its complete saved answer group atomically
+      with its declaration. Re-adding does not recover those answers. Unrelated
+      groups are preserved; this is not an orphan-answer sweep or a general
+      answer-reset command. See the
+      [removal cleanup decision](changes/remove-layer-dependencies/design.md#delete-declarations-and-complete-answer-groups-in-one-plan).
+    - **Implemented answer-key decision:** Derive local answer keys from exact
+      stored paths and published keys from versionless names, including scopes.
+      Require saved groups to associate with declarations and reject duplicate
+      derived keys through offline document-local checks. Use the same keys on
+      all answer routes, preserving the original stored key on alias re-add.
+      This supersedes the implemented local-name-keyed storage direction above;
+      published upgrades still need their own answer-compatibility policy.
+      This is a breaking change requiring manual outer-key conversion in saved
+      and supplied maps, without automatic migration, fallback, merging, or
+      discarding values. A legacy local name that matches a published declaration
+      associates with that published dependency; its earlier intent cannot be
+      detected from the document. Extra saved question IDs within associated
+      groups remain preserved unless their dependency is explicitly removed.
+      Both the prerequisite and removal are verified as separate changes in the
+      same branch, for one PR. See the
+      [answer-key design](changes/associate-answers-with-dependency-references/design.md)
+      and [compatibility decision](changes/associate-answers-with-dependency-references/design.md#make-compatibility-explicit-rather-than-guessing-migration),
+      with [verification evidence and limits](changes/associate-answers-with-dependency-references/verification.md).
 
 <a id="15-layer-and-hydragen-version-compatibility"></a>
 

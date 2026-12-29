@@ -10,10 +10,13 @@ use hydragen::diagnostic_text::display;
 use hydragen::layer_manifest::MetadataError;
 use hydragen::layer_manifest::{LayerManifestError, schema};
 
-use crate::diagnostic_body::{Diagnostic, SourceGroup};
+use crate::diagnostic_body::{Diagnostic, DiagnosticText as Text, Row, SourceGroup, SourceHeading};
+use crate::diagnostic_paths::{PathContext, PathRole};
 
+#[cfg(test)]
+use super::content::DECLARED_REFERENCE_CORRECTION;
 use super::content::{
-    DECLARED_REFERENCE_CORRECTION, known_reference_rule, metadata_diagnostic, schema_details,
+    declared_reference_correction, known_reference_rule, metadata_diagnostic, schema_details,
 };
 
 pub(super) fn diagnostic(failure: &AddFailure, invocation: &Path) -> Diagnostic {
@@ -25,18 +28,7 @@ pub(super) fn diagnostic(failure: &AddFailure, invocation: &Path) -> Diagnostic 
             error: DependencyError::MissingCurrent { .. },
         }]
     ) {
-        return Diagnostic {
-            summary: "No layer manifest found in this directory or its parents.".into(),
-            correction: Some(
-                concat!(
-                    "Run this command from an existing layer directory, or run\n",
-                    "'hydragen init' in the directory you want to use as a layer."
-                )
-                .into(),
-            ),
-            state: Some("No files were changed.".into()),
-            ..Diagnostic::default()
-        };
+        return missing_current();
     }
 
     let labels = ambiguous_labels(failure);
@@ -44,19 +36,37 @@ pub(super) fn diagnostic(failure: &AddFailure, invocation: &Path) -> Diagnostic 
     let mut model = if let [problem] = failure.errors.as_slice() {
         adapt(&problem.error, &problem.origin, failure, &labels, true)
     } else {
-        Diagnostic::new(format!(
-            "Dependency checks failed ({} errors).",
-            failure.errors.len()
-        ))
+        Diagnostic::new(
+            Text::prose("Dependency checks failed (")
+                .then_literal(failure.errors.len().to_string())
+                .then_prose(" errors)."),
+        )
     };
-    if let Some(base) = &failure.directory
-        && base != invocation
-        && failure.errors.iter().any(needs_base)
+    if failure.errors.iter().any(needs_base)
+        || failure.errors.iter().any(|problem| match &problem.error {
+            DependencyError::LayerManifest(source) => match source.as_ref() {
+                LayerManifestError::Missing { .. } => false,
+                LayerManifestError::Io { path, .. }
+                | LayerManifestError::NotRegular { path }
+                | LayerManifestError::Decode { path, .. }
+                | LayerManifestError::Compatibility { path, .. }
+                | LayerManifestError::Metadata { path, .. } => failure
+                    .directory
+                    .as_ref()
+                    .is_some_and(|root| path.starts_with(root)),
+            },
+            DependencyError::Io { path, .. } => failure
+                .directory
+                .as_ref()
+                .is_some_and(|root| path.starts_with(root)),
+            DependencyError::CurrentSymlink { .. }
+            | DependencyError::NameConflict { .. }
+            | DependencyError::LocalCycle { .. }
+            | DependencyError::LocalCheckIncomplete { .. } => true,
+            _ => false,
+        })
     {
-        model.details.insert(
-            0,
-            format!("Paths are relative to '{}'.", display(base.display())),
-        );
+        PathContext::new(failure.directory.as_deref(), Some(invocation)).explain(&mut model);
     }
     if !single {
         for problem in &failure.errors {
@@ -69,8 +79,21 @@ pub(super) fn diagnostic(failure: &AddFailure, invocation: &Path) -> Diagnostic 
             });
         }
     }
-    model.state = Some("No files were changed.".into());
+    model.state = Some(Text::prose("No files were changed."));
     model
+}
+
+pub(super) fn missing_current() -> Diagnostic {
+    Diagnostic {
+        summary: Text::prose("No layer manifest found in this directory or its parents."),
+        correction: Some(
+            Text::prose("Run this command from an existing layer directory, or run '")
+                .then_literal("hydragen init")
+                .then_prose("' in the directory you want to use as a layer."),
+        ),
+        state: Some(Text::prose("No files were changed.")),
+        ..Diagnostic::default()
+    }
 }
 
 fn reference(origin: &SourceOrigin) -> Option<&str> {
@@ -129,7 +152,7 @@ fn ambiguous_labels(failure: &AddFailure) -> HashSet<String> {
                     *index
                 }
             };
-            let label = unpositioned_label(origin);
+            let label = unpositioned_label(origin).plain();
             if let Some(first) = positions.get(&label) {
                 if *first != index {
                     ambiguous.insert(label);
@@ -142,26 +165,29 @@ fn ambiguous_labels(failure: &AddFailure) -> HashSet<String> {
     ambiguous
 }
 
-fn unpositioned_label(origin: &SourceOrigin) -> String {
+fn unpositioned_label(origin: &SourceOrigin) -> SourceHeading {
     match origin {
-        SourceOrigin::Current => "Current layer".into(),
-        SourceOrigin::Argument { reference, .. } => format!("Source '{}'", display(reference)),
-        SourceOrigin::Existing { reference, .. } => {
-            format!("Existing dependency '{}'", display(reference))
+        SourceOrigin::Current => SourceHeading::new("Current layer", None),
+        SourceOrigin::Argument { reference, .. } => {
+            SourceHeading::new("Source", Some(format!("'{}'", display(reference))))
         }
+        SourceOrigin::Existing { reference, .. } => SourceHeading::new(
+            "Existing dependency",
+            Some(format!("'{}'", display(reference))),
+        ),
     }
 }
 
-fn origin_label(origin: &SourceOrigin, ambiguous: &HashSet<String>) -> String {
+fn origin_label(origin: &SourceOrigin, ambiguous: &HashSet<String>) -> SourceHeading {
     let mut label = unpositioned_label(origin);
-    if ambiguous.contains(&label) {
+    if ambiguous.contains(&label.plain()) {
         match origin {
             SourceOrigin::Current => {}
             SourceOrigin::Argument { index, .. } => {
-                label.push_str(&format!(" (argument {})", index + 1))
+                label.occurrence = Some(("argument", index + 1))
             }
             SourceOrigin::Existing { index, .. } => {
-                label.push_str(&format!(" (declaration {})", index + 1))
+                label.occurrence = Some(("declaration", index + 1))
             }
         }
     }
@@ -171,13 +197,21 @@ fn origin_label(origin: &SourceOrigin, ambiguous: &HashSet<String>) -> String {
 /// Only derive a selected filename from a source spelling when an existing
 /// observation confirms that exact selected path. Never inspect or normalise it.
 fn selected_path(path: &Path, origin: &SourceOrigin, failure: &AddFailure) -> String {
+    let paths = PathContext::new(failure.directory.as_deref(), None);
+    if failure
+        .directory
+        .as_ref()
+        .is_some_and(|root| path.starts_with(root))
+    {
+        return paths.path(path, PathRole::FileSystem);
+    }
     if let Some(reference) = reference(origin)
         && observed_selection(path, failure)
         && let Some(filename) = path.file_name()
     {
         return display(Path::new(reference).join(filename).display()).to_string();
     }
-    display(path.display()).to_string()
+    paths.path(path, PathRole::FileSystem)
 }
 
 fn observed_selection(path: &Path, failure: &AddFailure) -> bool {
@@ -244,7 +278,7 @@ fn directory_text(path: &Path, origin: &SourceOrigin) -> String {
     )
 }
 
-fn adapt(
+pub(super) fn adapt(
     error: &DependencyError,
     origin: &SourceOrigin,
     failure: &AddFailure,
@@ -253,15 +287,32 @@ fn adapt(
 ) -> Diagnostic {
     let mut model = match error {
         DependencyError::SelfDependency { .. } => {
-            let mut model = Diagnostic::new("A layer cannot be added to itself.");
+            let mut model = Diagnostic::new(Text::prose("A layer cannot be added to itself."));
             if single
                 && (!matches!(origin, SourceOrigin::Argument { reference, .. } if reference == "."))
             {
-                model.details.push(origin_label(origin, labels));
+                model.details.source(origin_label(origin, labels));
             }
             if matches!(origin, SourceOrigin::Existing { .. }) {
-                model.correction =
-                    Some("Remove this self-dependency from the current layer manifest.".into());
+                let correction =
+                    Text::prose("Remove this self-dependency from ").then_literal("dependencies");
+                model.correction = Some(
+                    match failure
+                        .discoveries
+                        .iter()
+                        .find(|discovery| Some(&discovery.directory) == failure.directory.as_ref())
+                        .and_then(|discovery| discovery.selected())
+                    {
+                        Some(selected) => correction
+                            .then_prose(" in '")
+                            .then_literal(
+                                PathContext::new(failure.directory.as_deref(), None)
+                                    .path(&selected.path, PathRole::FileSystem),
+                            )
+                            .then_prose("'."),
+                        None => correction.then_prose(" in the current layer manifest."),
+                    },
+                );
             }
             model
         }
@@ -270,11 +321,13 @@ fn adapt(
             destination,
             chain,
         } => {
-            let mut model = Diagnostic::new(format!(
-                "Adding {} to {} would create a circular dependency.",
-                display(source),
-                display(destination)
-            ));
+            let mut model = Diagnostic::new(
+                Text::prose("Adding ")
+                    .then_literal(display(source).to_string())
+                    .then_prose(" to ")
+                    .then_literal(display(destination).to_string())
+                    .then_prose(" would create a circular dependency."),
+            );
             let mut identities = HashMap::new();
             let mut ambiguous = HashSet::new();
             for layer in chain {
@@ -286,27 +339,30 @@ fn adapt(
                     ambiguous.insert(label);
                 }
             }
-            model.details.push(format!(
-                "Cycle: {}",
-                chain
-                    .iter()
-                    .map(|layer| {
-                        let name = display(&layer.name).to_string();
-                        if ambiguous.contains(&name) {
-                            format!("{name} ({})", display(layer.directory.display()))
-                        } else {
-                            name
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" -> ")
-            ));
-            if single {
-                model.details.push(origin_label(origin, labels));
+            let paths = PathContext::new(failure.directory.as_deref(), None);
+            let mut cycle = Text::default();
+            for (index, layer) in chain.iter().enumerate() {
+                if index > 0 {
+                    // Arrows describe graph edges, not an English enumeration.
+                    cycle = cycle.then_prose(" -> ");
+                }
+                let name = display(&layer.name).to_string();
+                let disambiguate = ambiguous.contains(&name);
+                cycle = cycle.then_literal(name);
+                if disambiguate {
+                    cycle = cycle
+                        .then_prose(" (")
+                        .then_literal(paths.path(&layer.directory, PathRole::ResolvedIdentity))
+                        .then_prose(")");
+                }
             }
-            model.correction = Some(
-                "Choose a source that does not already depend on the destination layer.".into(),
-            );
+            model.details.field("Cycle:", cycle);
+            if single {
+                model.details.source(origin_label(origin, labels));
+            }
+            model.correction = Some(Text::prose(
+                "Choose a source that does not already depend on the destination layer.",
+            ));
             model
         }
         DependencyError::LocalCheckIncomplete {
@@ -315,58 +371,79 @@ fn adapt(
             edge,
             cause,
         } => {
-            let mut model = Diagnostic::new(format!(
-                "Could not complete the local dependency check for adding {} to {}.",
-                display(source),
-                display(destination)
-            ));
+            let mut model = Diagnostic::new(
+                Text::prose("Could not complete the local dependency check for adding ")
+                    .then_literal(display(source).to_string())
+                    .then_prose(" to ")
+                    .then_literal(display(destination).to_string()),
+            );
             if single {
-                model.details.push(origin_label(origin, labels));
+                model.details.source(origin_label(origin, labels));
             }
             if let Some(edge) = edge {
-                model.details.push(format!(
-                    "Dependency {} '{}' declared in '{}'.",
-                    edge.index + 1,
-                    display(&edge.reference),
-                    display(edge.directory.display())
-                ));
+                let paths = PathContext::new(failure.directory.as_deref(), None);
+                model.details.row(Row::Numbered {
+                    label: "Dependency",
+                    number: edge.index + 1,
+                    value: Text::prose("'")
+                        .then_literal(display(&edge.reference).to_string())
+                        .then_prose("' declared in '")
+                        .then_literal(paths.path(&edge.directory, PathRole::ResolvedIdentity))
+                        .then_prose("'."),
+                });
                 if let Some(path) = &edge.selected_file {
-                    model.details.push(format!(
-                        "Selected layer manifest: {}",
-                        display(path.display())
-                    ));
+                    model.details.field(
+                        "Selected layer manifest:",
+                        paths.path(path, PathRole::FileSystem),
+                    );
                 }
             }
             // Do not pass the outer argument to selected_path: the cause belongs
             // to an inner edge, potentially several directories away.
             let detail = if let DependencyError::NotDirectory { path } = cause.as_ref() {
-                let mut detail = Diagnostic::new(format!(
-                    "Local dependency '{}' is not a directory.",
-                    display(path.display())
+                let mut detail = Diagnostic::new(
+                    Text::prose("Local dependency '")
+                        .then_literal(
+                            PathContext::new(failure.directory.as_deref(), None)
+                                .path(path, PathRole::FileSystem),
+                        )
+                        .then_prose("' is not a directory."),
+                );
+                detail.correction = Some(Text::prose(
+                    "Correct this dependency declaration to reference an existing directory containing its own valid layer manifest, not a file.",
                 ));
-                detail.correction = Some("Correct this dependency declaration to reference an existing directory containing its own valid layer manifest, not a file.".into());
                 detail
             } else if let DependencyError::LayerManifest(error) = cause.as_ref()
                 && let LayerManifestError::NotRegular { path } = error.as_ref()
             {
-                non_regular_layer_manifest(&display(path.display()).to_string(), false)
+                non_regular_layer_manifest(
+                    &PathContext::new(failure.directory.as_deref(), None)
+                        .path(path, PathRole::FileSystem),
+                    false,
+                )
             } else {
                 adapt(cause, &SourceOrigin::Current, failure, labels, false)
             };
-            model.details.push(detail.summary);
+            model.summary = model.summary.then_prose(": ").then(detail.summary);
             model.details.extend(detail.details);
-            model.correction = detail
-                .correction
-                .or_else(|| Some("Check the reported local dependency before retrying.".into()));
+            model.correction = detail.correction.or_else(|| {
+                Some(Text::prose(
+                    "Check the reported local dependency before retrying.",
+                ))
+            });
             model
         }
         DependencyError::GraphBudget { resource, limit } => {
-            let mut model = Diagnostic::new(format!(
-                "The local dependency check reached its {} work budget ({}).",
-                display(resource),
-                limit
+            let mut model = Diagnostic::new(
+                Text::prose("The local dependency check reached its ")
+                    .then_literal(display(resource).to_string())
+                    .then_prose(" work budget (")
+                    .then_literal(limit.to_string())
+                    .then_prose(")."),
+            );
+            model.correction = Some(Text::prose(
+                "Reduce the local graph work for this addition, or split the batch and retry. This limit does not prove a circular dependency.",
             ));
-            model.correction = Some("Reduce the local graph work for this addition, or split the batch and retry. This limit does not prove a circular dependency.".into());
             model
         }
         DependencyError::Schema(source) => {
@@ -376,13 +453,15 @@ fn adapt(
                 "source"
             };
             let summary = if matches!(source, schema::Error::Setup { .. }) {
-                "Internal layer manifest schema error.".into()
+                Text::prose("Internal layer manifest schema error.")
             } else if matches!(origin, SourceOrigin::Current) {
-                "Layer manifest schema validation failed.".into()
+                Text::prose("Layer manifest schema validation failed.")
             } else if single && let Some(reference) = reference(origin) {
-                format!("Invalid {kind} reference '{}'.", display(reference))
+                Text::prose(format!("Invalid {kind} reference '"))
+                    .then_literal(display(reference).to_string())
+                    .then_prose("'.")
             } else {
-                format!("Invalid {kind} reference.")
+                Text::prose(format!("Invalid {kind} reference."))
             };
             let mut model = Diagnostic::new(summary);
             // This exact reference rule already has a useful correction. Its
@@ -394,10 +473,10 @@ fn adapt(
                 && violation.instance_path.is_empty()
             {
                 model.correction = Some(if matches!(origin, SourceOrigin::Existing { .. }) {
-                    DECLARED_REFERENCE_CORRECTION
+                    declared_reference_correction()
                 } else {
-                    "Use an explicit local path beginning with ./ or ../, or an absolute path. Bare names are not local paths; published additions are not supported yet."
-                }.into());
+                    Text::prose("Use an explicit local path beginning with ").then_literal("./").then_prose(" or ").then_literal("../").then_prose(", or an absolute path. Bare names are not local paths; published additions are not supported yet.")
+                });
             } else {
                 schema_details(source, &mut model);
             }
@@ -419,7 +498,8 @@ fn adapt(
             }) {
                 directory_text(path, origin)
             } else {
-                display(path.display()).to_string()
+                PathContext::new(failure.directory.as_deref(), None)
+                    .path(path, PathRole::FileSystem)
             };
             io_diagnostic(action, &shown, source, false)
         }
@@ -430,66 +510,72 @@ fn adapt(
                     SourceOrigin::Existing { .. } => "Existing dependency",
                     SourceOrigin::Argument { .. } => "Local source",
                 };
-                format!(
-                    "{role} '{}' is not a directory.",
-                    directory_text(path, origin)
-                )
+                Text::prose(format!("{role} '"))
+                    .then_literal(directory_text(path, origin))
+                    .then_prose("' is not a directory.")
             } else {
-                "Local source must be a directory.".into()
+                Text::prose("Local source must be a directory.")
             };
             let mut model = Diagnostic::new(summary);
-            model.correction = Some(if matches!(origin, SourceOrigin::Current) {
+            model.correction = Some(Text::prose(if matches!(origin, SourceOrigin::Current) {
                 "Run this command from an existing layer directory or a directory below it."
             } else {
                 "Choose an existing directory containing its own valid layer manifest, not a file."
-            }.into());
+            }));
             model
         }
         DependencyError::MissingCurrent { invocation } => {
-            let mut model = Diagnostic::new(format!(
-                "No layer manifest found in '{}' or its parents through the filesystem root.",
-                display(invocation.display())
-            ));
-            model.correction = Some("Run this command from an existing layer directory, or run 'hydragen init' in the directory you want to use as a layer.".into());
+            let mut model = Diagnostic::new(
+                Text::prose("No layer manifest found in '")
+                    .then_literal(display(invocation.display()).to_string())
+                    .then_prose("' or its parents through the filesystem root."),
+            );
+            model.correction = missing_current().correction;
             model
         }
         DependencyError::CurrentSymlink { path } => {
-            let mut model = Diagnostic::new(format!(
-                "Cannot edit symlinked current layer manifest '{}'.",
-                display(path.display())
+            let mut model = Diagnostic::new(
+                Text::prose("Cannot edit symlinked current layer manifest '")
+                    .then_literal(
+                        PathContext::new(failure.directory.as_deref(), None)
+                            .path(path, PathRole::FileSystem),
+                    )
+                    .then_prose("'."),
+            );
+            model.correction = Some(Text::prose(
+                "Use a regular layer manifest file instead; the link and its target have not been changed.",
             ));
-            model.correction = Some("Use a regular layer manifest file instead; the link and its target have not been changed.".into());
             model
         }
         DependencyError::UnsupportedPath { reference, reason } => {
             let summary = if single {
-                format!(
-                    "Cannot resolve local path '{}' on this host.",
-                    display(reference)
-                )
+                Text::prose("Cannot resolve local path '")
+                    .then_literal(display(reference).to_string())
+                    .then_prose("' on this host.")
             } else {
-                "Cannot resolve this local path on this host.".into()
+                Text::prose("Cannot resolve this local path on this host.")
             };
             let mut model = Diagnostic::new(summary);
-            model.details.push(format!("Reason: {}.", display(reason)));
-            model.correction = Some("Supply an explicit native path without translating the stored reference. Literal home and environment-variable syntax is not expanded.".into());
+            model
+                .details
+                .field("Reason:", format!("{}.", display(reason)));
+            model.correction = Some(Text::prose(
+                "Supply an explicit path using this operating system's path syntax without translating the stored reference. Literal home and environment-variable syntax is not expanded.",
+            ));
             model
         }
         DependencyError::PublishedAdditionUnsupported { name, version } => {
             let summary = if single {
-                format!(
-                    "Adding published layer '{}@{}' is not supported yet.",
-                    display(name),
-                    display(version)
-                )
+                Text::prose("Adding published layer '")
+                    .then_literal(format!("{}@{}", display(name), display(version)))
+                    .then_prose("' is not supported yet.")
             } else {
-                "Adding published layers is not supported yet.".into()
+                Text::prose("Adding published layers is not supported yet.")
             };
             let mut model = Diagnostic::new(summary);
-            model.correction = Some(
-                "Supply an explicit local path instead. This command does not access a registry."
-                    .into(),
-            );
+            model.correction = Some(Text::prose(
+                "Supply an explicit local path instead. This command does not access a registry.",
+            ));
             model
         }
         DependencyError::NameConflict {
@@ -506,46 +592,52 @@ fn adapt(
                     .as_deref()
                     .zip(directory.as_deref())
                     .is_some_and(|(previous, incoming)| previous == incoming);
-            let mut model =
-                Diagnostic::new(format!("Layer name '{}' is already in use.", display(name)));
+            let mut model = Diagnostic::new(
+                Text::prose("Layer name '")
+                    .then_literal(display(name).to_string())
+                    .then_prose("' is already in use."),
+            );
             if single {
-                model.details.push(origin_label(origin, labels));
+                model.details.source(origin_label(origin, labels));
             }
-            model.details.push(format!(
-                "Conflicting source: {}",
-                origin_label(previous, labels)
-            ));
+            model.details.field(
+                "Conflicting source:",
+                origin_label(previous, labels).plain(),
+            );
             if same_existing_directory {
-                model
-                    .details
-                    .push("Both declarations refer to the same layer directory.".into());
+                model.details.push(Text::prose(
+                    "Both declarations refer to the same layer directory.",
+                ));
             } else {
                 if let Some(path) = previous_directory {
                     let label = match previous {
-                        SourceOrigin::Current => "Current layer path",
-                        SourceOrigin::Existing { .. } => "Existing source path",
-                        SourceOrigin::Argument { .. } => "Earlier source path",
+                        SourceOrigin::Current => "Current layer path:",
+                        SourceOrigin::Existing { .. } => "Existing source path:",
+                        SourceOrigin::Argument { .. } => "Earlier source path:",
                     };
-                    model
-                        .details
-                        .push(format!("{label}: {}", display(path.display())));
+                    model.details.field(
+                        label,
+                        PathContext::new(failure.directory.as_deref(), None)
+                            .path(path, PathRole::ResolvedIdentity),
+                    );
                 }
                 if let Some(path) = directory {
                     let label = if matches!(origin, SourceOrigin::Existing { .. }) {
-                        "Declared source path"
+                        "Declared source path:"
                     } else {
-                        "Requested source path"
+                        "Requested source path:"
                     };
-                    model
-                        .details
-                        .push(format!("{label}: {}", display(path.display())));
+                    model.details.field(
+                        label,
+                        PathContext::new(failure.directory.as_deref(), None)
+                            .path(path, PathRole::ResolvedIdentity),
+                    );
                 }
             }
-            model.details.push(
-                "Each direct dependency must have a unique name, different from the current layer."
-                    .into(),
-            );
-            model.correction = Some(match (origin, previous) {
+            model.details.push(Text::prose(
+                "Each direct dependency must have a unique name, different from the current layer.",
+            ));
+            model.correction = Some(Text::prose(match (origin, previous) {
                 (SourceOrigin::Existing { .. }, SourceOrigin::Existing { .. })
                     if same_existing_directory =>
                 {
@@ -563,25 +655,38 @@ fn adapt(
                 (SourceOrigin::Current, _) => {
                     "Correct the conflicting dependency declarations so each dependency has a unique name, different from the current layer; existing declarations are not replaced."
                 }
-            }.into());
+            }));
             model
         }
     };
     if single && needs_origin_context(error, origin, failure) {
-        model.details.insert(0, origin_label(origin, labels));
+        model.details.prepend_source(origin_label(origin, labels));
     }
     model
 }
 
 fn io_diagnostic(action: &str, path: &str, source: &io::Error, layer_manifest: bool) -> Diagnostic {
-    let mut model = Diagnostic::new(format!("Could not {} '{path}'.", display(action)));
-    model.details.push(format!("Cause: {}", display(source)));
-    model.correction = Some(match source.kind() {
-        io::ErrorKind::NotFound => "Check that the path and its parent directories exist, and correct the reference if it points to a missing location.",
-        io::ErrorKind::PermissionDenied => "Check access permissions for the path and its parent directories before retrying.",
-        io::ErrorKind::InvalidData if layer_manifest => "Check that the selected layer manifest is UTF-8 text and readable before retrying.",
+    // The action is an opaque library-provided clause, not reclassified prose.
+    let mut model = Diagnostic::new(
+        Text::prose("Could not ")
+            .then_literal(display(action).to_string())
+            .then_prose(" '")
+            .then_literal(path)
+            .then_prose("'."),
+    );
+    model.details.field("Cause:", display(source).to_string());
+    model.correction = Some(Text::prose(match source.kind() {
+        io::ErrorKind::NotFound => {
+            "Check that the path and its parent directories exist, and correct the reference if it points to a missing location."
+        }
+        io::ErrorKind::PermissionDenied => {
+            "Check access permissions for the path and its parent directories before retrying."
+        }
+        io::ErrorKind::InvalidData if layer_manifest => {
+            "Check that the selected layer manifest is UTF-8 text and readable before retrying."
+        }
         _ => "Check the reported path and operating-system cause before retrying.",
-    }.into());
+    }));
     model
 }
 
@@ -602,16 +707,24 @@ fn layer_manifest(
         LayerManifestError::Missing { directory } => {
             let path = directory_text(directory, origin);
             let summary = if !single {
-                "No layer manifest found.".into()
+                Text::prose("No layer manifest found.")
             } else if matches!(origin, SourceOrigin::Existing { .. }) {
-                format!("No layer manifest found for existing dependency '{path}'.")
+                Text::prose("No layer manifest found for existing dependency '")
+                    .then_literal(&path)
+                    .then_prose("'.")
             } else {
-                format!("No layer manifest found in '{path}'.")
+                Text::prose("No layer manifest found in '")
+                    .then_literal(&path)
+                    .then_prose("'.")
             };
             let mut model = Diagnostic::new(summary);
-            model.correction = Some(format!(
-                "Choose an existing layer directory, or run 'hydragen init'\nin '{path}' to initialise it as a layer."
-            ));
+            model.correction = Some(
+                Text::prose("Choose an existing layer directory, or run '")
+                    .then_literal("hydragen init")
+                    .then_prose("' in '")
+                    .then_literal(&path)
+                    .then_prose("' to initialise it as a layer."),
+            );
             model
         }
         LayerManifestError::Io {
@@ -628,14 +741,17 @@ fn layer_manifest(
             format,
             message,
         } => {
-            let mut model = Diagnostic::new(format!(
-                "Could not decode {format} layer manifest '{}'.",
-                selected_path(path, origin, failure)
-            ));
-            model.details.push(format!("Details: {}", display(message)));
-            model.correction = Some(format!(
-                "Correct the {format} syntax in the selected layer manifest. Lower-priority files and parent layers are not fallbacks."
-            ));
+            let mut model = Diagnostic::new(
+                Text::prose("Could not decode ")
+                    .then_literal(format.to_string())
+                    .then_prose(" layer manifest '")
+                    .then_literal(selected_path(path, origin, failure))
+                    .then_prose("'."),
+            );
+            model
+                .details
+                .field("Details:", display(message).to_string());
+            model.correction = Some(Text::prose("Correct the ").then_literal(format.to_string()).then_prose(" syntax in the selected layer manifest. Lower-priority files and parent layers are not fallbacks."));
             model
         }
         LayerManifestError::Metadata { path, source } => {
@@ -645,16 +761,19 @@ fn layer_manifest(
 }
 
 fn non_regular_layer_manifest(path: &str, current: bool) -> Diagnostic {
-    let mut model = Diagnostic::new(format!("Could not read layer manifest '{path}'."));
-    model.details.push(
-        if current {
-            "The selected current layer manifest is not a regular file."
-        } else {
-            "The selected path must be a regular file (or a symlink to one)."
-        }
-        .into(),
+    let mut model = Diagnostic::new(
+        Text::prose("Could not read layer manifest '")
+            .then_literal(path)
+            .then_prose("': the selected path is not a regular file."),
     );
-    model.correction = Some("Use a regular layer manifest file at the selected path. Lower-priority files and parent layers are not fallbacks.".into());
+    model.details.push(Text::prose(if current {
+        "The selected current layer manifest is not a regular file."
+    } else {
+        "The selected path must be a regular file (or a symlink to one)."
+    }));
+    model.correction = Some(Text::prose(
+        "Use a regular layer manifest file at the selected path. Lower-priority files and parent layers are not fallbacks.",
+    ));
     model
 }
 
@@ -665,6 +784,68 @@ mod tests {
     use hydragen::{LayerManifestCandidate, LayerManifestDiscovery, LayerManifestFormat};
     use std::path::PathBuf;
     use std::sync::Arc;
+
+    #[test]
+    fn missing_current_recovery_is_canonical_prose_with_an_atomic_command() {
+        let model = missing_current();
+        let canonical = model.body();
+        assert!(canonical.contains("or run 'hydragen init' in the directory"));
+        assert!(!canonical.contains("or run\n"));
+        let output = model.render_at_width(
+            Presentation {
+                decorated: false,
+                basic: false,
+            },
+            40,
+        );
+        assert!(output.contains("hydragen init"));
+        let tip = output
+            .split("\n\n")
+            .find(|block| block.starts_with("  Tip: "))
+            .unwrap();
+        assert!(tip.lines().count() > 1, "{output}");
+        assert!(
+            tip.lines().skip(1).all(|line| line.starts_with("       ")),
+            "{output}"
+        );
+        assert_eq!(model.body(), canonical);
+        assert_eq!(output.matches("No files were changed.").count(), 1);
+    }
+
+    #[test]
+    fn grouped_recovery_hangs_under_its_tip_and_preserves_source_path_spaces() {
+        let path = "../a source directory with spaces";
+        let errors = failure(vec![
+            (argument(0, path), missing()),
+            (argument(1, "../not-a-directory"), not_directory()),
+        ]);
+        let model = diagnostic(&errors, Path::new("/work/app"));
+        let canonical = model.body();
+        let output = model.render_at_width(
+            Presentation {
+                decorated: false,
+                basic: false,
+            },
+            40,
+        );
+        assert!(output.contains(&format!("Source '{path}'")), "{output}");
+        assert!(output.contains(&format!("'{path}'")), "{output}");
+        assert!(output.contains("hydragen init"), "{output}");
+        for tip in output
+            .split("\n\n")
+            .filter(|block| block.starts_with("    Tip: "))
+        {
+            assert!(tip.lines().count() > 1, "{output}");
+            assert!(
+                tip.lines()
+                    .skip(1)
+                    .all(|line| line.starts_with("         ")),
+                "{output}"
+            );
+        }
+        assert_eq!(output.matches("No files were changed.").count(), 1);
+        assert_eq!(model.body(), canonical);
+    }
 
     fn argument(index: usize, value: &str) -> SourceOrigin {
         SourceOrigin::Argument {
@@ -695,6 +876,19 @@ mod tests {
         diagnostic(&failure(vec![(origin, error)]), Path::new("/work/app")).body()
     }
 
+    // Rooted POSIX paths are not absolute on Windows. These fixtures exercise
+    // resolved identity paths, so give them a native absolute base on each host.
+    fn work_path(suffix: &str) -> PathBuf {
+        let root = if cfg!(windows) { "C:/work" } else { "/work" };
+        Path::new(root).join(suffix)
+    }
+
+    fn native_failure(errors: Vec<(SourceOrigin, DependencyError)>) -> AddFailure {
+        let mut result = failure(errors);
+        result.directory = Some(work_path("app"));
+        result
+    }
+
     fn missing() -> DependencyError {
         DependencyError::LayerManifest(Arc::new(LayerManifestError::Missing {
             directory: "/work/layer-b".into(),
@@ -722,16 +916,45 @@ mod tests {
         ] {
             assert!(!body.contains(filler), "{body}");
         }
-        let plain = model.render(Presentation {
-            decorated: false,
-            basic: false,
-        });
-        let styled = model.render(Presentation {
-            decorated: true,
-            basic: false,
-        });
-        assert_eq!(console::strip_ansi_codes(&styled), format!("✕ {plain}"));
-        assert!(styled.lines().skip(1).all(|line| !line.contains('\x1b')));
+        let plain = model.render_at_width(
+            Presentation {
+                decorated: false,
+                basic: false,
+            },
+            100,
+        );
+        let styled = model.render_at_width(
+            Presentation {
+                decorated: true,
+                basic: false,
+            },
+            100,
+        );
+        let unstyled = console::strip_ansi_codes(&styled);
+        assert!(plain.starts_with("Error: "));
+        assert!(unstyled.starts_with("✕ Error: "));
+        for (output, prefix) in [
+            (plain.as_str(), "Error: "),
+            (unstyled.as_ref(), "✕ Error: "),
+        ] {
+            let headline = output
+                .split_once("\n\n")
+                .map_or(output.trim_end(), |(headline, _)| headline);
+            let continuation = format!("\n{}", " ".repeat(console::measure_text_width(prefix)));
+            assert_eq!(
+                headline
+                    .strip_prefix(prefix)
+                    .unwrap()
+                    .replace(&continuation, " "),
+                model.summary.to_string()
+            );
+        }
+        // The icon affects headline wrapping, not the supporting layout budget.
+        assert_eq!(
+            unstyled.split_once("\n\n").map(|(_, body)| body),
+            plain.split_once("\n\n").map(|(_, body)| body)
+        );
+        crate::diagnostic_body::assert_neutral_supporting(&styled);
         assert!(
             plain.chars().all(|ch| !ch.is_control() || ch == '\n'),
             "{plain:?}"
@@ -753,14 +976,18 @@ mod tests {
         let failure = failure(vec![(argument(0, "."), error())]);
         let model = diagnostic(&failure, Path::new("/work/app/nested"));
         assert_family(&model);
-        assert!(model.body().contains("Paths are relative to '/work/app'."));
+        assert!(
+            model
+                .body()
+                .contains("Paths are relative to layer root '/work/app'.")
+        );
     }
 
     #[test]
     fn cycle_chain_disambiguates_equal_names_with_paths() {
         use hydragen::dependencies::CycleLayer;
         let model = diagnostic(
-            &failure(vec![(
+            &native_failure(vec![(
                 argument(0, "../b"),
                 DependencyError::LocalCycle {
                     source: "shared".into(),
@@ -768,31 +995,31 @@ mod tests {
                     chain: vec![
                         CycleLayer {
                             name: "app".into(),
-                            directory: "/work/app".into(),
+                            directory: work_path("app"),
                         },
                         CycleLayer {
                             name: "shared".into(),
-                            directory: "/work/b".into(),
+                            directory: work_path("b"),
                         },
                         CycleLayer {
                             name: "shared".into(),
-                            directory: "/work/c".into(),
+                            directory: work_path("c"),
                         },
                         CycleLayer {
                             name: "app".into(),
-                            directory: "/work/app".into(),
+                            directory: work_path("app"),
                         },
                     ],
                 },
             )]),
-            Path::new("/work/app"),
+            &work_path("app"),
         );
         assert_family(&model);
-        assert!(
-            model
-                .body()
-                .contains("Cycle: app -> shared (/work/b) -> shared (/work/c) -> app")
-        );
+        assert!(model.body().contains(&format!(
+            "Cycle: app -> shared ({}) -> shared ({}) -> app",
+            Path::new("..").join("b").display(),
+            Path::new("..").join("c").display()
+        )));
     }
 
     #[test]
@@ -802,7 +1029,7 @@ mod tests {
             source: "b".into(),
             destination: "app".into(),
             edge: Some(Box::new(LocalEdge {
-                directory: "/work/c".into(),
+                directory: work_path("c"),
                 reference: "../d".into(),
                 index: 2,
                 target: Some("/work/d".into()),
@@ -816,7 +1043,7 @@ mod tests {
                 },
             ))),
         };
-        let mut failure = failure(vec![(argument(0, "../b"), error)]);
+        let mut failure = native_failure(vec![(argument(0, "../b"), error)]);
         failure.discoveries.push(LayerManifestDiscovery {
             directory: "/work/d".into(),
             candidates: vec![LayerManifestCandidate {
@@ -824,13 +1051,133 @@ mod tests {
                 format: LayerManifestFormat::Json,
             }],
         });
-        let model = diagnostic(&failure, Path::new("/work/app"));
+        let model = diagnostic(&failure, &work_path("app"));
         assert_family(&model);
         let text = model.body();
         assert!(text.contains("Source '../b'"));
-        assert!(text.contains("Dependency 3 '../d' declared in '/work/c'."));
+        assert!(text.contains(&format!(
+            "Dependency 3: '../d' declared in '{}'.",
+            Path::new("..").join("c").display()
+        )));
         assert!(text.contains("'/work/d/layer.json'"));
         assert!(!text.contains("../b/layer.json"));
+    }
+
+    #[test]
+    fn graph_literals_keep_arrow_syntax_and_escape_once_at_narrow_widths() {
+        use hydragen::dependencies::CycleLayer;
+        let name = "shared layer\x1b[2J\n";
+        let model = diagnostic(
+            &failure(vec![(
+                argument(0, "../shared layer"),
+                DependencyError::LocalCycle {
+                    source: name.into(),
+                    destination: "app".into(),
+                    chain: vec![
+                        CycleLayer {
+                            name: "app".into(),
+                            directory: "/work/app".into(),
+                        },
+                        CycleLayer {
+                            name: name.into(),
+                            directory: "/work/shared layer".into(),
+                        },
+                        CycleLayer {
+                            name: "app".into(),
+                            directory: "/work/app".into(),
+                        },
+                    ],
+                },
+            )]),
+            Path::new("/work/app"),
+        );
+        assert_family(&model);
+        let canonical = model.body();
+        assert!(canonical.contains(r"Cycle: app -> shared layer\x1b[2J\n -> app"));
+        for decorated in [false, true] {
+            let output = model.render_at_width(
+                Presentation {
+                    decorated,
+                    basic: false,
+                },
+                40,
+            );
+            let plain = console::strip_ansi_codes(&output);
+            assert!(plain.contains(r"shared layer\x1b[2J\n"), "{plain}");
+            assert!(!plain.contains(r"shared layer\\x1b"));
+            assert!(plain.contains("->"));
+            assert!(!plain.contains(", and "));
+            crate::diagnostic_body::assert_neutral_supporting(&output);
+        }
+        assert_eq!(model.body(), canonical);
+    }
+
+    #[test]
+    fn graph_budget_is_incomplete_not_a_cycle_and_uses_structured_prose() {
+        let model = diagnostic(
+            &failure(vec![(
+                argument(0, "../shared"),
+                DependencyError::LocalCheckIncomplete {
+                    source: "shared".into(),
+                    destination: "app".into(),
+                    edge: None,
+                    cause: Box::new(DependencyError::GraphBudget {
+                        resource: "local directory visits",
+                        limit: 4096,
+                    }),
+                },
+            )]),
+            Path::new("/work/app"),
+        );
+        assert_family(&model);
+        let body = model.body();
+        assert!(body.starts_with("Could not complete the local dependency check for adding shared to app: The local dependency check reached its local directory visits work budget (4096)."));
+        assert!(!body.contains("Cycle:"));
+        assert!(body.contains("This limit does not prove a circular dependency."));
+        for width in [40, 80] {
+            let output = model.render_at_width(
+                Presentation {
+                    decorated: false,
+                    basic: false,
+                },
+                width,
+            );
+            assert!(output.contains("local directory visits"));
+            assert_eq!(output.matches("No files were changed.").count(), 1);
+        }
+    }
+
+    #[test]
+    fn incomplete_graph_compatibility_setup_keeps_child_cause_and_internal_recovery() {
+        let model = diagnostic(
+            &failure(vec![(
+                argument(0, "../outer"),
+                DependencyError::LocalCheckIncomplete {
+                    source: "outer".into(),
+                    destination: "app".into(),
+                    edge: None,
+                    cause: Box::new(DependencyError::LayerManifest(Arc::new(
+                        LayerManifestError::Compatibility {
+                            path: "/work/deep source/layer.toml".into(),
+                            name: None,
+                            source: hydragen::compatibility::Error::Schema(schema::Error::Setup {
+                                message: "setup unavailable\x1b[2J\n".into(),
+                                detail: None,
+                            }),
+                        },
+                    ))),
+                },
+            )]),
+            Path::new("/work/app"),
+        );
+        assert_family(&model);
+        let body = model.body();
+        assert!(body.starts_with("Could not complete the local dependency check for adding outer to app: Internal layer manifest schema error."));
+        assert!(body.contains("Layer manifest: '/work/deep source/layer.toml'"));
+        assert!(body.contains(r"setup unavailable\x1b[2J\n"));
+        assert!(body.contains("changing valid input will not resolve it"));
+        assert!(!body.contains("../outer/layer.toml"));
+        assert!(!body.contains("Cycle:"));
     }
 
     #[test]
@@ -861,33 +1208,39 @@ mod tests {
         ]);
         let model = diagnostic(&errors, Path::new("/work/app"));
         assert_family(&model);
-        assert_eq!(model.summary, "Dependency checks failed (2 errors).");
-        assert_eq!(model.groups[0].label, r"Source 'C:\layer'");
         assert_eq!(
-            model.groups[0].summary,
+            model.summary.to_string(),
+            "Dependency checks failed (2 errors)."
+        );
+        assert_eq!(model.groups[0].label.plain(), r"Source 'C:\layer'");
+        assert_eq!(
+            model.groups[0].summary.to_string(),
             "Cannot resolve this local path on this host."
         );
         assert!(
             model.groups[0]
                 .details
+                .plain_blocks()
                 .iter()
                 .any(|detail| detail.contains("not native here"))
         );
         assert!(
             model.groups[0]
                 .correction
-                .as_deref()
+                .as_ref()
                 .unwrap()
-                .contains("explicit native path")
+                .to_string()
+                .contains("using this operating system's path syntax")
         );
         assert!(
             model.groups[0]
                 .correction
-                .as_deref()
+                .as_ref()
                 .unwrap()
+                .to_string()
                 .contains("not expanded")
         );
-        assert_eq!(model.groups[1].label, "Source '../missing'");
+        assert_eq!(model.groups[1].label.plain(), "Source '../missing'");
         assert_eq!(model.body().matches("No files were changed.").count(), 1);
     }
 
@@ -906,12 +1259,15 @@ mod tests {
         ]);
         let model = diagnostic(&errors, Path::new("/work/app"));
         assert_family(&model);
-        assert_eq!(model.summary, "Dependency checks failed (6 errors).");
+        assert_eq!(
+            model.summary.to_string(),
+            "Dependency checks failed (6 errors)."
+        );
         assert_eq!(
             model
                 .groups
                 .iter()
-                .map(|group| group.label.as_str())
+                .map(|group| group.label.plain())
                 .collect::<Vec<_>>(),
             [
                 "Current layer",
@@ -928,7 +1284,7 @@ mod tests {
         });
         assert!(
             text.contains(
-                "\n  Source '../same' (argument 1)\n    No layer manifest found.\n    Tip:"
+                "\n  Source '../same' (argument 1)\n    No layer manifest found.\n\n    Tip:"
             ),
             "{text}"
         );
@@ -943,8 +1299,11 @@ mod tests {
             (argument(9, "../same"), missing()),
         ]);
         let model = diagnostic(&errors, Path::new("/work/app"));
-        assert_eq!(model.groups[0].label, "Existing dependency '../same'");
-        assert_eq!(model.groups[1].label, "Source '../same'");
+        assert_eq!(
+            model.groups[0].label.plain(),
+            "Existing dependency '../same'"
+        );
+        assert_eq!(model.groups[1].label.plain(), "Source '../same'");
         assert_family(&model);
     }
 
@@ -983,8 +1342,14 @@ mod tests {
             (argument(1, r"../raw\npath"), missing()),
         ]);
         let model = diagnostic(&errors, Path::new("/work/app"));
-        assert_eq!(model.groups[0].label, r"Source '../raw\npath' (argument 1)");
-        assert_eq!(model.groups[1].label, r"Source '../raw\npath' (argument 2)");
+        assert_eq!(
+            model.groups[0].label.plain(),
+            r"Source '../raw\npath' (argument 1)"
+        );
+        assert_eq!(
+            model.groups[1].label.plain(),
+            r"Source '../raw\npath' (argument 2)"
+        );
         assert_family(&model);
     }
 
@@ -1004,7 +1369,7 @@ mod tests {
                 // Path's lexical equality recognises a trailing '.', without any
                 // filesystem work. Unknown aliases remain conservatively explicit.
                 assert_eq!(
-                    text.contains("Paths are relative to '/work/app'."),
+                    text.contains("Paths are relative to layer root '/work/app'."),
                     Path::new(invocation) != Path::new("/work/app"),
                     "{text}"
                 );
@@ -1058,11 +1423,11 @@ mod tests {
                 Some(PathBuf::from("/work/stored")),
                 true,
             ),
-            (existing(0, "shared@1.2.3"), None, false),
+            (existing(0, "shared@1.2.3"), None, true),
             (
                 SourceOrigin::Current,
                 Some(PathBuf::from("/work/app")),
-                false,
+                true,
             ),
         ] {
             let errors = failure(vec![(
@@ -1083,7 +1448,7 @@ mod tests {
             )]);
             let text = diagnostic(&errors, Path::new("/work/app/nested")).body();
             assert_eq!(
-                text.contains("Paths are relative to '/work/app'."),
+                text.contains("Paths are relative to layer root '/work/app'."),
                 needed,
                 "{text}"
             );
@@ -1098,7 +1463,10 @@ mod tests {
         let model = diagnostic(&errors, Path::new("/different-invocation"));
         assert_family(&model);
         let text = model.body();
-        assert!(text.contains(&format!("Paths are relative to '{}'.", display(raw))));
+        assert!(text.contains(&format!(
+            "Paths are relative to layer root '{}'.",
+            display(raw)
+        )));
         assert!(!text.contains('\u{202e}'));
         errors.directory = None;
         let text = diagnostic(&errors, Path::new("/different-invocation")).body();
@@ -1265,7 +1633,12 @@ mod tests {
             assert_family(&model);
             assert!(model.body().contains("not a directory"));
             if current {
-                assert!(model.summary.starts_with("Current layer directory"));
+                assert!(
+                    model
+                        .summary
+                        .to_string()
+                        .starts_with("Current layer directory")
+                );
                 assert!(model.body().contains("or a directory below it"));
             } else {
                 assert!(model.body().contains("not a file"));
@@ -1330,7 +1703,7 @@ mod tests {
         let model = diagnostic(&failure, &app);
         assert_family(&model);
         let text = model.body();
-        assert!(text.contains(&format!("'{}'", display(selected.display()))));
+        assert!(text.contains("'layer.yaml'"));
         assert!(text.contains("The selected current layer manifest is not a regular file."));
         assert!(!text.contains("symlink"));
         assert!(text.contains("Lower-priority files and parent layers are not fallbacks."));
@@ -1357,7 +1730,7 @@ mod tests {
         );
         assert!(unsupported.starts_with(r"Cannot resolve local path 'C:\layer' on this host."));
         assert!(unsupported.contains("Windows drive or backslash paths are not native here"));
-        assert!(unsupported.contains("explicit native path"));
+        assert!(unsupported.contains("using this operating system's path syntax"));
         assert!(unsupported.contains("not expanded"));
         let published = body(
             argument(0, "@scope/layer@1.2.3-beta+build"),
@@ -1460,12 +1833,16 @@ mod tests {
             let model = diagnostic(&errors, Path::new("/work/app/nested"));
             assert_family(&model);
             assert_eq!(
-                model.groups[0].label,
+                model.groups[0].label.plain(),
                 format!("Existing dependency '{escaped}'")
             );
-            assert_eq!(model.groups[1].label, format!("Source '{escaped}'"));
+            assert_eq!(model.groups[1].label.plain(), format!("Source '{escaped}'"));
             assert_eq!(
-                model.groups[0].correction.as_deref(),
+                model.groups[0]
+                    .correction
+                    .as_ref()
+                    .map(ToString::to_string)
+                    .as_deref(),
                 Some(DECLARED_REFERENCE_CORRECTION)
             );
             assert!(
@@ -1473,6 +1850,7 @@ mod tests {
                     .correction
                     .as_ref()
                     .unwrap()
+                    .to_string()
                     .contains("published additions are not supported yet")
             );
             for internal in ["oneOf", "schemas listed", "Schema rule:"] {
@@ -1554,7 +1932,16 @@ mod tests {
                 argument(0, "input"),
                 DependencyError::Schema(schema::Error::Content(Box::new(violation.clone()))),
             );
-            assert!(text.contains(&violation.to_string()));
+            assert!(text.contains(&format!(
+                "Field: {}\nConstraint: ({}): {}",
+                display(if violation.instance_path.is_empty() {
+                    "<root>"
+                } else {
+                    &violation.instance_path
+                }),
+                display(&violation.keyword),
+                display(&violation.message)
+            )));
             assert!(text.contains(&violation.schema_path));
             assert!(!text.contains("Use an explicit"));
         }
@@ -1592,7 +1979,12 @@ mod tests {
                     assert!(!text.contains(wrong), "{text}");
                 }
                 if let Some(detail) = &detail {
-                    assert!(text.contains(&detail.to_string()));
+                    assert!(text.contains(&format!(
+                        "Field: {}\nConstraint: ({}): {}",
+                        display(&detail.instance_path),
+                        display(&detail.keyword),
+                        display(&detail.message)
+                    )));
                     assert!(text.contains(&detail.schema_path));
                 }
             }
@@ -1616,7 +2008,11 @@ mod tests {
             }),
         );
         assert!(text.starts_with("Internal layer manifest schema error."));
-        assert!(text.contains(&detail.to_string()));
+        assert!(text.contains(&format!(
+            "Field: <root>\nConstraint: ({}): {}",
+            display(&detail.keyword),
+            display(&detail.message)
+        )));
         assert!(text.contains("Schema rule: '/$defs/reference/oneOf'"));
         assert!(text.contains("Report this internal error"));
         assert!(!text.contains("Use an explicit"));
@@ -1766,7 +2162,15 @@ mod tests {
                         let text = body(origin, DependencyError::LayerManifest(Arc::clone(&error)));
                         assert!(text.contains(&format!("'{}'", display(path.display()))));
                         if let Some(violation) = &author_violation {
-                            assert!(text.contains(&violation.to_string()), "{text}");
+                            assert!(
+                                text.contains(&format!(
+                                    "Field: {}\nConstraint: ({}): {}",
+                                    display(&violation.instance_path),
+                                    display(&violation.keyword),
+                                    display(&violation.message)
+                                )),
+                                "{text}"
+                            );
                             assert!(
                                 text.contains(&format!("Schema rule: '{}'", violation.schema_path)),
                                 "{text}"
@@ -1808,17 +2212,17 @@ mod tests {
                 (argument(3, "../incoming"), "Requested source path"),
                 (existing(3, "../incoming"), "Declared source path"),
             ] {
-                for previous_directory in [None, Some(PathBuf::from("/work/previous/source"))] {
-                    let errors = failure(vec![(
+                for previous_directory in [None, Some(work_path("previous/source"))] {
+                    let errors = native_failure(vec![(
                         origin.clone(),
                         DependencyError::NameConflict {
                             name: "@example/shared-config".into(),
                             previous: previous.clone(),
                             previous_directory: previous_directory.clone(),
-                            directory: Some("/work/requested/source".into()),
+                            directory: Some(work_path("requested/source")),
                         },
                     )]);
-                    let model = diagnostic(&errors, Path::new("/work/app/nested"));
+                    let model = diagnostic(&errors, &work_path("app/nested"));
                     assert_family(&model);
                     let text = model.body();
                     assert!(
@@ -1828,14 +2232,20 @@ mod tests {
                     );
                     assert!(text.contains(&format!(
                         "Conflicting source: {}",
-                        origin_label(&previous, &ambiguous_labels(&errors))
+                        origin_label(&previous, &ambiguous_labels(&errors)).plain()
                     )));
-                    if let Some(path) = previous_directory {
-                        assert!(text.contains(&format!("{previous_label}: {}", path.display())));
+                    if previous_directory.is_some() {
+                        assert!(text.contains(&format!(
+                            "{previous_label}: {}",
+                            Path::new("..").join("previous").join("source").display()
+                        )));
                     } else {
                         assert!(!text.contains(previous_label));
                     }
-                    assert!(text.contains(&format!("{incoming_label}: /work/requested/source")));
+                    assert!(text.contains(&format!(
+                        "{incoming_label}: {}",
+                        Path::new("..").join("requested").join("source").display()
+                    )));
                     assert!(text.contains("unique name, different from the current layer"));
                     assert!(text.contains("existing declarations are not replaced"));
                     assert!(!text.contains("hydragen upgrade"));
@@ -1981,9 +2391,7 @@ mod tests {
             assert_family(&model);
             let text = model.body();
             assert!(text.starts_with(expected), "{text}");
-            assert!(
-                text.contains(&display(selected.canonicalize().unwrap().display()).to_string())
-            );
+            assert!(text.contains("'layer.yaml'"));
             assert!(!text.contains("Dependency checks failed"));
             assert!(!text.contains("Source '../unused'"));
             assert!(!text.contains("hydragen init"));
@@ -2011,7 +2419,7 @@ mod tests {
             text.starts_with("Invalid dependency reference in layer manifest '"),
             "{text}"
         );
-        assert!(text.contains(&display(path.canonicalize().unwrap().display()).to_string()));
+        assert!(text.contains("'layer.yaml'"));
         assert!(text.contains("Field: /dependencies/0"));
         assert!(text.contains("./ or ../"));
         assert!(text.contains("absolute path"));
@@ -2090,10 +2498,22 @@ mod tests {
                 })),
             );
             assert!(
-                text.starts_with("Invalid layer manifest '/work/app/layer.yaml'."),
+                text.starts_with("Invalid layer manifest 'layer.yaml'."),
                 "{field} {value}: {text}"
             );
-            assert!(text.contains(&violation.to_string()), "{text}");
+            assert!(
+                text.contains(&format!(
+                    "Field: {}\nConstraint: ({}): {}",
+                    display(if violation.instance_path.is_empty() {
+                        "<root>"
+                    } else {
+                        &violation.instance_path
+                    }),
+                    display(&violation.keyword),
+                    display(&violation.message)
+                )),
+                "{text}"
+            );
             assert!(text.contains(&format!("Schema rule: '{}'", violation.schema_path)));
             assert!(!text.contains(DECLARED_REFERENCE_CORRECTION));
         }
@@ -2108,8 +2528,13 @@ mod tests {
             })),
         );
         assert!(text.starts_with("Internal layer manifest schema error."));
-        assert!(text.contains("Layer manifest: '/work/app/layer.yaml'"));
-        assert!(text.contains(&known.to_string()));
+        assert!(text.contains("Layer manifest: 'layer.yaml'"));
+        assert!(text.contains(&format!(
+            "Field: {}\nConstraint: ({}): {}",
+            display(&known.instance_path),
+            display(&known.keyword),
+            display(&known.message)
+        )));
         assert!(text.contains("Schema rule: '/$defs/reference/oneOf'"));
         assert!(text.contains("schema setup detail"));
         assert!(text.contains("Report this internal error"));
@@ -2147,7 +2572,7 @@ mod tests {
             "Invalid dependency reference in layer manifest '{}'.",
             Path::new("../alias/./dependency").join("layer.yaml").display()
         )));
-        assert!(text.contains("Paths are relative to '/work/app'."));
+        assert!(text.contains("Paths are relative to layer root '/work/app'."));
         assert!(text.contains("Field: /dependencies/12"));
         assert!(text.contains(DECLARED_REFERENCE_CORRECTION));
         assert!(!text.contains("opaque value"));
@@ -2157,7 +2582,7 @@ mod tests {
     #[test]
     fn duplicate_existing_declarations_recommend_removing_the_redundant_declaration() {
         use std::fs;
-        for second in ["../dep", "../dep/."] {
+        for second in ["../dep/./", "../dep/."] {
             let root = tempfile::tempdir().unwrap();
             let app = root.path().join("app");
             let dep = root.path().join("dep");
@@ -2195,17 +2620,8 @@ mod tests {
             assert!(!text.contains("Existing source path:"));
             assert!(!text.contains("Declared source path:"));
             assert!(!text.contains(&display(identity.display()).to_string()));
-            if second == "../dep" {
-                assert!(text.contains("Existing dependency '../dep' (declaration 2)"));
-                assert!(
-                    text.contains(
-                        "Conflicting source: Existing dependency '../dep' (declaration 1)"
-                    )
-                );
-            } else {
-                assert!(text.contains("Existing dependency '../dep/.'"));
-                assert!(!text.contains("(declaration"));
-            }
+            assert!(text.contains(&format!("Existing dependency '{second}'")));
+            assert!(!text.contains("(declaration"));
             assert_eq!(
                 fs::read_to_string(app.join("layer.yaml")).unwrap(),
                 original
@@ -2229,7 +2645,8 @@ mod tests {
             )
             .unwrap();
         }
-        let original = "name: app\nhydragen: '=0.1.0'\ndependencies: [../dep, ../dep, ../other]\n";
+        let original =
+            "name: app\nhydragen: '=0.1.0'\ndependencies: [../dep, ../dep/., ../other]\n";
         fs::write(app.join("layer.yaml"), original).unwrap();
         let errors =
             hydragen::dependencies::prepare_add(&app, &["../third".into(), "../missing".into()])
@@ -2261,15 +2678,18 @@ mod tests {
         }
         let model = diagnostic(&errors, &app);
         assert_family(&model);
-        assert_eq!(model.summary, "Dependency checks failed (4 errors).");
+        assert_eq!(
+            model.summary.to_string(),
+            "Dependency checks failed (4 errors)."
+        );
         assert_eq!(
             model
                 .groups
                 .iter()
-                .map(|group| group.label.as_str())
+                .map(|group| group.label.plain())
                 .collect::<Vec<_>>(),
             [
-                "Existing dependency '../dep' (declaration 2)",
+                "Existing dependency '../dep/.'",
                 "Existing dependency '../other'",
                 "Source '../third'",
                 "Source '../missing'",
@@ -2280,6 +2700,7 @@ mod tests {
                 .correction
                 .as_ref()
                 .unwrap()
+                .to_string()
                 .starts_with("Remove the redundant existing dependency declaration")
         );
         assert!(
@@ -2287,6 +2708,7 @@ mod tests {
                 .correction
                 .as_ref()
                 .unwrap()
+                .to_string()
                 .starts_with("Remove or correct the conflicting existing dependency declarations")
         );
         assert!(
@@ -2294,6 +2716,7 @@ mod tests {
                 .correction
                 .as_ref()
                 .unwrap()
+                .to_string()
                 .starts_with("Choose a source with a different layer name")
         );
         let text = model.body();
@@ -2336,7 +2759,7 @@ mod tests {
                 assert_family(&model);
                 let text = model.body();
                 assert!(
-                    text.contains("Remove this self-dependency from the current layer manifest.")
+                    text.contains("Remove this self-dependency from dependencies in 'layer.yaml'.")
                 );
                 assert!(text.contains("Existing dependency '.'"));
                 assert!(!text.contains("Conflicting source:"));
@@ -2353,10 +2776,7 @@ mod tests {
             assert!(text.contains("Tip: Remove or correct the existing dependency declaration that uses the current layer's reserved name"), "{text}");
             assert!(text.contains(&format!("Existing dependency '{reference}'")));
             assert!(text.contains("Conflicting source: Current layer"));
-            assert!(text.contains(&format!(
-                "Current layer path: {}",
-                display(root.path().canonicalize().unwrap().display())
-            )));
+            assert!(text.contains("Current layer path: ."));
             assert!(!text.contains("Choose a source"));
             assert!(!text.contains("redundant existing dependency declaration"));
             assert_eq!(fs::read_to_string(&path).unwrap(), original);
@@ -2367,24 +2787,34 @@ mod tests {
     fn missing_identity_evidence_does_not_claim_an_existing_declaration_is_redundant() {
         for (previous_directory, directory) in [
             (None, None),
-            (Some(PathBuf::from("/work/same")), None),
-            (None, Some(PathBuf::from("/work/same"))),
+            (Some(work_path("same")), None),
+            (None, Some(work_path("same"))),
         ] {
-            let previous_path = previous_directory
-                .as_ref()
-                .map(|path| format!("Existing source path: {}", display(path.display())));
-            let incoming_path = directory
-                .as_ref()
-                .map(|path| format!("Declared source path: {}", display(path.display())));
-            let text = body(
-                existing(1, "shared@1.2.3"),
-                DependencyError::NameConflict {
-                    name: "shared".into(),
-                    previous: existing(0, "shared@1.2.3"),
-                    previous_directory,
-                    directory,
-                },
-            );
+            let previous_path = previous_directory.as_ref().map(|_| {
+                format!(
+                    "Existing source path: {}",
+                    Path::new("..").join("same").display()
+                )
+            });
+            let incoming_path = directory.as_ref().map(|_| {
+                format!(
+                    "Declared source path: {}",
+                    Path::new("..").join("same").display()
+                )
+            });
+            let text = diagnostic(
+                &native_failure(vec![(
+                    existing(1, "shared@1.2.3"),
+                    DependencyError::NameConflict {
+                        name: "shared".into(),
+                        previous: existing(0, "shared@1.2.3"),
+                        previous_directory,
+                        directory,
+                    },
+                )]),
+                &work_path("app"),
+            )
+            .body();
             assert!(
                 text.contains("Remove or correct the conflicting existing dependency declarations")
             );
@@ -2412,22 +2842,29 @@ mod tests {
     fn different_typed_directory_identities_keep_both_paths_even_when_their_escaped_text_collides()
     {
         for (previous, incoming) in [
-            (PathBuf::from("/work/first"), PathBuf::from("/work/second")),
-            (
-                PathBuf::from("/work/raw\npath"),
-                PathBuf::from(r"/work/raw\npath"),
-            ),
+            (work_path("first"), work_path("second")),
+            (work_path("raw\npath"), work_path(r"raw\npath")),
         ] {
             assert_ne!(previous, incoming);
-            let previous_text = display(previous.display()).to_string();
-            let incoming_text = display(incoming.display()).to_string();
+            let previous_text = display(
+                Path::new("..")
+                    .join(previous.strip_prefix(work_path("")).unwrap())
+                    .display(),
+            )
+            .to_string();
+            let incoming_text = display(
+                Path::new("..")
+                    .join(incoming.strip_prefix(work_path("")).unwrap())
+                    .display(),
+            )
+            .to_string();
             if previous_text.contains(r"\n") {
                 assert_eq!(
                     previous_text, incoming_text,
                     "exercise a visible escaping collision"
                 );
             }
-            let errors = failure(vec![(
+            let errors = native_failure(vec![(
                 existing(1, "../incoming"),
                 DependencyError::NameConflict {
                     name: "shared".into(),
@@ -2436,7 +2873,7 @@ mod tests {
                     directory: Some(incoming),
                 },
             )]);
-            let model = diagnostic(&errors, Path::new("/work/app"));
+            let model = diagnostic(&errors, &work_path("app"));
             assert_family(&model);
             let text = model.body();
             assert!(text.contains(&format!("Existing source path: {previous_text}")));
@@ -2473,18 +2910,23 @@ mod tests {
                 "Requested source path",
             ),
         ] {
-            let text = body(
-                origin,
-                DependencyError::NameConflict {
-                    name: "shared".into(),
-                    previous,
-                    previous_directory: Some("/work/same".into()),
-                    directory: Some("/work/same".into()),
-                },
-            );
-            assert!(text.contains(&format!("{previous_label}: /work/same")));
-            assert!(text.contains(&format!("{incoming_label}: /work/same")));
-            assert_eq!(text.matches("/work/same").count(), 2);
+            let text = diagnostic(
+                &native_failure(vec![(
+                    origin,
+                    DependencyError::NameConflict {
+                        name: "shared".into(),
+                        previous,
+                        previous_directory: Some(work_path("same")),
+                        directory: Some(work_path("same")),
+                    },
+                )]),
+                &work_path("app"),
+            )
+            .body();
+            let relative = Path::new("..").join("same").display().to_string();
+            assert!(text.contains(&format!("{previous_label}: {relative}")));
+            assert!(text.contains(&format!("{incoming_label}: {relative}")));
+            assert_eq!(text.matches(&relative).count(), 2);
             assert!(!text.contains("Both declarations refer to the same layer directory."));
             assert!(!text.contains("redundant existing dependency declaration"));
         }
@@ -2530,7 +2972,17 @@ mod tests {
         let errors =
             hydragen::dependencies::prepare_add(&linked, &["../dependency".into()]).unwrap_err();
         let text = diagnostic(&errors, &linked).body();
-        assert!(text.contains(&display(linked.join("layer.yaml").display()).to_string()));
+        assert!(text.contains("Cannot edit symlinked current layer manifest 'layer.yaml'."));
+        assert_eq!(
+            errors.directory.as_deref(),
+            Some(linked.canonicalize().unwrap().as_path())
+        );
+        assert!(
+            fs::symlink_metadata(linked.join("layer.yaml"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
         assert!(text.contains("Use a regular layer manifest file instead"));
         assert_eq!(
             fs::read_to_string(app.join("layer.yaml")).unwrap(),

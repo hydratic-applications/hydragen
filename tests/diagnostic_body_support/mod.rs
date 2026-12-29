@@ -10,6 +10,31 @@ pub fn assert_warning(text: &str) -> Vec<Vec<&str>> {
     assert_status(text, "▲ ", "Warning: ")
 }
 
+/// Opt-in check for a known authored labelled row occupying its own block.
+/// Opaque parser/I/O fields and native usage are deliberately not reinterpreted.
+#[allow(dead_code)]
+pub fn assert_hanging_block(text: &str, label: &str) {
+    let block = text
+        .split("\n\n")
+        .find(|block| {
+            block.lines().next().is_some_and(|line| {
+                line.trim_start().starts_with(&format!("{label} ")) || line.trim_start() == label
+            })
+        })
+        .unwrap_or_else(|| panic!("missing known labelled block {label:?}: {text:?}"));
+    let mut lines = block.lines();
+    let first = lines.next().unwrap();
+    let base = first.len() - first.trim_start().len();
+    let column = base + console::measure_text_width(label) + 1;
+    for continuation in lines {
+        let indent = continuation.len() - continuation.trim_start().len();
+        assert_eq!(
+            indent, column,
+            "labelled prose must hang beneath its value: {continuation:?}"
+        );
+    }
+}
+
 fn assert_status<'a>(text: &'a str, icon: &str, label: &str) -> Vec<Vec<&'a str>> {
     let text = text.strip_prefix('\n').unwrap_or(text);
     assert!(!text.starts_with('\n'), "repeated invocation gap: {text:?}");
@@ -26,12 +51,17 @@ fn assert_status<'a>(text: &'a str, icon: &str, label: &str) -> Vec<Vec<&'a str>
     let summary = headline
         .strip_prefix(label)
         .expect("one compact status headline");
+    let headline_end = lines
+        .iter()
+        .position(|line| line.is_empty())
+        .unwrap_or(lines.len());
+    let final_summary_line = lines[headline_end - 1].trim_end();
     assert!(
         summary.chars().next().is_some_and(char::is_uppercase) || summary.starts_with('\''),
         "sentence-case summary: {text:?}"
     );
     assert!(
-        summary.ends_with('.') && !summary.ends_with(".."),
+        final_summary_line.ends_with('.') && !final_summary_line.ends_with(".."),
         "summary punctuation: {text:?}"
     );
     assert_eq!(
@@ -44,7 +74,7 @@ fn assert_status<'a>(text: &'a str, icon: &str, label: &str) -> Vec<Vec<&'a str>
     );
     let mut blocks = vec![vec![lines[0]]];
     let mut after_blank = false;
-    for line in &lines[1..] {
+    for (index, line) in lines.iter().enumerate().skip(1) {
         if line.is_empty() {
             assert!(!after_blank, "more than one blank line: {text:?}");
             after_blank = true;
@@ -54,6 +84,14 @@ fn assert_status<'a>(text: &'a str, icon: &str, label: &str) -> Vec<Vec<&'a str>
             !line.chars().all(char::is_whitespace),
             "separator must be literally empty: {text:?}"
         );
+        if index < headline_end {
+            let prefix_width =
+                console::measure_text_width(lines[0]) - console::measure_text_width(summary);
+            assert!(
+                line.starts_with(&" ".repeat(prefix_width)),
+                "headline continuation must hang under its message: {line:?}"
+            );
+        }
         assert!(
             line.starts_with("  "),
             "two-space supporting indent: {line:?}"
@@ -84,9 +122,26 @@ fn assert_status<'a>(text: &'a str, icon: &str, label: &str) -> Vec<Vec<&'a str>
     assert!(!after_blank, "trailing blank block: {text:?}");
     assert_eq!(
         blocks[0].len(),
-        1,
-        "summary must be its own block: {text:?}"
+        headline_end,
+        "logical summary must be its own block: {text:?}"
     );
+    for block in &blocks[1..] {
+        for (index, line) in block.iter().enumerate() {
+            if line.trim_start().starts_with("Tip:") {
+                assert_eq!(
+                    index, 0,
+                    "Tip must start a separate recovery block: {text:?}"
+                );
+                let base = line.len() - line.trim_start().len();
+                for continuation in &block[index + 1..] {
+                    assert!(
+                        continuation.starts_with(&" ".repeat(base + "Tip: ".len())),
+                        "recovery continuation must hang beneath its text: {continuation:?}"
+                    );
+                }
+            }
+        }
+    }
     blocks
 }
 
@@ -131,18 +186,27 @@ pub fn assert_verification(text: &str, failures: usize, labels: &[&str]) {
     } else {
         assert_eq!(labels.len(), failures);
         assert_eq!(
-            text.lines()
-                .next()
-                .unwrap()
-                .strip_prefix("✕ ")
-                .unwrap_or(text.lines().next().unwrap()),
+            blocks[0]
+                .iter()
+                .enumerate()
+                .map(|(index, line)| {
+                    if index == 0 {
+                        line.strip_prefix("✕ ").unwrap_or(line)
+                    } else {
+                        line.trim_start()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" "),
             format!("Error: Dependency checks failed ({failures} errors).")
         );
         let group_blocks = blocks
             .iter()
             .filter(|block| {
-                block[0].starts_with("  Source '")
-                    || block[0].starts_with("  Existing dependency '")
+                block[0].starts_with("  Source ")
+                    || block[0] == "  Source"
+                    || block[0].starts_with("  Existing dependency ")
+                    || block[0] == "  Existing dependency"
                     || block[0] == "  Current layer"
             })
             .collect::<Vec<_>>();
@@ -152,17 +216,47 @@ pub fn assert_verification(text: &str, failures: usize, labels: &[&str]) {
             "missing failure groups: {text}"
         );
         for (block, label) in group_blocks.iter().zip(labels) {
-            assert_eq!(
-                block[0],
-                format!("  {label}"),
-                "group order/identity: {text}"
-            );
+            let heading_lines = block
+                .iter()
+                .enumerate()
+                .take_while(|(index, line)| {
+                    *index == 0 || !line.starts_with("    ") || line.starts_with("     ")
+                })
+                .count();
+            let heading = block[..heading_lines]
+                .iter()
+                .map(|line| line.trim())
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert_eq!(heading, *label, "group order/identity: {text}");
             assert!(block.len() > 1, "empty group: {text}");
             for line in &block[1..] {
-                assert!(
-                    line.starts_with("    ") && !line.starts_with("     "),
-                    "group indent: {line:?}"
-                );
+                assert!(line.starts_with("    "), "group indent: {line:?}");
+            }
+        }
+        // Context and correction now have their own blocks. They still belong
+        // to the preceding source until another heading or report state begins.
+        let mut in_group = false;
+        for block in blocks.iter().skip(1) {
+            let heading = block[0].starts_with("  Source ")
+                || block[0] == "  Source"
+                || block[0].starts_with("  Existing dependency ")
+                || block[0] == "  Existing dependency"
+                || block[0] == "  Current layer";
+            if heading {
+                in_group = true;
+                continue;
+            }
+            if block[0] == "  No files were changed." {
+                in_group = false;
+            }
+            if in_group {
+                for line in block {
+                    assert!(
+                        line.starts_with("    "),
+                        "source continuation escaped its group: {line:?}"
+                    );
+                }
             }
         }
     }

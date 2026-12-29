@@ -1,13 +1,14 @@
 //! One public-output contract, shared by captured and actual-terminal tests.
 
-#[path = "../diagnostic_body_support/mod.rs"]
-mod diagnostic_body_support;
+use crate::diagnostic_assert_support as prose_support;
+use crate::diagnostic_body_support;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
     Root,
     Init,
     Add,
+    Remove,
 }
 
 impl Scope {
@@ -16,6 +17,7 @@ impl Scope {
             Self::Root => "hydragen",
             Self::Init => "hydragen init",
             Self::Add => "hydragen add",
+            Self::Remove => "hydragen remove",
         }
     }
 
@@ -24,6 +26,7 @@ impl Scope {
             Self::Root => "Usage: hydragen [OPTIONS] <COMMAND> [ARGS]",
             Self::Init => "Usage: hydragen init [OPTIONS]",
             Self::Add => "Usage: hydragen add [OPTIONS] <SOURCE>...",
+            Self::Remove => "Usage: hydragen remove [OPTIONS] <LAYER>...",
         }
     }
 }
@@ -38,17 +41,31 @@ pub struct Case {
 
 pub const CASES: &[Case] = &[
     Case {
+        label: "remove-missing-layer",
+        arguments: &["remove"],
+        scope: Scope::Remove,
+        facts: &["Remove requires at least one layer."],
+        example: Some("hydragen remove ../shared-config"),
+    },
+    Case {
+        label: "remove-unknown-flag",
+        arguments: &["remove", "--force", "../rules"],
+        scope: Scope::Remove,
+        facts: &["--force"],
+        example: None,
+    },
+    Case {
         label: "root-missing-command",
         arguments: &[],
         scope: Scope::Root,
-        facts: &["command", "Commands:", "init", "add"],
+        facts: &["command", "Commands:", "init", "add", "remove"],
         example: None,
     },
     Case {
         label: "root-global-only",
         arguments: &["--non-interactive"],
         scope: Scope::Root,
-        facts: &["command", "Commands:", "init", "add"],
+        facts: &["command", "Commands:", "init", "add", "remove"],
         example: None,
     },
     Case {
@@ -89,6 +106,13 @@ pub const CASES: &[Case] = &[
     Case {
         label: "removed-help-add",
         arguments: &["help", "add"],
+        scope: Scope::Root,
+        facts: &["Unrecognized command 'help'."],
+        example: None,
+    },
+    Case {
+        label: "removed-help-remove",
+        arguments: &["help", "remove"],
         scope: Scope::Root,
         facts: &["Unrecognized command 'help'."],
         example: None,
@@ -209,8 +233,8 @@ pub fn assert_body(text: &str, expected_scope: Option<Scope>) {
         }
     }
     assert!(
-        matches!(blocks.len(), 3 | 4),
-        "expected headline, optional details, usage/example, footer: {blocks:?}"
+        matches!(blocks.len(), 3..=5),
+        "expected headline, optional context and correction blocks, usage/example, footer: {blocks:?}"
     );
     let usage_block = &blocks[blocks.len() - 2];
     assert!(
@@ -238,13 +262,18 @@ pub fn assert_body(text: &str, expected_scope: Option<Scope>) {
             .count()
             <= 1
     );
-    if blocks.len() == 4 {
-        let mut saw_correction = false;
-        for line in &blocks[1] {
+    let mut saw_correction = false;
+    for block in &blocks[1..blocks.len() - 2] {
+        for line in block {
             assert!(!line.trim_start().starts_with("Usage:"));
             assert!(!line.trim_start().starts_with("Example:"));
             assert!(!line.contains("For more information,"));
             if line.trim_start().starts_with("Tip:") {
+                assert!(
+                    block[0].trim_start().starts_with("Tip:"),
+                    "correction must be a separate block: {text:?}"
+                );
+                assert!(!saw_correction, "duplicate correction block: {text:?}");
                 saw_correction = true;
             }
             if line.trim_start().starts_with("Possible values:")
@@ -255,15 +284,17 @@ pub fn assert_body(text: &str, expected_scope: Option<Scope>) {
         }
     }
     let footer = blocks.last().unwrap();
-    assert_eq!(
-        footer.len(),
-        1,
-        "footer must be its own final block: {text:?}"
-    );
-    let scope = [Scope::Root, Scope::Init, Scope::Add]
+    let footer_text = footer
+        .iter()
+        .map(|line| line.trim_start())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let scope = [Scope::Root, Scope::Init, Scope::Add, Scope::Remove]
         .into_iter()
         .find(|scope| {
-            footer[0] == format!("  For more information, try '{} --help'.", scope.command())
+            let command = format!("{} --help", scope.command());
+            footer_text == format!("For more information, try '{command}'.")
+                && footer.join("\n").contains(&command)
         })
         .expect("footer must name a full trusted help command");
     if let Some(expected_scope) = expected_scope {
@@ -312,7 +343,7 @@ pub fn assert_case(text: &str, case: &Case) {
     assert_body(text, Some(case.scope));
     for fact in case.facts {
         assert!(
-            text.contains(fact),
+            prose_support::contains(text, fact, case.arguments),
             "{} lost {fact:?}: {text:?}",
             case.label
         );
@@ -332,8 +363,8 @@ pub fn assert_case(text: &str, case: &Case) {
     };
     if let Some(suggested) = suggested {
         assert!(
-            text.lines()
-                .any(|line| line.starts_with("  Tip:") && line.contains(suggested)),
+            text.split("\n\n")
+                .any(|block| block.starts_with("  Tip:") && block.contains(suggested)),
             "{} lost its actual suggested correction {suggested}: {text:?}",
             case.label
         );
@@ -347,7 +378,7 @@ pub fn assert_case(text: &str, case: &Case) {
                 "only be used once"
             ]
             .iter()
-            .any(|fact| text.contains(fact)),
+            .any(|fact| prose_support::contains(text, fact, case.arguments)),
             "repeat-count fact lost: {text:?}"
         );
     }
@@ -357,7 +388,7 @@ pub fn assert_case(text: &str, case: &Case) {
             .find_map(|line| line.strip_prefix("  Commands: "))
             .expect("missing command choices");
         assert_eq!(
-            choices, "init or add",
+            choices, "init, add, or remove",
             "removed help command advertised: {text}"
         );
         assert_eq!(

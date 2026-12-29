@@ -1,0 +1,13 @@
+{
+  "id": "relocate-removal-unit-tests",
+  "impact": "none",
+  "rationale": "Move the existing test-only removal module from src/ to tests/support/ and update its cfg(test) path. The production-source coverage inventory correctly requires an LLVM record for every tracked Rust source under src/; LLVM omits this test-only module. Keep that gate unchanged and keep every test compiled in its original unit-test context. Runtime code, public contracts, schemas, support policy, and compatibility corpus are unchanged.",
+  "contracts": [
+    "No public contract changes; retain all operation-specific removal safety tests and strict production-source coverage validation"
+  ],
+  "evidence": [
+    "src/removal.rs::core_tests",
+    "tests/support/removal_core_tests.rs",
+    "scripts/coverage_gate.py::inventory"
+  ]
+}

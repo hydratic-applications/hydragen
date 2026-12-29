@@ -22,9 +22,12 @@ content connected to its sources while making project-specific changes clear.
 
 **This is an initial prototype.** Use `hydragen init` to create a layer manifest
 identifying a layer, and `hydragen add` to record verified local-path dependencies
-and answers to their questions. Add does not fetch or copy files, apply content,
-render a workspace, or capture contributions. Publishing and registry access are
-not implemented.
+and answers to their questions. `hydragen remove` stops selected direct
+relationships and deletes saved answers only when ownership is proven. These
+dependency commands change only the current layer manifest: they do not fetch,
+copy or delete content, render
+a workspace, capture contributions, or change Git. Publishing and registry access
+are not implemented.
 
 See [FOUNDATIONS.md](FOUNDATIONS.md) for the product goals and
 [GLOSSARY.md](GLOSSARY.md) for the layer model's terminology.
@@ -101,7 +104,7 @@ available, and remote context does not supply author contact details. See the
 [ranking rationale](openspec/changes/archive/2026-11-30-prefer-contextual-init-authors/design.md#prefer-explicit-attribution-before-inferred-context).
 
 Identical names appear once, each with a short source summary such as
-`(Git, GitHub, local account)` or `(GitHub organisation, GitHub remote)`.
+`(Git, GitHub, and local account)` or `(GitHub organisation and GitHub remote)`.
 The text stays fixed as you move the selection, making the list easier to scan.
 Summaries describe suggestion sources. Choose a name,
 **Enter another author**, or **Skip**. Enter accepts the current selection; Skip
@@ -254,13 +257,22 @@ add reports that the check could not finish and makes no changes. Published
 references are not followed offline. Re-adding an existing dependency does not
 run this additional chain check.
 
-Success names the destination layer and requested dependencies, distinguishing
-`Added`, `Already present`, and saved answers. `Already present` means declared
+Success names the destination layer and identifies requested dependencies by
+their retained reference and local name, such as
+`Added ../layer-a (layer-a) to layer-b.` The same labels appear in
+`Added`, `Already present`, saved-answer results and guided question context.
+An alias re-add shows the existing stored path, not the new argument spelling.
+`Already present` means declared
 before this invocation. Repeated sources with complete valid saved answers and
 an already-canonical layer manifest produce a no-change result without rewriting
 the file; saving missing answers for an existing dependency is a real update.
-Add always requires explicit source
-arguments and never uses the network or changes Git.
+When references are added, the dependency result is sufficient; it does not
+append a separate answer-saving summary. An answer-only update names only the
+dependencies receiving new values, for example
+`Saved answers for ../shared-buttons (shared-buttons) to my-project.`
+Inline labels use `and` and an Oxford comma; counted outcome groups remain
+vertical. Add always requires explicit source arguments and never uses the
+network or changes Git.
 
 ### Answer a dependency's questions
 
@@ -292,9 +304,17 @@ hydragen: =0.1.0
 dependencies:
   - ../shared-buttons
 answers:
-  shared-buttons:
+  "../shared-buttons":
     button_variant: secondary
 ```
+
+The outer **answer key** is the exact stored path for a local dependency, or the
+versionless name (including scope) for a published declaration. Saved answers,
+inline JSON, and answer files use the same keys. Re-adding a local dependency
+through a different path keeps its original reference and answer key.
+**Breaking change:** older local name-keyed groups need manual conversion in both
+saved and supplied answers. See [answer keys and migration](docs/layer-questions.md#answer-keys-and-declaration-association)
+before using an existing setup; Hydragen does not migrate or merge groups.
 
 Each question uses JSON Schema to describe valid values for one answer. `prompt`
 and `choices` are the only aliases, for `title` and `enum`; canonical schemas work
@@ -324,13 +344,13 @@ inline JSON object or a file containing that object:
 
 ```sh
 hydragen add ../shared-buttons --answers answers.json
-hydragen add ../shared-buttons --answers '{"shared-buttons":{"button_variant":"secondary"}}'
+hydragen add ../shared-buttons --answers '{"../shared-buttons":{"button_variant":"secondary"}}'
 ```
 
 Both forms use the same strict JSON map, without an `answers` wrapper:
 
 ```json
-{"shared-buttons": {"button_variant": "secondary"}}
+{"../shared-buttons": {"button_variant": "secondary"}}
 ```
 
 Add validates supplied keys and values and combines them with valid saved answers.
@@ -355,15 +375,79 @@ preferable for larger inputs because command arguments have size limits. See the
 [layer-question reference](docs/layer-questions.md) for schema support, input
 behaviour, and limits.
 
+## Remove dependencies
+
+Remove one or more direct dependencies by their declared names or exact stored
+references:
+
+```sh
+hydragen remove shared-agent-rules
+hydragen remove ../shared-config @team/rules@1.2.0
+```
+
+Remove never prompts or asks for confirmation. It deletes selected declarations.
+Whole saved answer groups are deleted only when all their possible owners are
+proven selected.
+Legacy or uncertain answers stay unchanged. For example, removing `../layer-a`
+silently retains an unmatched old `answers.layer-a` group rather than guessing
+that it belongs to that path. Success comes before relevant post-write warnings;
+preserved data alone does not warrant a warning. Re-adding does not restore
+deleted answers.
+Source directories, project and workspace files, and contributions are untouched;
+removal does not check whether contributions still work without the dependency.
+
+An exact stored reference takes priority over name lookup. Copy the reference
+unchanged from `dependencies`: alternative path spellings and symlink aliases do
+not match. All occurrences of an identical stored string are selected together
+and reported once, even if that string is an invalid reference. Exact selection
+and answer cleanup do not depend on reading sources, so missing or invalid
+sources do not prevent this route. Published declarations can be removed offline.
+
+Otherwise, selection uses declared names, not directory basenames. Name lookup
+needs every direct local source's identity to rule out conflicting names—even
+when the requested name is published. If any identity is unavailable or the name
+is ambiguous, use exact stored references instead. Identical references form one
+selection; different references sharing a name remain ambiguous. Any unsafe or
+unknown selection rejects the whole batch without changing declarations, answers
+or formatting. Unrelated metadata or question problems do not block a safely
+proven removal. The current layer still needs a valid `hydragen` declaration
+supporting this CLI; removal never inserts or repairs it. Required source-name
+lookup also checks declared support, while an exact-reference removal does not
+depend on source eligibility. Success does not certify remaining configuration.
+Repeated selections within one invocation are removed once.
+
+Results identify the unchanged entry from `dependencies`, whichever selector
+you used. For local paths, an available declared name is supplementary:
+`Removed ../layer-a (layer-a) from layer-b.` Remove reuses a name already read for
+selection or makes a best-effort lookup of the selected local source for display.
+If that lookup fails, the result uses the path alone, without an extra warning.
+Published references keep their full stored version, without parentheses.
+
+Like add, remove uses the nearest enclosing layer manifest. If that file cannot
+be safely read or interpreted, it does not try another filename or an ancestor
+layer. See the [answer cleanup reference](docs/layer-questions.md#removing-a-dependency-and-its-answers)
+for detailed cleanup and retention rules. Results use the destination's valid
+name, or its actual selected layer manifest path when no valid name is available.
+Diagnostic filesystem paths default to the selected layer's root, not a nested
+invocation directory, with base context or necessary absolute recovery paths
+where needed. Stored references remain unchanged.
+
 ## Output and automation
 
-Unguided add results use standard output; guided completion uses standard error
-once, without a duplicate stdout result. A formatting-only update reports that the
-layer manifest was formatted; a repeat already in the standard layout reports
-no changes. No-change results are informational and still exit successfully.
-Warnings and errors from either command use
-standard error, and errors return a nonzero exit status. Global
-`--non-interactive` is accepted before or after either command.
+Unguided add and all remove results use standard output; guided completion uses
+standard error once, without a duplicate stdout result. For add, a formatting-only
+update reports that the layer manifest was formatted; a repeat already in the
+standard layout reports no changes. No-change results are informational and still
+exit successfully.
+Warnings and errors from all commands use standard error, and errors return a
+nonzero exit status. Global
+`--non-interactive` is accepted before or after each command; remove is always
+prompt-free, with or without it.
+
+When all standard streams are terminals and CI is disabled, the first output
+starts with one blank line. Help shares the terminal styling controls below and
+remains readable without colour; redirected output stays plain without the added
+gap. Use `hydragen <COMMAND> --help` for command-specific guidance.
 
 Terminal status messages use colour only when all standard streams are terminals,
 CI is disabled, and `TERM` is not `dumb`. A nonempty `NO_COLOR` or `CLICOLOR=0`
@@ -373,9 +457,10 @@ colour. `--non-interactive` disables questions, not otherwise eligible styling.
 ## The layer manifest
 
 The layer manifest lives at the layer's repository root. It requires `name` and
-`hydragen`, and can include optional `author`, `description`, an ordered
-`dependencies` list, `questions` defining its own inputs, and `answers` grouped by
-dependency name.
+`hydragen`, and can include optional `author`, `description`, an ordered `dependencies` list,
+`questions` defining its own inputs, and `answers` grouped by declaration-derived
+answer key. Every saved group must match a direct dependency declaration, and
+declarations must derive unique keys; these checks need no source or network access.
 An omitted or empty dependency list means the layer has no dependencies; omitted
 or empty question/answer maps define no questions or recorded answers.
 
@@ -400,9 +485,10 @@ and `-`, optionally as `@scope/name`, with at most 214 characters in the complet
 name. Unscoped names and scopes cannot start with `.` or `_`; the name after a
 scope can. Whitespace, uppercase, and other characters are rejected, never silently
 rewritten. These rules apply to init name flags, guided Name input, completed
-directory-derived suggestions, and every layer manifest loader; existing layer
-manifests with invalid names need deliberate correction. A layer's declared name
-is separate from its directory name and the fixed layer manifest filename.
+directory-derived suggestions, and strict layer manifest loading. Remove can
+preserve an invalid destination name without an unrelated warning; it does not
+make that name valid. Existing invalid names need deliberate correction. A layer's
+declared name is separate from its directory name and the fixed layer manifest filename.
 
 Author accepts an object with a required non-blank `name` and optional `email` and
 `url`, or a non-blank string, including npm shorthand. When author is supplied,
@@ -460,17 +546,20 @@ is no force option.
 If a write fails, a partial new layer manifest may remain. Inspect the path
 reported in the error before retrying.
 
-Hydragen owns the layer manifest's presentation. Successful init/add operations
+Hydragen owns the layer manifest's presentation. Successful init/add/remove operations
 use consistent, pretty formatting for the whole file in its chosen format,
-preserving configuration values, existing answers and extra fields—not
+preserving unrelated configuration values, answers and extra fields—not
 hand-edited layout or comments. JSONC output uses pretty JSON, so its comments
 are removed. A successful add also fixes formatting when the dependency is already
 present; only an unchanged result already in the standard layout avoids rewriting
 the file.
 
-Add updates only the selected current layer manifest, which must be a regular
-file, not a symlink. Dependency and answer-input files are read only. Failed
-validation, cancellation, help and version leave files untouched.
+Add and remove update only the selected current layer manifest, which must be a
+regular file, not a symlink. Dependency and answer-input files are read only.
+Failed prerequisites or preservation checks, cancellation, help and version leave
+files untouched. Add still requires full validity; remove can preserve unrelated
+invalid values without reporting unrelated configuration findings. It still
+requires safe selection, answer ownership and exact preservation.
 Updates use a hidden staging file beside the layer manifest and atomic replacement,
 preserving file permissions. Handled failures before replacement leave the original
 intact; cleanup failures identify any staging file left behind. Replacement changes
@@ -489,9 +578,10 @@ Reporting failures do not undo completed file changes.
 Abrupt termination can leave a hidden staging file. Atomic replacement does not
 guarantee survival of every power failure or preserve all filesystem metadata.
 There is no lock or concurrent-edit check: simultaneous writers can overwrite
-each other's updates. Avoid editing the layer manifest concurrently with add.
+each other's updates. Avoid editing the layer manifest concurrently with add or remove.
 See the [canonical formatting design](openspec/changes/pretty-layer-manifest-updates/design.md)
-and [addition and safety specification](openspec/specs/layer-dependency-addition/spec.md)
+and the [addition](openspec/specs/layer-dependency-addition/spec.md) and
+[removal specifications](openspec/changes/validate-removal-prerequisites/specs/layer-dependency-removal/spec.md)
 for the detailed contract; the formatting design supersedes the older source-layout
 preservation rules.
 
@@ -501,6 +591,7 @@ preservation rules.
 hydragen --help
 hydragen init --help
 hydragen add --help
+hydragen remove --help
 hydragen --version
 ```
 

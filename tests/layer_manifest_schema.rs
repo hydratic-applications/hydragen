@@ -369,7 +369,17 @@ fn invalid_references() -> Vec<String> {
 #[test]
 fn ordered_dependency_content_is_offline_and_identical_after_every_format_parser() {
     let references = valid_references();
-    for dependencies in [None, Some(json!([])), Some(json!(references))] {
+    // Every spelling is valid independently, but repeated published names now
+    // collide document-locally even when their versions differ.
+    let mut seen = std::collections::BTreeSet::new();
+    let unique: Vec<_> = references
+        .iter()
+        .filter(|reference| seen.insert(schema::AnswerKey::from_reference(reference).unwrap()))
+        .collect();
+    let cases = [None, Some(json!([])), Some(json!(unique))]
+        .into_iter()
+        .chain(references.iter().map(|reference| Some(json!([reference]))));
+    for dependencies in cases {
         let mut expected = json!({"hydragen":"=0.1.0", "name": "project", "$schema": "https://unavailable.invalid/schema.json", "extra": {"dependencies": null}});
         if let Some(dependencies) = dependencies {
             expected["dependencies"] = dependencies;

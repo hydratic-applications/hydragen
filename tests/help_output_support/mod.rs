@@ -67,12 +67,13 @@ pub fn assert_help(text: &str, target: &str, width: u16) {
                 .lines()
                 .filter_map(|line| {
                     let name = line.split_whitespace().next()?;
-                    matches!(name, "init" | "add" | "help").then_some(name)
+                    matches!(name, "init" | "add" | "remove" | "help").then_some(name)
                 })
                 .collect::<Vec<_>>();
-            assert_eq!(names, ["init", "add"], "{commands}");
+            assert_eq!(names, ["init", "add", "remove"], "{commands}");
             assert!(words(commands).contains("init Set up the current directory as a layer"));
             assert!(words(commands).contains("add Add one or more layers to the current layer"));
+            assert!(words(commands).contains("remove Remove dependencies from the current layer"));
             assert!(prose.contains("Show general help"));
             assert!(prose.contains("Show version"));
             assert!(text.contains("-V, --version"));
@@ -138,7 +139,12 @@ pub fn assert_help(text: &str, target: &str, width: u16) {
                 "does not copy files from added layers, fetch content, render files, or change Git.",
                 "Questions are required by default; source questions can declare optional: true.",
                 "Required answers cannot be empty strings.",
-                "map from requested layer names to question/value maps, without an answers wrapper.",
+                "map from answer keys for explicitly requested sources to question/value maps, without an answers wrapper.",
+                "Local keys use the exact stored dependency path.",
+                "Re-adding by another path keeps the stored key; new aliases use the first supplied path.",
+                "Saved groups must match dependency declarations.",
+                "Convert legacy local-name keys manually in saved and supplied maps;",
+                "add does not migrate or fall back to names.",
                 "Invalid inline JSON never falls back to a file.",
                 "Explicit answers are entirely prompt-free:",
                 "Missing optional answers are allowed; provided optional values are still validated.",
@@ -157,6 +163,41 @@ pub fn assert_help(text: &str, target: &str, width: u16) {
             ] {
                 assert_next_line_description(text, option);
             }
+        }
+        "remove" => {
+            assert_eq!(
+                words(before_usage),
+                "Remove dependencies from the current layer"
+            );
+            assert_eq!(words(synopsis), "hydragen remove [OPTIONS] <LAYER>...");
+            for fact in [
+                "Removes selected dependencies from the current layer's layer manifest and saved answers proven to belong only to them.",
+                "The current layer is identified by the nearest layer manifest in this directory or its parents.",
+                "It does not delete the layers' content.",
+                "Select a declared layer name or an exact stored dependency reference, including a published name@version.",
+                "Stored paths must match exactly; equivalent path spellings are not matched or resolved.",
+                "A batch of exact references needs no source access.",
+                "Name lookup reads every direct local source identity, even for a published-name request,",
+                "and fails if any identity is unavailable or the name is ambiguous; use exact stored references in that case.",
+                "Searches this directory and its parents for the nearest layer manifest.",
+                "Unknown selections fail the whole batch without changes.",
+                "Repeated selections are removed once, in first-request order.",
+                "Removes declarations and whole saved answer groups proven to belong only to the selected dependencies, then formats the destination layer manifest.",
+                "Answers shared with surviving dependencies, unmatched groups and uncertain data remain unchanged.",
+                "Unrelated configuration issues do not block a safe removal.",
+                "After completion, warnings identify selected answer groups whose cleanup was prevented by unresolved surviving ownership.",
+                "Removal does not validate the remaining configuration.",
+                "Does not delete content, source directories, contributions or project files, fetch layers, render files or change Git.",
+                "Always prompt-free, including in a terminal.",
+                "--non-interactive may appear before or after remove.",
+                "Show help for hydragen remove",
+            ] {
+                assert!(prose.contains(fact), "missing {fact:?}: {text}");
+            }
+            for option in ["<LAYER>...", "--non-interactive", "-h, --help"] {
+                assert_next_line_description(text, option);
+            }
+            assert!(!text.contains("--answers"));
         }
         _ => panic!("unknown help target {target}"),
     }
@@ -220,6 +261,13 @@ fn assert_examples(text: &str, target: &str) {
             vec!["hydragen", "init", "--non-interactive"],
             vec!["hydragen", "init", "--format", "json"],
         ]
+    } else if target == "remove" {
+        vec![
+            vec!["hydragen", "remove", "shared-rules"],
+            vec!["hydragen", "remove", "../rules-source"],
+            vec!["hydragen", "remove", "@team/rules@1.2.3"],
+            vec!["hydragen", "remove", "shared-rules", "tooling"],
+        ]
     } else {
         vec![
             vec!["hydragen", "add", "../shared-config"],
@@ -231,7 +279,7 @@ fn assert_examples(text: &str, target: &str) {
                 "add",
                 "../ui",
                 "--answers",
-                r#"{"ui":{"variant":"primary"}}"#,
+                r#"{"../ui":{"variant":"primary"}}"#,
             ],
         ]
     };
@@ -435,6 +483,7 @@ pub fn assert_styled(raw: &str, target: &str) {
             "Behaviour:",
             "Answers:",
         ],
+        "remove" => vec!["Arguments:", "Examples:", "Selection:", "Behaviour:"],
         _ => unreachable!(),
     };
     for label in labels {
@@ -453,8 +502,10 @@ pub fn assert_styled(raw: &str, target: &str) {
             raw,
             if target == "init" {
                 "Creates a layer manifest,"
-            } else {
+            } else if target == "add" {
                 "Records which other layers"
+            } else {
+                "Removes selected dependencies"
             },
             false,
             false,

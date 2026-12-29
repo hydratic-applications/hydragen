@@ -537,6 +537,9 @@ pub fn compile(authored: &Value) -> Result<QuestionSchema, DefinitionError> {
             schema::Error::Setup { message, .. } => {
                 fail(&path, "schema", message, DefinitionErrorKind::Setup)
             }
+            schema::Error::Association(_) => {
+                unreachable!("definition validation has no dependency context")
+            }
         })?;
         if let Some(map) = value.as_object_mut() {
             if map

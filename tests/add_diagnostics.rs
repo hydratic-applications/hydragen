@@ -3,6 +3,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 mod add_diagnostic_support;
+mod diagnostic_assert_support;
 mod diagnostic_body_support;
 mod permission_support;
 
@@ -20,13 +21,14 @@ fn universal_compact_rules_do_not_force_parser_sections_or_a_no_change_claim() {
         "Error: The operation failed.\n",
         "Error: Could not read './escaped\\nError: text'.\n",
         "Error: Completion output failed.\n\n  The layer manifest was already updated.\n",
-        "Error: Dependency checks failed (2 errors).\n\n  Source '../a'\n    Could not read the file.\n    Tip: Check access permissions.\n\n  Existing dependency '../b'\n    Invalid layer name.\n",
+        "Error: Dependency checks failed (2 errors).\n\n  Source '../a'\n    Could not read the file.\n\n    Tip: Check access permissions.\n\n  Existing dependency '../b'\n    Invalid layer name.\n",
     ] {
         diagnostic_body_support::assert_compact(text);
     }
     for text in [
         "Error: unpunctuated\n",
         "Error: Failed.\nDetails without supporting indent.\n",
+        "Error: Failed.\n\n  Details: useful context\n  Tip: Retry.\n",
         "Error: Failed.\n  \n  \n  Tip: Retry.\n",
         "Error: Failed.\n  \n  Tip:\n",
         "Error: Failed.\n  \n  Details: forged\x1b[2J\n",

@@ -90,7 +90,7 @@ const ADD: &[Block] = &[
     Example("hydragen add ./rules ../shared-tooling"),
     Example("hydragen --non-interactive add \\\n    ../ui"),
     Example("hydragen add ../ui \\\n    --answers answers.json"),
-    Example("hydragen add ../ui \\\n    --answers \\\n    '{\"ui\":{\"variant\":\"primary\"}}'"),
+    Example("hydragen add ../ui \\\n    --answers \\\n    '{\"../ui\":{\"variant\":\"primary\"}}'"),
     Heading("Sources:"),
     Prose(
         "Supply explicit local paths: ./, ../, or absolute paths. Local references have no version and are stored unchanged.",
@@ -119,7 +119,13 @@ const ADD: &[Block] = &[
     ),
     Heading("Answers:"),
     Prose(
-        "--answers VALUE accepts an inline strict-JSON object or a file containing the same map from requested layer names to question/value maps, without an answers wrapper.",
+        "--answers VALUE accepts an inline strict-JSON object or a file containing the same map from answer keys for explicitly requested sources to question/value maps, without an answers wrapper.",
+    ),
+    Prose(
+        "Local keys use the exact stored dependency path. Re-adding by another path keeps the stored key; new aliases use the first supplied path. Published keys use versionless names. Prompts show retained references with declared local names.",
+    ),
+    Prose(
+        "Saved groups must match dependency declarations. Convert legacy local-name keys manually in saved and supplied maps; add does not migrate or fall back to names.",
     ),
     Prose(
         "A leading { after JSON whitespace selects inline JSON; otherwise VALUE is an unchanged native file path. Use ./ before a literal brace-prefixed filename. Invalid inline JSON never falls back to a file.",
@@ -129,6 +135,43 @@ const ADD: &[Block] = &[
     ),
     Prose(
         "Relative answer-file paths use the invocation directory, unlike source paths. Files are read-only. Quote inline JSON for your shell; arguments may appear in shell history and process lists and are size-limited. Prefer files for larger input; neither route is for secrets.",
+    ),
+];
+
+const REMOVE: &[Block] = &[
+    Prose(
+        "Removes selected dependencies from the current layer's layer manifest and saved answers proven to belong only to them. The current layer is identified by the nearest layer manifest in this directory or its parents. It does not delete the layers' content.",
+    ),
+    Heading("Examples:"),
+    Example("hydragen remove shared-rules"),
+    Example("hydragen remove ../rules-source"),
+    Example("hydragen remove @team/rules@1.2.3"),
+    Example("hydragen remove shared-rules tooling"),
+    Heading("Selection:"),
+    Prose(
+        "Select a declared layer name or an exact stored dependency reference, including a published name@version.",
+    ),
+    Prose(
+        "Stored paths must match exactly; equivalent path spellings are not matched or resolved.",
+    ),
+    Prose(
+        "A batch of exact references needs no source access. Name lookup reads every direct local source identity, even for a published-name request, and fails if any identity is unavailable or the name is ambiguous; use exact stored references in that case.",
+    ),
+    Prose(
+        "Searches this directory and its parents for the nearest layer manifest. Unknown selections fail the whole batch without changes. Repeated selections are removed once, in first-request order.",
+    ),
+    Heading("Behaviour:"),
+    Prose(
+        "Removes declarations and whole saved answer groups proven to belong only to the selected dependencies, then formats the destination layer manifest. Answers shared with surviving dependencies, unmatched groups and uncertain data remain unchanged.",
+    ),
+    Prose(
+        "Unrelated configuration issues do not block a safe removal. After completion, warnings identify selected answer groups whose cleanup was prevented by unresolved surviving ownership. Removal does not validate the remaining configuration.",
+    ),
+    Prose(
+        "Does not delete content, source directories, contributions or project files, fetch layers, render files or change Git.",
+    ),
+    Prose(
+        "Always prompt-free, including in a terminal. --non-interactive may appear before or after remove.",
     ),
 ];
 
@@ -191,6 +234,10 @@ impl UsageSyntax {
     }
 
     pub fn render(&self, decorated: bool, width: usize) -> String {
+        self.render_indented(decorated, width, 2)
+    }
+
+    pub fn render_indented(&self, decorated: bool, width: usize, indent: usize) -> String {
         // Use styled wrapping in both modes so style boundaries cannot change
         // line breaks. The outer diagnostic supplies two columns of indentation.
         let usage = usage_only(&self.command, self.root, true);
@@ -199,7 +246,7 @@ impl UsageSyntax {
             .clone()
             .help_template("{before-help}")
             .before_help(usage)
-            .term_width(width.saturating_sub(2).max(1))
+            .term_width(width.saturating_sub(indent).max(1))
             .render_help();
         let rendered = trim_line_ends(document);
         let rendered = rendered.trim_end_matches('\n');
@@ -212,8 +259,43 @@ impl UsageSyntax {
 }
 
 pub(crate) fn diagnostic_width() -> usize {
-    let width = console::Term::stderr().size().1 as usize;
+    // `size()` supplies console's own default when detection fails. Keep our
+    // explicit 100-cell fallback instead of accidentally inheriting that value.
+    let width = console::Term::stderr()
+        .size_checked()
+        .map_or(0, |(_, columns)| columns as usize);
+    resolved_diagnostic_width(width)
+}
+
+pub(crate) fn resolved_diagnostic_width(width: usize) -> usize {
     if width == 0 { 100 } else { width.min(100) }
+}
+
+/// Authored examples are trusted command text, never diagnostic input data.
+pub(crate) fn diagnostic_example(text: &'static str, decorated: bool) -> String {
+    let styles = styles(decorated);
+    let command = styles.get_literal();
+    let label = diagnostic_label("Example:", decorated);
+    format!("{label} {command}{text}{command:#}")
+}
+
+pub(crate) fn diagnostic_label(text: &'static str, decorated: bool) -> String {
+    let styles = styles(decorated);
+    let heading = styles.get_header();
+    format!("{heading}{text}{heading:#}")
+}
+
+/// Neutral authored section title with a typed, secondary count. Values never
+/// enter the label style; callers choose punctuation after the complete heading.
+pub(crate) fn diagnostic_counted_label(
+    text: &'static str,
+    count: usize,
+    decorated: bool,
+) -> String {
+    let label = diagnostic_label(text, decorated);
+    let styles = styles(decorated);
+    let secondary = styles.get_placeholder();
+    format!("{label} {secondary}({count}){secondary:#}")
 }
 
 fn authored(blocks: &[Block], decorated: bool) -> StyledStr {
@@ -252,6 +334,10 @@ pub fn init() -> StyledStr {
 
 pub fn add() -> StyledStr {
     authored(ADD, false)
+}
+
+pub fn remove() -> StyledStr {
+    authored(REMOVE, false)
 }
 
 pub fn documentation() -> StyledStr {
@@ -312,6 +398,8 @@ fn styled(mut command: Command) -> Command {
             Some(authored(INIT, true))
         } else if content == &add() {
             Some(authored(ADD, true))
+        } else if content == &remove() {
+            Some(authored(REMOVE, true))
         } else if content == &documentation() {
             Some(authored(&[], true))
         } else {
@@ -411,6 +499,27 @@ pub fn explicit(plain: String, command: &Command, presentation: Presentation) ->
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn diagnostic_width_resolution_shares_cap_and_zero_fallback() {
+        for (input, expected) in [(0, 100), (1, 1), (40, 40), (80, 80), (100, 100), (200, 100)] {
+            assert_eq!(super::resolved_diagnostic_width(input), expected);
+        }
+    }
+
+    #[test]
+    fn neutral_counted_headings_accent_authored_labels_and_dim_only_the_count() {
+        for label in ["Added", "Already present", "Removed", "Answers saved"] {
+            assert_eq!(
+                super::diagnostic_counted_label(label, 3, false),
+                format!("{label} (3)")
+            );
+            let styled = super::diagnostic_counted_label(label, 3, true);
+            assert_eq!(console::strip_ansi_codes(&styled), format!("{label} (3)"));
+            assert!(styled.contains(&format!("\x1b[1m\x1b[36m{label}\x1b[0m")));
+            assert!(styled.ends_with("\x1b[2m(3)\x1b[0m"));
+        }
+    }
+
     use super::*;
     use clap::{Arg, ArgAction, CommandFactory};
 
@@ -513,6 +622,7 @@ mod tests {
                 let blocks = match command.get_name() {
                     "init" => INIT,
                     "add" => ADD,
+                    "remove" => REMOVE,
                     _ => &[],
                 };
                 for block in blocks {
@@ -563,6 +673,7 @@ mod tests {
                     let blocks = match command.get_name() {
                         "init" => INIT,
                         "add" => ADD,
+                        "remove" => REMOVE,
                         _ => &[],
                     };
                     let words = prose(&plain);
@@ -707,6 +818,7 @@ mod tests {
         for (name, summary) in [
             ("init", "Set up the current directory as a layer"),
             ("add", "Add one or more layers to the current layer"),
+            ("remove", "Remove dependencies from the current layer"),
         ] {
             assert_eq!(
                 root.find_subcommand(name)
@@ -783,7 +895,7 @@ mod tests {
         assert!(examples.contains(&"hydragen --non-interactive add ../ui".to_owned()));
         assert!(examples.contains(&"hydragen add ../ui --answers answers.json".to_owned()));
         assert!(examples.contains(
-            &"hydragen add ../ui --answers '{\"ui\":{\"variant\":\"primary\"}}'".to_owned()
+            &"hydragen add ../ui --answers '{\"../ui\":{\"variant\":\"primary\"}}'".to_owned()
         ));
     }
 

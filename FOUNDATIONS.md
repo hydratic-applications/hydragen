@@ -128,10 +128,44 @@ useful choice over existing approaches.
    relevant context rather than unrelated rule lists. Preserve uncertainty when
    the cause is unknown, and retain useful locations, independent failures, and
    an accurate account of any work already completed.
+   For a single failure, keep the failed action and concise known reason together
+   so the headline explains the problem without requiring a second paragraph.
+   Recovery should tell developers what to do in plain language, naming the
+   relevant file or field when useful. Fit authored diagnostic prose to the
+   available terminal width with readable continuation indentation, while
+   preserving literal paths, commands and values even when they are too long to
+   fit. Plain output deserves the same care as styled output.
+
+   Make blocking validation depend on the requested operation. If an operation
+   can be completed safely without the whole layer manifest being valid, proceed;
+   warn only about relevant limitations or consequences of that work, not unrelated
+   pre-existing configuration defects. If it depends on validity that cannot be
+   established, explain why and stop. Developers should not have to repair
+   unrelated configuration before performing a safe change,
+   especially one that helps repair the configuration itself. Proceeding must not
+   silently discard data, guess ambiguous relationships, or imply that the
+   remaining configuration is valid. Comprehensive diagnosis is separate from
+   routine operations; a dedicated checking command remains future work.
+   Report primary success before relevant post-write warnings, while retaining
+   truthful failures if reporting itself fails.
+
+   Express filesystem locations in the established layer's context: prefer
+   `layer.yaml` or another path relative to that layer's root over repeating its
+   absolute directory. Running from a nested directory does not change that base.
+   Make the base clear when needed, and retain absolute paths where necessary to
+    distinguish an outside location or support recovery. Display must not change
+    stored references, filesystem identity or metadata values.
+
+    Identify the same dependency consistently across commands and guided work.
+    Show its retained reference first, with an available local declared name as
+    supplementary context: `../shared-ui (design-system)`. Keep destination names,
+    answer keys and name-validation facts distinct; a useful label must not
+    redefine their meaning.
 
    Introduce guided work with one concise sentence describing the operation,
-   such as “Add layer-a to layer-b”, rather than a logo, product/version banner or
-   generic instructions. Do not show branded openings for any command. Routine
+    such as “Add ../layer-a (layer-a) to layer-b”, rather than a logo,
+    product/version banner or generic instructions. Do not show branded openings
+    for any command. Routine
    one-shot actions should report their result without an extra introduction;
    help and version remain available when explicitly requested.
 
@@ -322,6 +356,22 @@ as inputs to applying that layer. Answers configure what the dependency supplies
 they are distinct from contributions that add, modify, or delete content beyond
 that configured result. For example, an answer could select a button variant
 without requiring a local modification to the shared button definition.
+
+Answers belong to a declared direct dependency through an
+**[answer key](GLOSSARY.md#answer-key)**: the exact stored path for a local
+dependency, or the versionless name including any scope for a published dependency.
+This makes ownership understandable from the consumer's layer manifest alone,
+even when the source is unavailable. A stable published key does not guarantee
+that answers remain compatible when the selected version changes.
+
+Stopping a declared direct relationship also removes saved answers proven to
+belong only to the relationships being stopped: those choices are not an
+independent store for later reuse. Shared or uncertain ownership requires
+preserving the values, not guessing what to delete. Explain retained data only
+when it represents a demonstrated limitation of cleanup for the selected
+relationships; an unrelated preserved group is not itself a warning.
+This is distinct from deleting source content or reconciling the consumer's
+contributions and workspace; changing the declaration alone does neither.
 
 The prototype supports declaring questions and recording answers in layer
 manifests. When adding explicitly requested direct local dependencies, the CLI
@@ -813,11 +863,69 @@ the supported choices, extension interfaces, or whether they share the same need
 
 A developer adding only `ui` and answering its `variant` question has already
 identified the layer through `hydragen add ../ui`. Requiring
-`{"ui":{"variant":"primary"}}` repeats that context; the proposed shorthand
+`{"../ui":{"variant":"primary"}}` repeats that context; the proposed shorthand
 `{"variant":"primary"}` would remove that extra step. Adding several layers still
-needs layer-name groups to identify each answer's recipient. Such input
+needs answer-key groups to identify each answer's recipient. Such input
 conveniences should preserve answer validation and the saved relationship, not
 make attribution ambiguous or change what the layer manifest stores.
+
+A consumer may declare `../shared-ui` while that source calls itself
+`design-system`. Recording its button-variant answer under `../shared-ui` makes
+the relationship visible without opening the shared directory. Re-adding the
+same directory through another path should retain the existing reference and
+answer association, not create a second set of choices. Manually changing the
+stored path requires moving its answer group deliberately.
+
+The same relationship should be recognizable in add and remove results,
+already-present and saved-answer feedback, and question context:
+`../shared-ui (design-system)`. A different argument spelling must not disguise
+the reference actually retained in the consumer.
+
+### Repairing configuration without unrelated blockers
+
+A layer must first declare support for the running Hydragen CLI. The following
+example assumes that compatibility prerequisite is satisfied; safe targeted
+repair does not invent or override a layer author's support declaration.
+
+A developer runs `hydragen remove layer-a` from `layer-b`, which declares
+`../layer-a` but still has saved answers under the older `layer-a` key. The
+prototype previously rejected removal because that answer group did not match
+the new reference-based key, even though the developer was trying to end the relationship.
+That unexpected validation error made a straightforward removal feel unrelated
+to the task and could force manual edits before the tool would help.
+
+Hydragen's agreed policy is to continue whenever the requested change can be
+established safely without complete validity, preserving unrelated values.
+Only issues that prevent safe interpretation, selection, preservation or execution
+should block it. This refines the earlier warn-and-proceed direction: warnings
+should explain actual limitations or consequences of the requested work, not turn
+every operation into a report of unrelated configuration problems.
+
+In this example, removing by the uniquely established name should leave the older
+`layer-a` answer group unchanged and simply report
+`Removed ../layer-a (layer-a) from layer-b.`
+It should not infer ownership, migrate or discard that group, or warn merely that
+it remains. A known shared answer group still used by a surviving dependency
+likewise needs preservation, not a warning that cleanup was incomplete. Where an
+existing selected canonical group cannot be deleted because a surviving
+declaration's ownership is unknown, explain that specific limitation after success.
+Success does not certify the rest of the layer manifest.
+
+The same task can become noisy if output repeats the layer's absolute directory
+beside `layer.yaml`, again beside its answer location, and again in a completed-work
+sentence before the actual success. Prefer one clear layer context and relevant
+locations, with success primary. For a command run in `layer-b/src`, a displayed
+`layer.yaml` still refers to the layer-b root, not `src`; explain that base when
+needed rather than changing it to match the invocation directory.
+
+If the developer instead requests `layer-z`, which is not a dependency, the
+headline should explain both the action and reason:
+`Could not remove layer-z: it is not a dependency of this layer.` A useful next
+action is to check the name or copy its entry from `dependencies` in the selected
+`layer.yaml` (or the actual selected format's filename), not learn internal
+selection terminology or read unrelated batch rules. On a narrow terminal,
+recovery prose should wrap beneath its text rather than run across the screen or
+restart at the left edge. Literal dependency entries must remain unchanged.
 
 ### Intentional local changes and partially shared files
 

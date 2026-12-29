@@ -9,6 +9,22 @@ pub enum Conjunction {
 }
 
 impl Conjunction {
+    /// Return the authored separator before an item in an inline list.
+    pub fn separator(self, index: usize, len: usize) -> &'static str {
+        if index == 0 {
+            ""
+        } else if index == len - 1 {
+            match (self, len) {
+                (Self::And, 2) => " and ",
+                (Self::And, _) => ", and ",
+                (Self::Or, 2) => " or ",
+                (Self::Or, _) => ", or ",
+            }
+        } else {
+            ", "
+        }
+    }
+
     pub fn join(self, items: &[impl AsRef<str>]) -> String {
         self.join_with(items, str::to_owned)
     }
@@ -19,20 +35,10 @@ impl Conjunction {
         items: &[impl AsRef<str>],
         mut separator: impl FnMut(&str) -> String,
     ) -> String {
-        let last_separator = match (self, items.len()) {
-            (Self::And, 2) => " and ",
-            (Self::And, _) => ", and ",
-            (Self::Or, 2) => " or ",
-            (Self::Or, _) => ", or ",
-        };
         let mut output = String::new();
         for (index, item) in items.iter().enumerate() {
             if index > 0 {
-                output.push_str(&separator(if index == items.len() - 1 {
-                    last_separator
-                } else {
-                    ", "
-                }));
+                output.push_str(&separator(self.separator(index, items.len())));
             }
             output.push_str(item.as_ref());
         }
@@ -53,6 +59,12 @@ mod tests {
         ] {
             for (count, expected) in expected.into_iter().enumerate() {
                 assert_eq!(conjunction.join(&items[..count]), expected);
+                let mut composed = String::new();
+                for (index, item) in items[..count].iter().enumerate() {
+                    composed.push_str(conjunction.separator(index, count));
+                    composed.push_str(item);
+                }
+                assert_eq!(composed, expected);
             }
         }
     }

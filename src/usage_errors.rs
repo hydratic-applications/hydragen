@@ -8,23 +8,22 @@ use std::error::Error as _;
 use clap::error::{ContextKind, ContextValue, ErrorFormatter, ErrorKind, RichFormatter};
 use hydragen::diagnostic_text::display;
 
-use crate::diagnostic_body::Diagnostic;
+use crate::diagnostic_body::{Diagnostic, DiagnosticText, Supporting};
 use crate::presentation::Presentation;
 use catalog::{Catalog, Origin};
 
 impl Diagnostic {
-    fn for_usage(summary: String, catalog: &Catalog<'_>, origin: Origin) -> Self {
+    fn for_usage(summary: DiagnosticText, catalog: &Catalog<'_>, origin: Origin) -> Self {
         let entry = catalog.entry(origin);
         Self {
             summary,
-            details: Vec::new(),
             usage: entry.map(|entry| entry.usage.clone()),
             syntax: entry.map(|entry| entry.syntax()),
             example: None,
-            help: Some(entry.map_or_else(
+            help: Some(DiagnosticText::literal(entry.map_or_else(
                 || "hydragen --help".to_owned(),
                 |entry| format!("{} --help", entry.path),
-            )),
+            ))),
             ..Self::default()
         }
     }
@@ -141,16 +140,17 @@ fn opaque(error: &clap::Error, catalog: &Catalog<'_>, origin: Origin) -> Diagnos
     // Preserve encoded content, including hostile ANSI, then escape it as ONE
     // unstructured leaf. Display on StyledStr would silently strip ANSI instead.
     let mut model = Diagnostic::for_usage(
-        "Could not parse command-line arguments.".into(),
+        DiagnosticText::prose("Could not parse command-line arguments."),
         catalog,
         origin,
     );
     model
         .details
-        .push(format!("Details: {}", display(error.render().ansi())));
+        .field("Details:", display(error.render().ansi()).to_string());
     // A raw payload or unsupported formatter can ignore even known contexts.
     // Preserve every context as opaque data, reading styled content before any
     // ANSI-stripping Display. Debug is only for future non-exhaustive variants.
+    let mut recovery = Supporting::default();
     for (kind, value) in error.context() {
         let payload = match value {
             ContextValue::String(value) => value.clone(),
@@ -167,28 +167,41 @@ fn opaque(error: &clap::Error, catalog: &Catalog<'_>, origin: Origin) -> Diagnos
             _ => format!("{value:?}"),
         };
         let label = match kind {
-            ContextKind::InvalidArg | ContextKind::PriorArg => "Arguments",
-            ContextKind::InvalidSubcommand => "Command",
-            ContextKind::InvalidValue => "Value",
-            ContextKind::ValidValue => "Possible values",
-            ContextKind::ValidSubcommand => "Commands",
-            ContextKind::ActualNumValues => "Values supplied",
-            ContextKind::ExpectedNumValues => "Values required",
-            ContextKind::MinValues => "Minimum values",
+            ContextKind::InvalidArg | ContextKind::PriorArg => "Arguments:",
+            ContextKind::InvalidSubcommand => "Command:",
+            ContextKind::InvalidValue => "Value:",
+            ContextKind::ValidValue => "Possible values:",
+            ContextKind::ValidSubcommand => "Commands:",
+            ContextKind::ActualNumValues => "Values supplied:",
+            ContextKind::ExpectedNumValues => "Values required:",
+            ContextKind::MinValues => "Minimum values:",
             ContextKind::Suggested
             | ContextKind::SuggestedArg
             | ContextKind::SuggestedValue
             | ContextKind::SuggestedSubcommand
-            | ContextKind::SuggestedCommand => "Tip",
-            _ => "Details",
+            | ContextKind::SuggestedCommand => "Tip:",
+            _ => "Details:",
         };
         if !payload.is_empty() {
-            model.details.push(format!("{label}: {}", display(payload)));
+            let target = if matches!(
+                kind,
+                ContextKind::Suggested
+                    | ContextKind::SuggestedArg
+                    | ContextKind::SuggestedValue
+                    | ContextKind::SuggestedSubcommand
+                    | ContextKind::SuggestedCommand
+            ) {
+                &mut recovery
+            } else {
+                &mut model.details
+            };
+            target.field(label, display(payload).to_string());
         }
     }
     if let Some(source) = error.source() {
-        model.details.push(format!("Cause: {}", display(source)));
+        model.details.field("Cause:", display(source).to_string());
     }
+    model.details.extend(recovery);
     model
 }
 
@@ -204,17 +217,18 @@ mod tests {
         }
     }
 
-    fn assert_neutral_usage_only(text: &str) {
+    fn assert_neutral_supporting_and_usage(text: &str) {
+        crate::diagnostic_body::assert_neutral_supporting(text);
         let mut saw_usage = false;
-        for line in text.lines().skip(1) {
+        for line in text.split_once("\n\n").map_or("", |(_, body)| body).lines() {
             let plain = console::strip_ansi_codes(line);
-            if plain.trim_start().starts_with("Usage:") {
-                saw_usage = true;
+            if plain.trim_start().starts_with("Usage:")
+                || plain.trim_start().starts_with("Example:")
+            {
+                saw_usage |= plain.trim_start().starts_with("Usage:");
                 assert!(line.contains("\x1b[36m"), "{line:?}");
                 assert!(line.contains("\x1b[1m"), "{line:?}");
                 assert!(!line.contains("\x1b[31m"), "{line:?}");
-            } else {
-                assert!(!line.contains('\x1b'), "{line:?}");
             }
         }
         assert!(saw_usage);
@@ -232,6 +246,296 @@ mod tests {
         let mut command = command();
         let error = command.try_get_matches_from_mut(arguments).unwrap_err();
         (error, command)
+    }
+
+    fn assert_width_and_style(model: &Diagnostic, width: usize) {
+        let plain_text = model.render_at_width(plain(), width);
+        let styled_policy = Presentation {
+            decorated: true,
+            basic: false,
+        };
+        let styled = model.render_at_width(styled_policy, width);
+        let styled_plain = console::strip_ansi_codes(&styled);
+        let (plain_headline, plain_body) = plain_text.split_once("\n\n").unwrap();
+        let (styled_headline, styled_body) = styled_plain.split_once("\n\n").unwrap();
+        // Body prefixes have identical visible costs. Headline symbols do not:
+        // compare each logical headline with its own real prefix column.
+        assert_eq!(plain_body, styled_body);
+        for (policy, headline) in [(plain(), plain_headline), (styled_policy, styled_headline)] {
+            let prefix = policy.diagnostic_prefix(crate::presentation::Severity::Error);
+            let column = console::measure_text_width(&prefix);
+            let lines = model.summary.lines(
+                crate::help::resolved_diagnostic_width(width),
+                column,
+                column,
+            );
+            let expected = lines
+                .iter()
+                .enumerate()
+                .map(|(index, line)| {
+                    if index == 0 {
+                        format!("{prefix}{line}")
+                    } else {
+                        format!("{}{line}", " ".repeat(column))
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert_eq!(headline, expected);
+        }
+        assert_neutral_supporting_and_usage(&styled);
+    }
+
+    #[test]
+    fn authored_parser_summary_and_choices_wrap_without_splitting_argument_atoms() {
+        let command = command();
+        let catalog = Catalog::new(&command);
+        let argument = "--a-long-option <VALUE WITH SPACES>";
+        let value = r"配置 é 🦀 value with spaces\n\x1b[2J";
+        let mut error = clap::Error::new(ErrorKind::InvalidValue).with_cmd(&command);
+        error.insert(
+            ContextKind::InvalidArg,
+            ContextValue::String(argument.into()),
+        );
+        error.insert(
+            ContextKind::InvalidValue,
+            ContextValue::String(value.into()),
+        );
+        error.insert(
+            ContextKind::ValidValue,
+            ContextValue::Strings(vec![
+                "first value with spaces".into(),
+                "second value with spaces".into(),
+                "third".into(),
+            ]),
+        );
+        let model = facts::adapt(&error, &catalog, Origin::Known(0)).unwrap();
+        let canonical = model.body();
+        assert!(canonical.starts_with(&format!("Invalid value '{value}' for '{argument}'.")));
+        assert!(canonical.contains(
+            "Possible values: first value with spaces, second value with spaces, or third"
+        ));
+        for width in [40, 80, 100, 200, 0] {
+            let output = model.render_at_width(plain(), width);
+            assert!(output.contains(value), "{output}");
+            assert!(output.contains(argument), "{output}");
+            assert!(output.contains("first value with spaces"), "{output}");
+            assert!(output.contains("second value with spaces"), "{output}");
+            assert_eq!(model.body(), canonical);
+            assert_width_and_style(&model, width);
+        }
+        let narrow = model.render_at_width(plain(), 40);
+        assert!(narrow.split("\n\n").next().unwrap().lines().count() > 1);
+        assert!(narrow.contains("\n                   second value with spaces,"));
+        assert_eq!(
+            model.render_at_width(plain(), 200),
+            model.render_at_width(plain(), 100)
+        );
+        assert_eq!(
+            model.render_at_width(plain(), 0),
+            model.render_at_width(plain(), 100)
+        );
+    }
+
+    #[test]
+    fn four_authored_suggestion_kinds_wrap_but_copied_suggestions_stay_opaque() {
+        let command = command();
+        let catalog = Catalog::new(&command);
+        let raw = "suggestion with spaces\x1b[2J\n";
+        let escaped = display(raw).to_string();
+        let copied =
+            "Copied framework suggestion with internal spaces that stays one opaque payload.";
+        for kind in [
+            ContextKind::SuggestedCommand,
+            ContextKind::SuggestedSubcommand,
+            ContextKind::SuggestedArg,
+            ContextKind::SuggestedValue,
+        ] {
+            for list in [false, true] {
+                let mut error = clap::Error::new(ErrorKind::UnknownArgument).with_cmd(&command);
+                error.insert(
+                    ContextKind::InvalidArg,
+                    ContextValue::String("--bad".into()),
+                );
+                let value = if list {
+                    ContextValue::Strings(vec![raw.into(), "another suggestion with spaces".into()])
+                } else {
+                    ContextValue::String(raw.into())
+                };
+                error.insert(kind, safe_context(kind, &value).unwrap());
+                error.insert(
+                    ContextKind::Suggested,
+                    ContextValue::StyledStrs(vec![copied.into()]),
+                );
+                let model = facts::adapt(&error, &catalog, Origin::Known(0)).unwrap();
+                let canonical = model.body();
+                assert!(canonical.contains(&format!("Tip: Did you mean '{escaped}'")));
+                if list {
+                    assert!(
+                        canonical.contains(&format!(
+                            "Tip: Did you mean '{escaped}' or 'another suggestion with spaces'?"
+                        )),
+                        "{canonical}"
+                    );
+                }
+                for width in [40, 80, 100] {
+                    let output = model.render_at_width(plain(), width);
+                    assert!(output.contains(&format!("'{escaped}'")), "{output}");
+                    assert!(output.contains(&format!("Tip: {copied}")), "{output}");
+                    assert!(!output.contains('\x1b'));
+                    assert!(!output.contains("\nspoof"));
+                    assert_eq!(model.body(), canonical);
+                    assert_width_and_style(&model, width);
+                }
+                assert!(
+                    model
+                        .render_at_width(plain(), 40)
+                        .contains(&format!("Tip: Did you mean\n       '{escaped}'")),
+                    "{}",
+                    model.render_at_width(plain(), 40)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn catalog_help_command_stays_atomic_while_outer_help_prose_wraps() {
+        let mut command = clap::Command::new("hydragen")
+            .bin_name("hydragen")
+            .styles(clap::builder::Styles::plain())
+            .color(clap::ColorChoice::Never)
+            .disable_help_subcommand(true)
+            .subcommand(
+                clap::Command::new("parent")
+                    .disable_help_subcommand(true)
+                    .subcommand(
+                        clap::Command::new("child")
+                            .disable_help_subcommand(true)
+                            .arg(clap::Arg::new("value").long("value").require_equals(true)),
+                    ),
+            );
+        command.build();
+        let error = command
+            .try_get_matches_from_mut(["hydragen", "parent", "child", "--value", "one"])
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::NoEquals);
+        let catalog = Catalog::new(&command);
+        let origin = catalog.resolve(&error);
+        assert_eq!(
+            catalog.entry(origin).map(|entry| entry.path.as_str()),
+            Some("hydragen parent child")
+        );
+        let model = facts::adapt(&error, &catalog, origin).unwrap();
+        assert_eq!(
+            model.help.as_ref().unwrap().to_string(),
+            "hydragen parent child --help"
+        );
+        let canonical = model.body();
+        let output = model.render_at_width(plain(), 40);
+        assert!(
+            output.contains("\n  'hydragen parent child --help'."),
+            "{output}"
+        );
+        assert!(canonical.contains("For more information, try 'hydragen parent child --help'."));
+        assert_width_and_style(&model, 40);
+    }
+
+    #[test]
+    fn conflict_required_argument_and_command_choice_lists_have_hanging_values() {
+        use ContextKind as K;
+        use ContextValue as V;
+        let command = command();
+        let catalog = Catalog::new(&command);
+        for (kind, context, label) in [
+            (
+                ErrorKind::ArgumentConflict,
+                vec![
+                    (K::InvalidArg, V::String("--left".into())),
+                    (
+                        K::PriorArg,
+                        V::Strings(vec![
+                            "--first <VALUE WITH SPACES>".into(),
+                            "--second <OTHER VALUE>".into(),
+                        ]),
+                    ),
+                ],
+                "Conflicting arguments:",
+            ),
+            (
+                ErrorKind::MissingRequiredArgument,
+                vec![(
+                    K::InvalidArg,
+                    V::Strings(vec![
+                        "--first <VALUE WITH SPACES>".into(),
+                        "--second <OTHER VALUE>".into(),
+                    ]),
+                )],
+                "Required arguments:",
+            ),
+            (
+                ErrorKind::MissingSubcommand,
+                vec![
+                    (K::InvalidSubcommand, V::String("hydragen".into())),
+                    (
+                        K::ValidSubcommand,
+                        V::Strings(vec![
+                            "--first <VALUE WITH SPACES>".into(),
+                            "--second <OTHER VALUE>".into(),
+                        ]),
+                    ),
+                ],
+                "Commands:",
+            ),
+        ] {
+            let mut error = clap::Error::new(kind).with_cmd(&command);
+            for (key, value) in context {
+                error.insert(key, value);
+            }
+            let model = facts::adapt(&error, &catalog, Origin::Known(0)).unwrap();
+            let canonical = model.body();
+            let output = model.render_at_width(plain(), 40);
+            let prefix = " ".repeat(2 + console::measure_text_width(label) + 1);
+            let quote = if kind == ErrorKind::ArgumentConflict {
+                "'"
+            } else {
+                ""
+            };
+            let conjunction = if kind == ErrorKind::MissingSubcommand {
+                "or "
+            } else {
+                ""
+            };
+            assert!(
+                output.contains(&format!(
+                    "\n{prefix}{conjunction}{quote}--second <OTHER VALUE>"
+                )),
+                "{output}"
+            );
+            assert!(output.contains("--first <VALUE WITH SPACES>"));
+            assert_eq!(model.body(), canonical);
+            assert_width_and_style(&model, 40);
+        }
+    }
+
+    #[test]
+    fn opaque_framework_fallback_remains_one_escaped_atom_at_every_width() {
+        let command = command();
+        let catalog = Catalog::new(&command);
+        let raw = "framework Custom detail with many internal spaces\x1b[2J\nand escaped controls";
+        let error = clap::Error::raw(ErrorKind::Format, raw);
+        let model = opaque(&error, &catalog, Origin::Unknown);
+        let canonical = model.body();
+        let escaped = display(error.render().ansi()).to_string();
+        assert!(canonical.contains(&format!("Details: {escaped}")));
+        for width in [40, 80, 100] {
+            let output = model.render_at_width(plain(), width);
+            assert!(output.contains(&format!("Details: {escaped}")), "{output}");
+            assert!(!output.contains('\x1b'));
+            assert!(!output.contains("\nand escaped controls"));
+            assert_eq!(model.body(), canonical);
+            // Unknown-origin fallback deliberately has no trusted Usage block.
+            assert!(!output.contains("\n  Usage:"));
+        }
     }
 
     #[test]
@@ -370,11 +674,14 @@ mod tests {
             let mut expected_details = vec![format!("Details: {}", display(&raw))];
             expected_details.extend(retained_facts.into_iter().map(str::to_owned));
             let model = opaque(&error, &catalog, Origin::Unknown);
-            assert_eq!(model.details, expected_details, "{kind:?}");
+            assert_eq!(model.details.plain_blocks(), expected_details, "{kind:?}");
             assert!(model.usage.is_none());
             assert!(model.example.is_none());
             assert!(model.correction.is_none());
-            assert_eq!(model.help.as_deref(), Some("hydragen --help"));
+            assert_eq!(
+                model.help.as_ref().map(ToString::to_string),
+                Some("hydragen --help".to_owned())
+            );
             let body = model.render(plain());
             assert_eq!(
                 body,
@@ -384,7 +691,7 @@ mod tests {
                         .iter()
                         .map(|detail| format!("  {detail}"))
                         .collect::<Vec<_>>()
-                        .join("\n")
+                        .join("\n\n")
                 ),
                 "{kind:?}"
             );
@@ -481,7 +788,7 @@ mod tests {
             ),
             (
                 vec!["hydragen", "init", "--format", "yam"],
-                "Error: Invalid value 'yam' for '--format <FORMAT>'.\n\n  Possible values: yaml, yml, toml, json, or jsonc\n  Tip: Did you mean 'yaml'?\n\n  Usage: hydragen init [OPTIONS]\n  Example: hydragen init --format yaml\n\n  For more information, try 'hydragen init --help'.\n",
+                "Error: Invalid value 'yam' for '--format <FORMAT>'.\n\n  Possible values: yaml, yml, toml, json, or jsonc\n\n  Tip: Did you mean 'yaml'?\n\n  Usage: hydragen init [OPTIONS]\n  Example: hydragen init --format yaml\n\n  For more information, try 'hydragen init --help'.\n",
             ),
         ] {
             let (error, command) = failure(&arguments);
@@ -498,8 +805,11 @@ mod tests {
             ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
         );
         let text = render(error, &command, plain());
-        assert!(text.contains("Commands: init or add"), "{text}");
-        assert!(!text.contains("Commands: init, add, or help"), "{text}");
+        assert!(text.contains("Commands: init, add, or remove"), "{text}");
+        assert!(
+            !text.contains("Commands: init, add, remove, or help"),
+            "{text}"
+        );
         assert!(!text.contains("Options:"));
         assert!(!text.contains("Build projects from shared layers"));
         assert!(text.ends_with("For more information, try 'hydragen --help'.\n"));
@@ -626,7 +936,7 @@ mod tests {
             console::strip_ansi_codes(&styled),
             format!("✕ {plain_text}")
         );
-        assert_neutral_usage_only(&styled);
+        assert_neutral_supporting_and_usage(&styled);
     }
 
     #[test]
@@ -821,7 +1131,12 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(blocks[0].starts_with("Error: "), "{text}");
         assert!(blocks[0].ends_with('.'), "summary punctuation: {text}");
-        assert_eq!(blocks[0].lines().count(), 1);
+        for continuation in blocks[0].lines().skip(1) {
+            assert!(
+                continuation.starts_with("       "),
+                "headline continuation must hang under its message: {text}"
+            );
+        }
         assert!(
             blocks
                 .last()
@@ -979,15 +1294,18 @@ mod tests {
             };
             let catalog = Catalog::new(&command);
             let error = make_error();
-            assert!(
-                facts::adapt(&error, &catalog, catalog.resolve(&error)).is_some(),
-                "{kind:?} must use the facts adapter, not fallback"
-            );
+            let model = facts::adapt(&error, &catalog, catalog.resolve(&error))
+                .unwrap_or_else(|| panic!("{kind:?} must use the facts adapter, not fallback"));
+            let canonical = model.body();
             let text = render(error, &command, plain());
             assert_family(&text);
             assert!(!text.contains("Could not parse"), "{kind:?}: {text}");
             for snippet in snippets {
-                assert!(text.contains(snippet), "{kind:?}, {snippet}: {text}");
+                let snippet = snippet.strip_prefix("Error: ").unwrap_or(snippet);
+                assert!(
+                    canonical.contains(snippet),
+                    "{kind:?}, {snippet}: {canonical}"
+                );
             }
             let styled = render(
                 make_error(),
@@ -997,8 +1315,18 @@ mod tests {
                     basic: false,
                 },
             );
-            assert_eq!(console::strip_ansi_codes(&styled), format!("✕ {text}"));
-            assert_neutral_usage_only(&styled);
+            assert_eq!(
+                styled,
+                model.render_at_width(
+                    Presentation {
+                        decorated: true,
+                        basic: false,
+                    },
+                    crate::help::diagnostic_width(),
+                )
+            );
+            assert_width_and_style(&model, 100);
+            assert_neutral_supporting_and_usage(&styled);
         }
         let (error, command) = failure(&["hydragen"]);
         assert_eq!(error.kind(), E::DisplayHelpOnMissingArgumentOrSubcommand);
@@ -1009,8 +1337,11 @@ mod tests {
     fn optional_blocks_have_no_filler_and_usage_example_are_always_one_group() {
         let command = command();
         let catalog = Catalog::new(&command);
-        let mut model =
-            Diagnostic::for_usage("A problem occurred.".into(), &catalog, Origin::Unknown);
+        let mut model = Diagnostic::for_usage(
+            DiagnosticText::prose("A problem occurred."),
+            &catalog,
+            Origin::Unknown,
+        );
         let text = model.render(plain());
         assert_family(&text);
         assert_eq!(text.strip_suffix('\n').unwrap().split("\n\n").count(), 2);
@@ -1019,13 +1350,16 @@ mod tests {
         }
         model.usage = Some("Usage: hydragen [OPTIONS] <COMMAND>".into());
         model.example = Some("hydragen init --format yaml");
-        model.details = vec![
-            "Possible values: yaml, json".into(),
-            "Tip: Did you mean 'yaml'?".into(),
-        ];
+        model.details.field("Possible values:", "yaml or json");
+        model.details.field(
+            "Tip:",
+            DiagnosticText::prose("Did you mean '")
+                .then_literal("yaml")
+                .then_prose("'?"),
+        );
         let text = model.render(plain());
         assert_family(&text);
-        assert_eq!(text.strip_suffix('\n').unwrap().split("\n\n").count(), 4);
+        assert_eq!(text.strip_suffix('\n').unwrap().split("\n\n").count(), 5);
         assert!(text.contains("<COMMAND>\n  Example:"));
     }
 
@@ -1097,12 +1431,29 @@ mod tests {
             ),
         ] {
             let mut error = clap::Error::new(kind).with_cmd(&command);
+            error.insert(K::Usage, V::StyledStr(command.clone().render_usage()));
             for (key, value) in fields {
                 error.insert(key, value);
             }
+            let catalog = Catalog::new(&command);
+            let mut escaped = clap::Error::new(kind).with_cmd(&command);
+            for (key, value) in error.context() {
+                escaped.insert(key, safe_context(key, value).unwrap());
+            }
+            let model = facts::adapt(&escaped, &catalog, catalog.resolve(&escaped)).unwrap();
+            let canonical = model.body();
+            assert!(canonical.contains(expected), "{canonical}");
             let text = render(error, &command, plain());
-            assert!(text.contains(expected), "{text}");
+            assert_eq!(text, model.render(plain()));
             assert!(!text.contains("Could not parse"));
+            for width in [40, 80, 100, 0, 200] {
+                let output = model.render_at_width(plain(), width);
+                assert!(output.contains(r"second\nvalue"), "{output}");
+                assert!(!output.contains("second\nvalue"), "{output}");
+                assert!(!output.contains('\x1b'), "{output}");
+                assert_eq!(model.body(), canonical);
+                assert_width_and_style(&model, width);
+            }
         }
     }
 
@@ -1245,11 +1596,48 @@ mod tests {
             command.build();
             let error = command.try_get_matches_from_mut(arguments).unwrap_err();
             assert_eq!(error.kind(), kind);
+            let catalog = Catalog::new(&command);
+            let model = facts::adapt(&error, &catalog, catalog.resolve(&error))
+                .unwrap_or_else(|| panic!("{kind:?} must use the typed fact adapter"));
+            let canonical = model.body();
+            let literal_facts = [ContextKind::InvalidArg, ContextKind::InvalidValue]
+                .into_iter()
+                .filter_map(|key| match error.get(key) {
+                    Some(ContextValue::String(value)) => Some(value.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert!(!literal_facts.is_empty());
             let text = render(error, &command, plain());
             assert_family(&text);
             assert!(!text.contains("Could not parse"), "{kind:?}: {text}");
             for snippet in snippets {
-                assert!(text.contains(snippet), "{kind:?}, {snippet}: {text}");
+                assert!(
+                    canonical.contains(snippet),
+                    "{kind:?}, {snippet}: {canonical}"
+                );
+            }
+            for width in [40, 80, 100] {
+                for decorated in [false, true] {
+                    let output = model.render_at_width(
+                        Presentation {
+                            decorated,
+                            basic: false,
+                        },
+                        width,
+                    );
+                    let unstyled = console::strip_ansi_codes(&output);
+                    for literal in &literal_facts {
+                        assert!(
+                            unstyled.contains(literal),
+                            "{kind:?}, literal {literal:?}: {output}"
+                        );
+                    }
+                    assert!(unstyled.contains("\n  Usage:"), "{output}");
+                    assert!(!unstyled.contains("Could not parse"), "{output}");
+                }
+                assert_width_and_style(&model, width);
+                assert_eq!(model.body(), canonical);
             }
         }
     }

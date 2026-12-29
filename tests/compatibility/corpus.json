@@ -49,11 +49,11 @@
         "layer.json": "{\"name\":\"consumer\",\"hydragen\":\">=0.1.0   <2.0.0\",\"custom\":{\"keep\":false}}\n",
         "shared/layer.json": "{\"name\":\"shared\",\"hydragen\":\">=0.1.0 <2.0.0\",\"questions\":{\"enabled\":{\"type\":\"boolean\"}}}\n"
       },
-      "command": {"operation": "add", "sources": ["./shared"], "answers": {"shared": {"enabled": false}}},
+      "command": {"operation": "add", "sources": ["./shared"], "answers": {"./shared": {"enabled": false}}},
       "expect": {
         "exit": "success",
         "documents": {
-          "layer.json": {"name": "consumer", "hydragen": ">=0.1.0   <2.0.0", "custom": {"keep": false}, "dependencies": ["./shared"], "answers": {"shared": {"enabled": false}}}
+          "layer.json": {"name": "consumer", "hydragen": ">=0.1.0   <2.0.0", "custom": {"keep": false}, "dependencies": ["./shared"], "answers": {"./shared": {"enabled": false}}}
         },
         "unchanged": ["shared/layer.json"],
         "absent": ["layer.yaml"]
@@ -137,7 +137,7 @@
       "command": {"operation": "add", "sources": ["./shared"]},
       "expect": {
         "exit": "refusal",
-        "stderrContains": ["Could not complete the local dependency check for adding shared to consumer.", "./missing", "No files were changed."],
+        "stderrContains": ["Could not complete the local dependency check for adding shared to consumer:", "./missing", "No files were changed."],
         "documents": {},
         "unchanged": ["layer.json", "shared/layer.json"],
         "absent": ["layer.yaml", "shared/missing"]

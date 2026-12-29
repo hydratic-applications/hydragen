@@ -24,6 +24,7 @@ fn fixture(questions: Value, saved: Option<Value>) -> (tempfile::TempDir, PathBu
     let root = tempfile::tempdir().unwrap();
     let mut current = json!({"hydragen":"=0.1.0", "name":"app"});
     if let Some(saved) = saved {
+        current["dependencies"] = json!(["../source"]);
         current["answers"] = saved;
     }
     let app = write(root.path(), "app", current);
@@ -193,7 +194,7 @@ fn presence_policy_does_not_wrap_source_resources_or_reinterpret_nested_optional
 
 #[test]
 fn required_empty_is_rejected_for_saved_file_inline_collected_and_final_answer_values() {
-    let (_root, app) = fixture(json!({"q":true}), Some(json!({"source":{"q":""}})));
+    let (_root, app) = fixture(json!({"q":true}), Some(json!({"../source":{"q":""}})));
     let add = prepare_add(&app, &["../source".into()]).unwrap();
     let failure = prepare_questions(&add).unwrap_err();
     assert!(matches!(
@@ -215,11 +216,11 @@ fn required_empty_is_rejected_for_saved_file_inline_collected_and_final_answer_v
         Err(AnswerValidationError::RequiredEmpty(_))
     ));
     let path = root.path().join("answers.json");
-    fs::write(&path, r#"{"source":{"q":""}}"#).unwrap();
+    fs::write(&path, r#"{"../source":{"q":""}}"#).unwrap();
     for supplied in [
         decode_answer_file(root.path(), Path::new("answers.json")).unwrap(),
-        decode_inline_answers(r#"{"source":{"q":""}}"#).unwrap(),
-        SuppliedAnswers::from_value(json!({"source":{"q":""}}), None).unwrap(),
+        decode_inline_answers(r#"{"../source":{"q":""}}"#).unwrap(),
+        SuppliedAnswers::from_value(json!({"../source":{"q":""}}), None).unwrap(),
     ] {
         let failure = plan.complete(&supplied).unwrap_err();
         assert!(matches!(
@@ -250,7 +251,7 @@ fn optional_omission_completes_every_route_but_explicit_empty_stays_a_valid_valu
             "empty":{"optional":true,"type":"string"},
             "object":{"optional":true,"type":"object","required":["host"]}
         }),
-        Some(json!({"source":{"required":false}})),
+        Some(json!({"../source":{"required":false}})),
     );
     let add = prepare_add(&app, &["../source".into()]).unwrap();
     let plan = prepare_questions(&add).unwrap();
@@ -267,19 +268,19 @@ fn optional_omission_completes_every_route_but_explicit_empty_stays_a_valid_valu
     }
     fs::write(
         root.path().join("answers.json"),
-        r#"{"source":{"empty":""}}"#,
+        r#"{"../source":{"empty":""}}"#,
     )
     .unwrap();
     for supplied in [
-        SuppliedAnswers::from_value(json!({"source":{"empty":""}}), None).unwrap(),
-        decode_inline_answers(r#"{"source":{"empty":""}}"#).unwrap(),
+        SuppliedAnswers::from_value(json!({"../source":{"empty":""}}), None).unwrap(),
+        decode_inline_answers(r#"{"../source":{"empty":""}}"#).unwrap(),
         decode_answer_file(root.path(), Path::new("answers.json")).unwrap(),
     ] {
         let additions = plan.complete(&supplied).unwrap();
         assert_eq!(additions.entries()[0].value, json!(""));
         additions.entries()[0].validate().unwrap();
     }
-    let invalid = decode_inline_answers(r#"{"source":{"object":{}}}"#).unwrap();
+    let invalid = decode_inline_answers(r#"{"../source":{"object":{}}}"#).unwrap();
     assert!(matches!(
         &plan.complete(&invalid).unwrap_err().issues[0].error,
         QuestionError::InvalidAnswer {
@@ -294,7 +295,7 @@ fn optional_omission_completes_every_route_but_explicit_empty_stays_a_valid_valu
 fn invalid_saved_optional_values_are_fatal_and_cannot_be_replaced_or_ignored() {
     let (_root, app) = fixture(
         json!({"q":{"optional":true,"type":"integer"}}),
-        Some(json!({"source":{"q":"invalid"}})),
+        Some(json!({"../source":{"q":"invalid"}})),
     );
     let add = prepare_add(&app, &["../source".into()]).unwrap();
     let failure = prepare_questions(&add).unwrap_err();

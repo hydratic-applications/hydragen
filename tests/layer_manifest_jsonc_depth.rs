@@ -306,7 +306,10 @@ fn jsonc_depth_real_cli_add_uses_the_default_stack_at_512_and_rejects_513_withou
                     "default-stack CLI failed or crashed: shape={shape}, empty={empty}, depth={depth}, status={:?}\nstdout={stdout}\nstderr={stderr}",
                     output.status
                 );
-                assert!(stdout.contains("Added depth to app."), "{stdout}");
+                assert!(
+                    stdout.contains("Added ../source (depth) to app."),
+                    "{stdout}"
+                );
                 let document: Value =
                     serde_json::from_slice(&fs::read(&destination_path).unwrap()).unwrap();
                 assert_eq!(
@@ -382,7 +385,10 @@ fn jsonc_depth_real_cli_add_canonicalizes_deep_destinations_on_the_default_stack
                     "default-stack CLI failed or crashed while updating a deep destination: shape={shape}, empty={empty}, status={:?}\nstdout={stdout}\nstderr={stderr}",
                     output.status
                 );
-                assert!(stdout.contains("Added dependency to depth."), "{stdout}");
+                assert!(
+                    stdout.contains("Added ../source (dependency) to depth."),
+                    "{stdout}"
+                );
                 assert_ne!(written, original_destination.as_bytes());
                 // Only the verification loader uses the larger test stack.
                 // The completed child above already had to load, validate,

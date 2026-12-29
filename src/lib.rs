@@ -13,6 +13,7 @@ pub mod diagnostic_text;
 pub mod inline_list;
 pub mod layer_manifest;
 pub mod questions;
+pub mod removal;
 pub mod replacement;
 pub use layer_manifest::{
     EncodeError, LayerManifestCandidate, LayerManifestDiscovery, LayerManifestError,
@@ -233,7 +234,7 @@ pub enum InitCreationState {
 #[derive(Debug)]
 pub struct InitCreationError {
     pub error: InitError,
-    pub discovery: Option<LayerManifestDiscovery>,
+    pub discovery: Option<Box<LayerManifestDiscovery>>,
     pub state: InitCreationState,
 }
 
@@ -301,7 +302,7 @@ fn create_init_writing(
             return Err(if source.kind() == io::ErrorKind::AlreadyExists {
                 InitCreationError {
                     error: InitError::ExistingLayerManifest { path: path.clone() },
-                    discovery: observe(&prepared.directory).ok(),
+                    discovery: observe(&prepared.directory).ok().map(Box::new),
                     state: InitCreationState::NotCreated,
                 }
             } else {
