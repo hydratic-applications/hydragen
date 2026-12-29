@@ -880,10 +880,16 @@ Only byte-identical canonical all-repeat success reports no changes needed.
 Formatting-only updates use green success and explicitly report that the layer
 manifest was formatted, without claiming a new dependency or answer. Keep this
 typed actual outcome separate from semantic dependency/answer counts.
-Answer-only updates must report recorded answers, not a no-op. Guided completion uses the cliclack
-session on stderr without a duplicate stdout result. Keep per-group first-appearance
-order, shared plain/styled status rules, and stderr warnings/errors. Present
-failures through the diagnostic reference's direct-single or ordered-source-group
+When references are added, keep the dependency result without an additional
+answer-saving summary, even if answers are saved for an already-present
+dependency. Answer-only updates use `Saved answers for <names> to <destination>.`
+with only layers receiving new answers, once each in request order, joined with
+comma-space; omit reference outcome lists. Use green success and bold names where
+eligible. Never append a counted `Answers saved` block or list answer payloads.
+Apply this wording to guided and unguided execution alike. Guided completion uses
+the cliclack session on stderr without a duplicate stdout result. Keep per-group
+first-appearance order, shared plain/styled status rules, and stderr warnings/errors.
+Present failures through the diagnostic reference's direct-single or ordered-source-group
 structure, preserving actionable path context and deduplicated warnings before
 dependent failures.
 

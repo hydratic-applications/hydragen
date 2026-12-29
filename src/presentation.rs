@@ -188,67 +188,29 @@ impl Presentation {
                 green.apply_to(".")
             );
         }
-        if changes.new_answers == 0 {
+        if changes.kind != ChangeKind::AnswersOnly {
             return self.add_success(plan);
         }
         let destination = &plan.current().metadata.name;
-        let saved = answers.saved_layers();
         let green = self.style().green();
-        if changes.kind == ChangeKind::AnswersOnly && plan.requested_sources().len() == 1 {
-            return format!(
-                "{}{}{}{}{}\n",
-                green.apply_to(if self.decorated {
-                    "✓ Saved answers for "
-                } else {
-                    "Saved answers for "
-                }),
-                green.clone().bold().apply_to(saved[0]),
-                green.apply_to(" in "),
-                green.clone().bold().apply_to(destination),
-                green.apply_to(".")
-            );
-        }
-        let mut output = if changes.kind == ChangeKind::AnswersOnly {
-            let prefix = if self.decorated {
-                "✓ Dependencies updated for "
+        let saved = answers
+            .saved_layers()
+            .into_iter()
+            .map(|name| green.clone().bold().apply_to(name).to_string())
+            .collect::<Vec<_>>()
+            .join(&green.apply_to(", ").to_string());
+        format!(
+            "{}{}{}{}{}\n",
+            green.apply_to(if self.decorated {
+                "✓ Saved answers for "
             } else {
-                "Dependencies updated for "
-            };
-            let mut output = format!(
-                "{}{}{}",
-                green.apply_to(prefix),
-                green.clone().bold().apply_to(destination),
-                green.apply_to(".")
-            );
-            let names: Vec<_> = plan
-                .already_present()
-                .iter()
-                .map(|entry| entry.name.as_str())
-                .collect();
-            self.add_group(&mut output, "Already present", &names);
-            output
-        } else {
-            // Actual dependency additions already use the green legacy layout.
-            self.add_success(plan).trim_end_matches('\n').to_owned()
-        };
-        self.add_group(&mut output, "Answers saved", &saved);
-        output.push('\n');
-        output
-    }
-
-    fn add_group(self, output: &mut String, label: &str, names: &[&str]) {
-        if names.is_empty() {
-            return;
-        }
-        output.push_str(&format!(
-            "\n\n{} {}",
-            self.style().bold().apply_to(label),
-            self.style().dim().apply_to(format!("({})", names.len()))
-        ));
-        for name in names {
-            output.push_str("\n  ");
-            output.push_str(name);
-        }
+                "Saved answers for "
+            }),
+            saved,
+            green.apply_to(" to "),
+            green.clone().bold().apply_to(destination),
+            green.apply_to(".")
+        )
     }
 
     pub fn add_success(self, plan: &hydragen::dependencies::AddPlan) -> String {
@@ -684,9 +646,9 @@ mod tests {
             .unwrap();
             let answers = questions.complete(&supplied).unwrap();
             let expected = if repeat {
-                "Saved answers for rules in app.\n"
+                "Saved answers for rules to app.\n"
             } else {
-                "Added rules to app.\n\nAnswers saved (1)\n  rules\n"
+                "Added rules to app.\n"
             };
             assert_eq!(
                 presentation(false).add_completion(
@@ -730,66 +692,105 @@ mod tests {
     }
 
     #[test]
-    fn multi_layer_answer_only_completion_groups_requested_layers_without_exposing_values() {
-        let root = tempfile::tempdir().unwrap();
-        let app = root.path().join("app");
-        std::fs::create_dir(&app).unwrap();
-        std::fs::write(
-            app.join("layer.json"),
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../rules","../tooling"]}"#,
-        )
-        .unwrap();
-        for name in ["rules", "tooling"] {
-            let source = root.path().join(name);
-            std::fs::create_dir(&source).unwrap();
-            std::fs::write(
-                source.join("layer.json"),
-                serde_json::json!({"name": name, "hydragen":"=0.1.0", "questions": {"q": true}})
-                    .to_string(),
-            )
-            .unwrap();
-        }
-        let plan =
-            hydragen::dependencies::prepare_add(&app, &["../tooling".into(), "../rules".into()])
-                .unwrap();
-        let questions = hydragen::questions::prepare_questions(&plan).unwrap();
-        let supplied = hydragen::questions::SuppliedAnswers::from_value(
-            serde_json::json!({
-                "rules": {"q": "private-rules-answer"},
-                "tooling": {"q": "private-tooling-answer"}
-            }),
-            None,
-        )
-        .unwrap();
-        let answers = questions.complete(&supplied).unwrap();
-        assert_eq!(
-            answers.changes(&plan).kind,
-            hydragen::questions::ChangeKind::AnswersOnly
-        );
-        for decorated in [false, true] {
-            let presentation = presentation(decorated);
-            let output = presentation.add_completion(
-                &plan,
-                &answers,
-                crate::diagnostics::AddCompletionState::Updated,
-            );
-            let plain = console::strip_ansi_codes(&output);
-            assert_eq!(
-                plain,
-                format!(
-                    "{}Dependencies updated for app.\n\nAlready present (2)\n  tooling\n  rules\n\nAnswers saved (2)\n  tooling\n  rules\n",
-                    if decorated { "✓ " } else { "" }
+    fn answer_only_completion_names_only_receiving_layers_in_deduplicated_request_order() {
+        for scoped in [false, true] {
+            for subset in [false, true] {
+                let root = tempfile::tempdir().unwrap();
+                let app = root.path().join("app");
+                let name = |name: &str| {
+                    if scoped {
+                        format!("@example/{name}")
+                    } else {
+                        name.to_owned()
+                    }
+                };
+                let destination = name("app");
+                let rules = name("rules");
+                let tooling = name("tooling");
+                std::fs::create_dir(&app).unwrap();
+                let mut document = serde_json::json!({
+                    "name": destination, "hydragen":"=0.1.0",
+                    "dependencies":["../rules","../tooling"]
+                });
+                if subset {
+                    document["answers"] = serde_json::json!({
+                        (rules.clone()): {"q": "private-rules-answer", "r": false}
+                    });
+                }
+                std::fs::write(app.join("layer.json"), document.to_string()).unwrap();
+                for directory in ["rules", "tooling"] {
+                    let source = root.path().join(directory);
+                    std::fs::create_dir(&source).unwrap();
+                    std::fs::write(
+                        source.join("layer.json"),
+                        serde_json::json!({
+                            "name": name(directory), "hydragen":"=0.1.0",
+                            "questions": {"q": true, "r": true}
+                        })
+                        .to_string(),
+                    )
+                    .unwrap();
+                }
+                let plan = hydragen::dependencies::prepare_add(
+                    &app,
+                    &[
+                        "../tooling".into(),
+                        "../rules".into(),
+                        "../tooling/./".into(),
+                    ],
                 )
-            );
-            assert!(!output.contains("private-"));
-            assert!(!output.contains("No changes needed"));
-            assert!(!output.contains("\x1b[34m"));
-            let mut existing = output.clone();
-            presentation.add_group(&mut existing, "Added", &[]);
-            assert_eq!(
-                existing, output,
-                "empty groups must not add a separator or count"
-            );
+                .unwrap();
+                let questions = hydragen::questions::prepare_questions(&plan).unwrap();
+                let supplied = hydragen::questions::SuppliedAnswers::from_value(
+                    serde_json::json!({
+                        (rules.clone()): {"q": "private-rules-answer", "r": false},
+                        (tooling.clone()): {"q": "private-tooling-answer", "r": 0}
+                    }),
+                    None,
+                )
+                .unwrap();
+                let answers = questions.complete(&supplied).unwrap();
+                assert_eq!(
+                    answers.changes(&plan).kind,
+                    hydragen::questions::ChangeKind::AnswersOnly
+                );
+                let receiving = if subset {
+                    vec![tooling.as_str()]
+                } else {
+                    vec![tooling.as_str(), rules.as_str()]
+                };
+                for decorated in [false, true] {
+                    let presentation = presentation(decorated);
+                    let output = presentation.add_completion(
+                        &plan,
+                        &answers,
+                        crate::diagnostics::AddCompletionState::Updated,
+                    );
+                    assert_eq!(
+                        console::strip_ansi_codes(&output),
+                        format!(
+                            "{}Saved answers for {} to {destination}.\n",
+                            if decorated { "✓ " } else { "" },
+                            receiving.join(", ")
+                        )
+                    );
+                    assert!(!output.contains("private-"));
+                    assert!(!output.contains("No changes needed"));
+                    assert!(!output.contains("\x1b[34m"));
+                    for name in receiving.iter().copied().chain([destination.as_str()]) {
+                        assert!(
+                            output.contains(
+                                &presentation
+                                    .style()
+                                    .green()
+                                    .bold()
+                                    .apply_to(name)
+                                    .to_string()
+                            )
+                        );
+                    }
+                }
+            }
         }
     }
 
