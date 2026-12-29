@@ -663,7 +663,7 @@ fn assert_pipeline_evidence(choices: &[Choice], scenario: &str) {
         assert_eq!(choices.len(), 4);
         assert_eq!(choices[0].name, "A company-like project name");
         assert_eq!(choices[0].summary, "project metadata");
-        assert_eq!(git.summary, "Git, GitHub organisation");
+        assert_eq!(git.summary, "Git and GitHub organisation");
         assert_eq!(git.records.len(), 2);
         assert!(git.hint.contains("GIT_AUTHOR_NAME"));
         assert!(git.hint.contains("GitHub organisation same-name-org"));
@@ -682,7 +682,7 @@ fn assert_pipeline_evidence(choices: &[Choice], scenario: &str) {
         if neutral {
             "GitHub organisation"
         } else {
-            "GitHub organisation, GitHub remote"
+            "GitHub organisation and GitHub remote"
         }
     );
     assert_eq!(git.hint, "GIT_AUTHOR_NAME");
@@ -1635,7 +1635,7 @@ fn ready_unicode_and_basic_summaries_keep_exact_rows_and_persist_skip() {
         let mut driver = TerminalDriver::pipeline("pipeline-unicode", term, 120, 24, None);
         let initial = driver.pipeline_name();
         for (name, summary) in [
-            (DEFAULT_AUTHOR, "Git, GitHub organisation"),
+            (DEFAULT_AUTHOR, "Git and GitHub organisation"),
             ("Fixture GitHub person", "GitHub"),
             ("Membership-only name", "GitHub organisation"),
         ] {
@@ -1646,7 +1646,7 @@ fn ready_unicode_and_basic_summaries_keep_exact_rows_and_persist_skip() {
         }
         for (name, action, expected_detail) in [
             ("A company-like project name", false, "project metadata"),
-            (DEFAULT_AUTHOR, false, "Git, GitHub organisation"),
+            (DEFAULT_AUTHOR, false, "Git and GitHub organisation"),
             ("Fixture GitHub person", false, "GitHub"),
             ("Membership-only name", false, "GitHub organisation"),
             ("Enter another author", true, ""),
@@ -1700,7 +1700,7 @@ fn ready_promoted_memberships_keep_all_widths_actions_and_persist_last_author() 
         assert_eq!(focused_author(&initial), ("Context organisation", true));
         assert_eq!(
             author_detail(&initial),
-            "GitHub organisation, GitHub remote"
+            "GitHub organisation and GitHub remote"
         );
         for index in 0..32 {
             let label = format!("Z organisation {index:02}");
@@ -1832,7 +1832,7 @@ fn ready_real_collectors_promote_from_thirty_three_memberships_and_write_selecte
     assert_eq!(focused_author(&initial), ("Context organisation", true));
     assert_eq!(
         author_detail(&initial),
-        "GitHub organisation, GitHub remote"
+        "GitHub organisation and GitHub remote"
     );
     let selected = driver.focus_author("Z organisation 31", false);
     assert_eq!(focused_author(&selected), ("Z organisation 31", true));

@@ -964,7 +964,7 @@ fn duplicate_warning_uses_shared_yellow_headline_once_before_red_errors() {
     assert!(output.raw.contains("\x1b[31m"));
     assert_eq!(plain.matches("▲ Warning:").count(), 1);
     assert!(plain.find("▲ Warning:").unwrap() < plain.find("✕ Error:").unwrap());
-    assert!(plain.contains("layer.yaml, layer.json."));
+    assert!(plain.contains("layer.yaml and layer.json."));
     assert!(plain.contains("layer.yaml takes priority"));
     output.evidence("warning-before-errors-80");
 }

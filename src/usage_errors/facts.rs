@@ -2,6 +2,7 @@
 //! supplies choices/suggestions, and owns all argument parsing.
 
 use clap::error::{ContextKind as K, ContextValue as V, ErrorKind as E};
+use hydragen::inline_list::Conjunction::{self, And, Or};
 
 use super::{
     Diagnostic,
@@ -35,7 +36,7 @@ pub(super) fn adapt(
                     format!("The {noun} '{invalid}' cannot be used with '{prior}'.")
                 }
                 V::Strings(prior) if !prior.is_empty() => {
-                    details.push(format!("Conflicting arguments: {}", quoted(prior)));
+                    details.push(format!("Conflicting arguments: {}", quoted(prior, And)));
                     format!("The {noun} '{invalid}' conflicts with other arguments.")
                 }
                 V::None => format!("The {noun} '{invalid}' cannot be used with other arguments."),
@@ -51,7 +52,7 @@ pub(super) fn adapt(
             let value = fields.string(K::InvalidValue)?;
             let values = fields.strings(K::ValidValue)?;
             if !values.is_empty() {
-                details.push(format!("Possible values: {}", values.join(", ")));
+                details.push(format!("Possible values: {}", Or.join(values)));
             }
             recovery = catalog.recovery(origin, error.kind(), argument);
             if value.is_empty() {
@@ -75,7 +76,7 @@ pub(super) fn adapt(
             match recovery.and_then(|content| content.summary) {
                 Some(summary) => summary.to_owned(),
                 None => {
-                    details.push(format!("Required arguments: {}", missing.join(", ")));
+                    details.push(format!("Required arguments: {}", And.join(missing)));
                     "Required arguments are missing.".to_owned()
                 }
             }
@@ -84,7 +85,7 @@ pub(super) fn adapt(
             let parent = fields.string(K::InvalidSubcommand)?;
             let commands = fields.strings(K::ValidSubcommand)?;
             if !commands.is_empty() {
-                details.push(format!("Commands: {}", commands.join(", ")));
+                details.push(format!("Commands: {}", Or.join(commands)));
             }
             format!("'{parent}' requires a command.")
         }
@@ -125,7 +126,7 @@ pub(super) fn adapt(
             if commands.is_empty() {
                 "Arguments are required.".to_owned()
             } else {
-                details.push(format!("Commands: {}", commands.join(", ")));
+                details.push(format!("Commands: {}", Or.join(&commands)));
                 "A command is required.".to_owned()
             }
         }
@@ -141,7 +142,7 @@ pub(super) fn adapt(
         match fields.value(kind) {
             Some(V::String(value)) => details.push(format!("Tip: Did you mean '{value}'?")),
             Some(V::Strings(values)) if !values.is_empty() => {
-                details.push(format!("Tip: Did you mean {}?", quoted(values)))
+                details.push(format!("Tip: Did you mean {}?", quoted(values, Or)))
             }
             Some(V::Strings(_)) | None => {}
             _ => return None,
@@ -175,12 +176,12 @@ pub(super) fn adapt(
     Some(model)
 }
 
-fn quoted(values: &[String]) -> String {
-    values
+fn quoted(values: &[String], conjunction: Conjunction) -> String {
+    let quoted = values
         .iter()
         .map(|value| format!("'{value}'"))
-        .collect::<Vec<_>>()
-        .join(", ")
+        .collect::<Vec<_>>();
+    conjunction.join(&quoted)
 }
 
 fn value_verb(count: isize, purpose: &str) -> &'static str {

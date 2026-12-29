@@ -15,6 +15,61 @@ struct Fixture {
     app: PathBuf,
 }
 
+#[test]
+fn inline_answer_lists_use_conjunctions_and_oxford_commas_for_inline_and_file_input() {
+    for (count, names) in [
+        (1, "tooling"),
+        (2, "tooling and rules"),
+        (3, "tooling, rules, and ui"),
+        (4, "tooling, rules, ui, and docs"),
+    ] {
+        for file in [false, true] {
+            let fixture = Fixture::new();
+            let layers = ["tooling", "rules", "ui", "docs"];
+            let references = ["../tooling", "../rules", "../ui", "../docs"];
+            let mut supplied = serde_json::Map::new();
+            for name in &layers[..count] {
+                question_source(&fixture, name, json!({"q": {"type": "boolean"}}));
+                supplied.insert((*name).into(), json!({"q": false}));
+            }
+            fixture.current(
+                LayerManifestFormat::Json,
+                &json!({
+                    "name": "app", "hydragen": "=0.1.0",
+                    "dependencies": &references[..count]
+                })
+                .to_string(),
+            );
+            let answers = serde_json::Value::Object(supplied);
+            let inline = answers.to_string();
+            let input = if file {
+                fs::write(fixture.app.join("answers.json"), &inline).unwrap();
+                "answers.json"
+            } else {
+                inline.as_str()
+            };
+            let mut args = vec!["add"];
+            args.extend_from_slice(&references[..count]);
+            args.push(references[0]); // Repeat does not create another list item.
+            args.extend(["--answers", input]);
+            let output = fixture.run(&args);
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            assert!(output.stderr.is_empty());
+            assert_eq!(
+                text(&output.stdout),
+                format!("Saved answers for {names} to app.\n")
+            );
+            let stored = hydragen::discover(&fixture.app)
+                .unwrap()
+                .load()
+                .unwrap()
+                .document;
+            assert_eq!(stored["answers"], answers);
+            assert_eq!(stored["dependencies"], json!(&references[..count]));
+        }
+    }
+}
+
 impl Fixture {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
@@ -563,7 +618,7 @@ fn discovery_warnings_are_once_per_directory_before_selected_failure_without_fal
             2,
             "{error}"
         );
-        assert_eq!(error.matches("layer.yaml, layer.json.").count(), 2);
+        assert_eq!(error.matches("layer.yaml and layer.json.").count(), 2);
         assert!(error.contains("layer.yaml takes priority"));
         if malformed {
             assert!(error.rfind("Warning:").unwrap() < error.find("Error:").unwrap());
@@ -1315,7 +1370,7 @@ fn answer_groups_follow_explicit_requests_and_do_not_collect_unrequested_or_tran
     fs::write(fixture.app.join("layer.yaml"), document.to_string()).unwrap();
     let output = fixture.run(&args);
     assert!(output.status.success(), "{}", text(&output.stderr));
-    assert_eq!(text(&output.stdout), "Saved answers for b, a to app.\n");
+    assert_eq!(text(&output.stdout), "Saved answers for b and a to app.\n");
     let stored = hydragen::discover(&fixture.app)
         .unwrap()
         .load()

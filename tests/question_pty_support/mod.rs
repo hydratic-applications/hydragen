@@ -21,6 +21,7 @@ static TERMINAL: Mutex<()> = Mutex::new(());
 #[derive(Default)]
 pub struct Settings<'a> {
     pub narrow: bool,
+    pub columns: Option<u16>,
     pub no_color: bool,
     pub ci: bool,
     /// A dedicated input tty for physical loss, or a regular file for input gating.
@@ -116,7 +117,9 @@ impl Session {
             }
         };
         let system = native_pty_system();
-        let width = if settings.narrow { 40 } else { 80 };
+        let width = settings
+            .columns
+            .unwrap_or(if settings.narrow { 40 } else { 80 });
         let size = PtySize {
             rows: 24,
             cols: width,

@@ -604,12 +604,12 @@ fn replacement_parts(
             ));
         }
         model.correction = Some(match operation {
-            hydragen::replacement::ReplaceLayerManifestOperation::InspectTarget => "Check that the selected layer manifest exists, is accessible and is a regular file rather than a symlink.",
+            hydragen::replacement::ReplaceLayerManifestOperation::InspectTarget => "Check that the selected layer manifest exists, is accessible, and is a regular file rather than a symlink.",
             hydragen::replacement::ReplaceLayerManifestOperation::CreateStaging => "Check directory access and available space before retrying.",
             hydragen::replacement::ReplaceLayerManifestOperation::WriteStaging
             | hydragen::replacement::ReplaceLayerManifestOperation::PreservePermissions
             | hydragen::replacement::ReplaceLayerManifestOperation::SyncStaging
-            | hydragen::replacement::ReplaceLayerManifestOperation::Rename => "Check directory access, file permissions and available space before retrying.",
+            | hydragen::replacement::ReplaceLayerManifestOperation::Rename => "Check directory access, file permissions, and available space before retrying.",
         }.into());
     }
     let destination_state = if path == destination {

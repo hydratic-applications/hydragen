@@ -120,7 +120,7 @@ pub const CASES: &[Case] = &[
         scope: Scope::Init,
         facts: &[
             "Invalid value 'yam' for '--format <FORMAT>'.",
-            "Possible values: yaml, yml, toml, json, jsonc",
+            "Possible values: yaml, yml, toml, json, or jsonc",
             "Tip: Did you mean 'yaml'?",
         ],
         example: Some("hydragen init --format yaml"),
@@ -132,7 +132,7 @@ pub const CASES: &[Case] = &[
         facts: &[
             "--format",
             "xml",
-            "Possible values: yaml, yml, toml, json, jsonc",
+            "Possible values: yaml, yml, toml, json, or jsonc",
         ],
         example: None,
     },
@@ -164,7 +164,7 @@ pub const CASES: &[Case] = &[
         facts: &[
             "--format",
             "value",
-            "Possible values: yaml, yml, toml, json, jsonc",
+            "Possible values: yaml, yml, toml, json, or jsonc",
         ],
         example: None,
     },
@@ -357,7 +357,7 @@ pub fn assert_case(text: &str, case: &Case) {
             .find_map(|line| line.strip_prefix("  Commands: "))
             .expect("missing command choices");
         assert_eq!(
-            choices, "init, add",
+            choices, "init or add",
             "removed help command advertised: {text}"
         );
         assert_eq!(

@@ -221,7 +221,7 @@ fn parser_failures_across_root_init_and_add_retain_clap_context() {
 #[test]
 fn family_contract_accepts_approved_blocks_and_rejects_the_previous_mixed_templates() {
     let add = "Error: Add requires at least one source.\n\n  Usage: hydragen add [OPTIONS] <SOURCE>...\n  Example: hydragen add ../shared-config\n\n  For more information, try 'hydragen add --help'.\n";
-    let init = "Error: Invalid value 'yam' for '--format <FORMAT>'.\n\n  Possible values: yaml, yml, toml, json, jsonc\n  Tip: Did you mean 'yaml'?\n\n  Usage: hydragen init [OPTIONS]\n  Example: hydragen init --format yaml\n\n  For more information, try 'hydragen init --help'.\n";
+    let init = "Error: Invalid value 'yam' for '--format <FORMAT>'.\n\n  Possible values: yaml, yml, toml, json, or jsonc\n  Tip: Did you mean 'yaml'?\n\n  Usage: hydragen init [OPTIONS]\n  Example: hydragen init --format yaml\n\n  For more information, try 'hydragen init --help'.\n";
     assert_body(add, Some(Scope::Add));
     assert_body(init, Some(Scope::Init));
     for invalid in [
@@ -234,15 +234,15 @@ fn family_contract_accepts_approved_blocks_and_rejects_the_previous_mixed_templa
         init.replace("Tip:", "tip:"),
         init.replacen("Error: Invalid", "Error: invalid", 1),
         init.replace(
-            "  Possible values: yaml, yml, toml, json, jsonc\n  Tip: Did you mean 'yaml'?",
-            "  Tip: Did you mean 'yaml'?\n  Possible values: yaml, yml, toml, json, jsonc",
+            "  Possible values: yaml, yml, toml, json, or jsonc\n  Tip: Did you mean 'yaml'?",
+            "  Tip: Did you mean 'yaml'?\n  Possible values: yaml, yml, toml, json, or jsonc",
         ),
         init.replace(
-            "Possible values: yaml, yml, toml, json, jsonc",
+            "Possible values: yaml, yml, toml, json, or jsonc",
             "[possible values: yaml, yml, toml, json, jsonc]",
         ),
         init.replace(
-            "Possible values: yaml, yml, toml, json, jsonc",
+            "Possible values: yaml, yml, toml, json, or jsonc",
             "Possible values:",
         ),
         init.replace("'hydragen init --help'", "'hydragen --help'"),

@@ -523,7 +523,7 @@ mod tests {
         let first = testing::ready_choices(&preparation).unwrap();
         assert_eq!(first[0].name, "Team");
         assert!(first[0].eligible);
-        assert_eq!(first[0].summary, "GitHub organisation, GitHub remote");
+        assert_eq!(first[0].summary, "GitHub organisation and GitHub remote");
         assert_eq!(first[0].emails[0].value, "team@example.invalid");
         assert_eq!(testing::ready_choices(&preparation).unwrap(), first);
         assert_eq!(probe.state(), before);

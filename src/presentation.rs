@@ -2,6 +2,7 @@ use std::ffi::OsStr;
 use std::io::{self, IsTerminal};
 
 use console::Style;
+use hydragen::inline_list::Conjunction::And;
 
 /// One invocation's first output attempt, shared explicitly with guided delivery.
 /// This is independent of colour and never writes until a caller has output.
@@ -115,7 +116,7 @@ impl Presentation {
             .collect();
         format!(
             "Add {} to {}",
-            names.join(", "),
+            And.join(&names),
             self.style()
                 .bold()
                 .apply_to(hydragen::diagnostic_text::display(
@@ -197,8 +198,8 @@ impl Presentation {
             .saved_layers()
             .into_iter()
             .map(|name| green.clone().bold().apply_to(name).to_string())
-            .collect::<Vec<_>>()
-            .join(&green.apply_to(", ").to_string());
+            .collect::<Vec<_>>();
+        let saved = And.join_with(&saved, |text| green.apply_to(text).to_string());
         format!(
             "{}{}{}{}{}\n",
             green.apply_to(if self.decorated {
@@ -448,7 +449,11 @@ mod tests {
                 ),
                 (
                     vec!["../tooling", "../rules"],
-                    "Add @example/tooling, @example/rules to @example/app",
+                    "Add @example/tooling and @example/rules to @example/app",
+                ),
+                (
+                    vec!["../tooling", "../rules", "../other", "../tooling"],
+                    "Add @example/tooling, @example/rules, and @example/other to @example/app",
                 ),
             ] {
                 let plan = add_plan(&["../other"], &requested);
@@ -456,7 +461,9 @@ mod tests {
                 assert_eq!(console::strip_ansi_codes(&introduction), expected);
                 assert!(!introduction.contains("Hydragen"));
                 assert!(!introduction.contains("../"));
-                assert!(!introduction.contains("other"));
+                if !requested.contains(&"../other") {
+                    assert!(!introduction.contains("other"));
+                }
             }
             let repeat = add_plan(&["../rules"], &["../rules"]);
             assert_eq!(
@@ -771,7 +778,11 @@ mod tests {
                         format!(
                             "{}Saved answers for {} to {destination}.\n",
                             if decorated { "✓ " } else { "" },
-                            receiving.join(", ")
+                            if subset {
+                                tooling.clone()
+                            } else {
+                                format!("{tooling} and {rules}")
+                            }
                         )
                     );
                     assert!(!output.contains("private-"));
@@ -791,6 +802,62 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn answer_list_punctuation_has_status_colour_without_name_emphasis() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        std::fs::create_dir(&app).unwrap();
+        std::fs::write(
+            app.join("layer.json"),
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../tooling","../rules","../ui"]}"#,
+        ).unwrap();
+        for name in ["tooling", "rules", "ui"] {
+            let source = root.path().join(name);
+            std::fs::create_dir(&source).unwrap();
+            std::fs::write(
+                source.join("layer.json"),
+                serde_json::json!({
+                    "name":name, "hydragen":"=0.1.0", "questions":{"q":true}
+                })
+                .to_string(),
+            )
+            .unwrap();
+        }
+        let plan = hydragen::dependencies::prepare_add(
+            &app,
+            &["../tooling".into(), "../rules".into(), "../ui".into()],
+        )
+        .unwrap();
+        let supplied = hydragen::questions::SuppliedAnswers::from_value(
+            serde_json::json!({
+                "tooling":{"q":false}, "rules":{"q":0}, "ui":{"q":null}
+            }),
+            None,
+        )
+        .unwrap();
+        let answers = hydragen::questions::prepare_questions(&plan)
+            .unwrap()
+            .complete(&supplied)
+            .unwrap();
+        let styled = presentation(true).add_completion(
+            &plan,
+            &answers,
+            crate::diagnostics::AddCompletionState::Updated,
+        );
+        assert_eq!(
+            console::strip_ansi_codes(&styled),
+            "✓ Saved answers for tooling, rules, and ui to app.\n"
+        );
+        let green = presentation(true).style().green();
+        for separator in [", ", ", and "] {
+            assert!(styled.contains(&green.apply_to(separator).to_string()));
+            assert!(!styled.contains(&green.clone().bold().apply_to(separator).to_string()));
+        }
+        for name in ["tooling", "rules", "ui", "app"] {
+            assert!(styled.contains(&green.clone().bold().apply_to(name).to_string()));
         }
     }
 
