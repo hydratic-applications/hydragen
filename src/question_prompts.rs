@@ -38,6 +38,7 @@ fn attributed(question: &PendingQuestion, source: AnswerValidationError) -> io::
     io::Error::other(AddCommandError::Questions(QuestionFailure {
         issues: vec![QuestionIssue {
             layer_name: question.layer_name.clone(),
+            dependency: Some(question.dependency.clone()),
             answer_key: question.answer_key.as_str().to_owned(),
             question_id: Some(question.id.clone()),
             source_path: Some(question.source_path.clone()),
@@ -684,6 +685,7 @@ mod tests {
         assert_eq!(failure.issues.len(), 1);
         let issue = &failure.issues[0];
         assert_eq!(issue.layer_name, q.layer_name);
+        assert_eq!(issue.dependency.as_ref(), Some(&q.dependency));
         assert_eq!(issue.answer_key, q.answer_key.as_str());
         assert_eq!(issue.question_id.as_deref(), Some(q.id.as_str()));
         assert_eq!(issue.source_path.as_ref(), Some(&q.source_path));

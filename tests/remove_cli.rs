@@ -117,7 +117,7 @@ fn all_five_formats_batch_cleanup_preserves_every_other_file_and_readd_has_no_ol
                     r#"{"../source":{"q":"new"}}"#,
                 ],
             ),
-            "Added rules to app.\n\nAnswers saved (1)\n  rules\n",
+            "Added ../source (rules) to app.\n\nAnswers saved (1)\n  ../source (rules)\n",
         );
         let readded = hydragen::discover(&app).unwrap().load().unwrap();
         assert_eq!(readded.document["answers"]["../source"], json!({"q":"new"}));

@@ -598,6 +598,14 @@ mod tests {
         let missing = || QuestionFailure {
             issues: vec![hydragen::questions::QuestionIssue {
                 layer_name: "rules".into(),
+                dependency: Some(hydragen::dependencies::DeclaredDependency {
+                    name: "rules".into(),
+                    reference: "../rules".into(),
+                    source: hydragen::dependencies::DependencySource::Local {
+                        directory: "/rules".into(),
+                    },
+                    origin: hydragen::dependencies::SourceOrigin::Current,
+                }),
                 answer_key: "../rules".into(),
                 question_id: Some("q".into()),
                 source_path: Some("/rules/layer.yaml".into()),
@@ -639,14 +647,14 @@ mod tests {
             ),
             (
                 AddCommandError::Questions(missing()),
-                "Missing answer for layer 'rules', question 'q'.",
+                "Missing answer for layer '../rules (rules)', question 'q'.",
             ),
             (
                 AddCommandError::AnswerInput {
                     failure: missing(),
                     origin: hydragen::questions::SuppliedAnswerOrigin::Inline,
                 },
-                "Missing answer for layer 'rules', question 'q'.",
+                "Missing answer for layer '../rules (rules)', question 'q'.",
             ),
             (
                 AddCommandError::Input(io::Error::other("input unavailable")),

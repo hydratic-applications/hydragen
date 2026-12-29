@@ -108,6 +108,13 @@ design everything upfront.
       falling back to the reference alone. This supersedes the earlier ban on
       display-only source reads, not source-independent exact selection/cleanup.
       See the [presentation boundary](changes/show-removal-references/design.md).
+    - **Agreed consistent dependency labels:** Extend reference-first identity
+      to add outcomes, saved-answer feedback, guided intent and known-question
+      context, using retained verified declarations and no new lookups. Preserve
+      destination names, answer keys, raw source evidence and name-validation
+      facts as distinct concepts. This supersedes earlier name-only introduction
+      and question-context presentation, not answer association or controls.
+      See the [shared-label decision](changes/unify-dependency-labels/design.md).
     - **Proposed guided-removal follow-up:** An eligible argument-free
       `hydragen remove` would offer a native multi-select of direct stored
        references, with nothing preselected, no source reads, and the same proven

@@ -397,9 +397,11 @@ and interactive feedback. Not every command needs prompts or decorative output.
 Choose guided interaction and status styling separately. No command displays
 a logo or product/version banner. Introduce guided work once with a concise
 operation sentence through native cliclack logging: init uses `Initialise a layer`;
-add uses `Add <requested names> to <destination name>` from the verified,
-deduplicated plan, in request order, not paths or unrequested dependencies.
-Batch names are comma-separated. This describes intent, not completed work.
+add uses `Add <requested dependency labels> to <destination name>` from the
+verified, deduplicated plan, in request order, never unrequested dependencies.
+Use the retained reference first, with the local declared name in parentheses,
+through the shared add/remove label composer. Batch labels are comma-separated.
+This describes intent, not completed work.
 One-shot actions use compact feedback without an extra introduction; preserve
 explicit help/version. Keep terminal presentation outside
 the layer manifest and filesystem logic, and use supported cliclack theme hooks
@@ -864,15 +866,20 @@ only to these controls, not init's existing selections. Review actual init/add
 frames together, including `NO_COLOR`, without redesigning init.
 
 For dynamic question headers, lead with the question title and show quiet
-layer and question-ID context on a separate row underneath as `layer-name · question_id`.
-Use dim regular-weight text for the entire context line, including layer, separator and ID,
-not filled badges or a different palette per layer. If the title is absent or
-identical to the ID, use the ID as the main label and show only the layer beneath it,
-without a separator or duplicate ID.
+dependency and question-ID context on a separate row underneath as
+`retained-reference (local-name) · question_id`, using the shared dependency label.
+Use dim regular-weight text for the entire context line, including dependency,
+separator and ID, not filled badges or a different palette per layer. If the
+title is absent or identical to the ID, use the ID as the main label and show only
+the dependency label beneath it, without a separator or duplicate ID.
 Keep the optional annotation in init's style and avoid em dashes in these labels.
 Use typed context and supported cliclack header/theme hooks, not parsing labels
 or replacing native input/cursor handling. Escape metadata before styling and
 preserve answer payloads. Review active/error/completed and narrow/plain frames.
+Carry retained declaration facts explicitly through question attribution; do not
+reconstruct a reference from an answer key, incoming alias or formatted label.
+Unknown supplied answer keys remain key-attributed diagnostics without a guessed
+dependency. Keep field-specific layer names, keys, and raw source evidence intact.
 
 Do not persist a skip marker, substitute value, or empty answer group solely for
 a skip. Skipped optionals may be offered again when the source is explicitly
@@ -948,10 +955,16 @@ count. Choose from verified outcomes after deduplication, not argument count or
 unrequested declarations. Unchanged canonical all-repeat results use shared blue
 informational styling, including grouped no-ops; actual additions and mixed
 results retain green-check success styling.
-Single-result validated names use consistent bold emphasis in the status colour;
-plain output has no decoration or extra `Info:` label. Multiple or mixed results
-retain the destination headline and separate counted `Added` and `Already present` name
-lists, omitting empty groups and unrequested dependencies. `Already present` means
+Dependency labels use the unchanged retained reference and local declared name
+in parentheses, matching removal. Published references retain their full version
+without parentheses. Apply this to single and grouped outcomes, saved-answer
+results, guided intent and known-question identity. Escape each raw leaf once in
+the shared composer; use verified declarations and no extra display lookups.
+Single-result dependency labels and destination names use consistent bold
+emphasis in the status colour; plain output has no decoration or extra `Info:`
+label. Multiple or mixed results retain the destination headline and separate
+counted `Added` and `Already present` dependency lists, omitting empty groups and
+unrequested dependencies. `Already present` means
 present before invocation; repeated new sources belong only under `Added`.
 Only byte-identical canonical all-repeat success reports no changes needed.
 Formatting-only updates use green success and explicitly report that the layer

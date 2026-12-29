@@ -48,6 +48,17 @@ No-op add still uses stdout and exits zero. Plain output keeps the wording and
 layout without colour, icons or an added `Info:` label. Existing colour controls
 apply to every style.
 
+When identifying a dependency, use its unchanged retained reference followed by
+the available local declared name in parentheses, such as
+`../shared-ui (design-system)`. Add/remove results, already-present and
+saved-answer groups, guided add intent and known-question context share this
+label. Compose it from verified declaration facts and escape each raw leaf once;
+never reconstruct it from an answer key, alias argument or resolved directory.
+Published references keep their full version without parentheses.
+This does not replace destination names, raw source-occurrence attribution,
+name-validation evidence, answer-key fields or filesystem locations. Unknown
+supplied keys remain key-attributed errors without an inferred dependency.
+
 ## Shared body structure
 
 The implemented

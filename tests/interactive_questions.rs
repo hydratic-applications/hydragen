@@ -94,6 +94,128 @@ fn field(layer: &str, id: &str, title: Option<&str>) -> String {
 }
 
 #[test]
+fn retained_dependency_identity_is_shared_by_intro_question_error_and_saved_result() {
+    for narrow in [false, true] {
+        for no_color in [false, true] {
+            for existing in [false, true] {
+                let mut fixture = Fixture::new();
+                let directory = "UI space\\literal\n\u{1b}[2J";
+                let source = fixture.root.path().join(directory);
+                fs::create_dir(&source).unwrap();
+                let source_path = source.join("layer.json");
+                let source_bytes = json!({
+                    "name":"design-system",
+                    "questions":{"mode":{"title":"Choose mode","type":"string","minLength":2}}
+                })
+                .to_string()
+                .into_bytes();
+                fs::write(&source_path, &source_bytes).unwrap();
+                fixture.sources.push((source_path, source_bytes));
+                let retained = format!("../{directory}/./");
+                let alias = format!("../{directory}");
+                if existing {
+                    fs::write(
+                        fixture.path(),
+                        json!({"name":"app","dependencies":[retained]}).to_string(),
+                    )
+                    .unwrap();
+                }
+                let reference = if existing { &retained } else { &alias };
+                let escaped = if existing {
+                    r"../UI space\literal\n\x1b[2J/./"
+                } else {
+                    r"../UI space\literal\n\x1b[2J"
+                };
+                let dependency = format!("{escaped} (design-system)");
+                let label = question_field_reference(
+                    reference,
+                    "design-system",
+                    "mode",
+                    Some("Choose mode"),
+                    "",
+                    false,
+                );
+                let original = fs::read(fixture.path()).unwrap();
+                let before = fs::metadata(fixture.path()).unwrap();
+                let mut terminal = Session::spawn(
+                    &fixture.app,
+                    &["add", alias.as_str(), retained.as_str(), alias.as_str()],
+                    Settings {
+                        narrow,
+                        no_color,
+                        require_terminals: true,
+                        ..Settings::default()
+                    },
+                );
+                let active = terminal.frame(0, "◆", &label);
+                assert!(
+                    active.contains(&format!("│  {dependency} · mode")),
+                    "{active}"
+                );
+                let opening = plain(&terminal.stderr);
+                assert_eq!(
+                    opening.matches(&format!("Add {dependency} to app")).count(),
+                    1,
+                    "{opening}"
+                );
+                if !no_color {
+                    let raw = String::from_utf8_lossy(&terminal.stderr);
+                    let style = console::Style::new().force_styling(true);
+                    assert!(
+                        raw.contains(&style.clone().bold().apply_to(&dependency).to_string()),
+                        "{raw:?}"
+                    );
+                    assert!(
+                        raw.contains(&style.dim().apply_to(&dependency).to_string()),
+                        "{raw:?}"
+                    );
+                }
+                let since = terminal.send(b"x\r");
+                let rejected = terminal.frame(since, "✕", &label);
+                assert!(
+                    rejected.contains(&format!("│  {dependency} · mode")),
+                    "{rejected}"
+                );
+                fixture.unchanged(&original, &before);
+                terminal.send(b"\x7fok\r");
+                assert!(terminal.finish().success(), "{}", plain(&terminal.stderr));
+                assert!(terminal.stdout.is_empty());
+                let stderr = plain(&terminal.stderr);
+                let result = if existing {
+                    format!("Saved answers for {dependency} in app.")
+                } else {
+                    format!("Added {dependency} to app.")
+                };
+                assert_eq!(stderr.matches(&result).count(), 1, "{stderr}");
+                assert!(!stderr.contains('\u{1b}'), "{stderr:?}");
+                if no_color {
+                    let raw = String::from_utf8_lossy(&terminal.stderr);
+                    for sequence in raw.split("\x1b[").skip(1) {
+                        assert_ne!(
+                            sequence.chars().find(|c| c.is_ascii_alphabetic()),
+                            Some('m'),
+                            "{sequence:?}"
+                        );
+                    }
+                }
+                assert_eq!(fixture.stored()["dependencies"], json!([reference]));
+                assert_eq!(
+                    fixture.stored()["answers"],
+                    json!({reference: {"mode":"ok"}})
+                );
+                fixture.sources_unchanged();
+                terminal.evidence(&format!(
+                    "retained-identity-{}-{}-{}",
+                    if narrow { 40 } else { 80 },
+                    if no_color { "plain" } else { "styled" },
+                    if existing { "existing" } else { "new" },
+                ));
+            }
+        }
+    }
+}
+
+#[test]
 fn invocation_opening_uses_only_the_first_actual_channel_in_split_terminal_streams() {
     for narrow in [false, true] {
         for no_color in [false, true] {
@@ -212,12 +334,12 @@ fn warning_before_result_error_or_guided_intro_claims_the_only_invocation_gap() 
                     "warning already claimed opening: {stdout:?}"
                 );
                 if outcome == "result" {
-                    assert!(stdout.contains("Added rules to app."));
+                    assert!(stdout.contains("Added ../rules (rules) to app."));
                 } else {
                     assert!(stdout.is_empty());
                 }
                 if outcome == "guided" {
-                    assert!(stderr.contains("Add rules to app"));
+                    assert!(stderr.contains("Add ../rules (rules) to app"));
                     assert!(!stderr.contains("\n\n●  Add"));
                     assert!(!stderr.contains("\n\n•  Add"));
                 } else if outcome == "error" {
@@ -240,11 +362,23 @@ fn question_field(
     suffix: &str,
     optional: bool,
 ) -> String {
+    question_field_reference(&format!("../{layer}"), layer, id, title, suffix, optional)
+}
+
+fn question_field_reference(
+    reference: &str,
+    layer: &str,
+    id: &str,
+    title: Option<&str>,
+    suffix: &str,
+    optional: bool,
+) -> String {
     let title = title.unwrap_or(id);
     format!(
-        "{}{suffix}{}\n│  {}{}",
+        "{}{suffix}{}\n│  {} ({}){}",
         display(title),
         if optional { " (optional)" } else { "" },
+        display(reference),
         display(layer),
         if title != id {
             format!(" · {}", display(id))
@@ -349,7 +483,7 @@ fn eligible_terminal_answer_files_never_open_sessions_for_complete_or_rejected_i
                 assert!(terminal.stderr.is_empty());
                 assert_eq!(
                     plain(&terminal.stdout),
-                    "\n✓ Saved answers for rules in app.\n"
+                    "\n✓ Saved answers for ../rules (rules) in app.\n"
                 );
                 assert_eq!(
                     fixture.stored()["answers"]["../rules"],
@@ -416,7 +550,7 @@ fn legacy_and_old_plus_new_keys_refuse_before_guided_opening_or_questions() {
             assert!(error.contains("Answer group: 'rules'"), "{error}");
             assert!(error.contains("../rules"), "{error}");
             assert!(!error.contains("Do not ask"), "{error}");
-            assert!(!error.contains("Add rules to app"), "{error}");
+            assert!(!error.contains("Add ../rules (rules) to app"), "{error}");
             fixture.unchanged(&original, &before);
             fixture.sources_unchanged();
             if no_color {
@@ -428,7 +562,7 @@ fn legacy_and_old_plus_new_keys_refuse_before_guided_opening_or_questions() {
 }
 
 #[test]
-fn prompted_alias_readd_displays_declared_names_but_persists_under_the_retained_path() {
+fn prompted_alias_readd_displays_and_persists_the_retained_reference_with_separate_name() {
     for no_color in [false, true] {
         let mut fixture = Fixture::new();
         fixture.source(
@@ -450,10 +584,12 @@ fn prompted_alias_readd_displays_declared_names_but_persists_under_the_retained_
                 ..Settings::default()
             },
         );
-        let label = field("rules", "q/~", Some("Choose mode"));
+        let label =
+            question_field_reference(retained, "rules", "q/~", Some("Choose mode"), "", false);
         let frame = terminal.frame(0, "◆", &label);
-        assert!(!frame.contains(retained), "{frame}");
-        assert!(plain(&terminal.stderr).contains("Add rules to app"));
+        assert!(frame.contains("../rules/./ (rules)"), "{frame}");
+        assert!(!frame.contains(absolute.to_str().unwrap()), "{frame}");
+        assert!(plain(&terminal.stderr).contains("Add ../rules/./ (rules) to app"));
         fixture.unchanged(&original, &before);
         terminal.send(b"\r");
         assert!(terminal.finish().success(), "{}", plain(&terminal.stderr));
@@ -602,7 +738,11 @@ fn native_controls_preserve_typed_values_retry_constraints_and_follow_frozen_req
     assert!(terminal.stdout.is_empty());
     let stderr = plain(&terminal.stderr);
     assert!(!stderr.contains("Hydragen"));
-    assert_eq!(stderr.matches("Add b, a to app").count(), 1, "{stderr}");
+    assert_eq!(
+        stderr.matches("Add ../b (b), ../a (a) to app").count(),
+        1,
+        "{stderr}"
+    );
     assert_eq!(stderr.matches("Dependencies updated for app.").count(), 1);
     assert!(!String::from_utf8_lossy(&terminal.stderr).contains("\x1b[2J"));
     assert!(!String::from_utf8_lossy(&terminal.stderr).contains('\u{202e}'));
@@ -776,7 +916,7 @@ fn narrow_colour_disabled_long_enum_scrolls_natively_with_complete_labels_and_wr
     );
     let first = terminal.frame(0, "◆", &label);
     assert!(
-        first.contains(&format!("│  rules · {}", display(id))),
+        first.contains(&format!("│  ../rules (rules) · {}", display(id))),
         "{first}"
     );
     assert!(!first.contains(['—', '\u{202e}']), "{first}");
@@ -844,15 +984,19 @@ fn required_text_controls_reject_blank_before_parsing_in_styled_and_plain_frames
                 },
             );
             let first = terminal.frame(0, "◆", &label);
-            assert!(first.contains("│  rules · q"), "{first}");
+            assert!(first.contains("│  ../rules (rules) · q"), "{first}");
             let opening = plain(&terminal.stderr);
             assert!(
-                opening.starts_with("\n●  Add rules to app\n")
-                    || opening.starts_with("\n•  Add rules to app\n"),
+                opening.starts_with("\n●  Add ../rules (rules) to app\n")
+                    || opening.starts_with("\n•  Add ../rules (rules) to app\n"),
                 "Exactly one leading blank line before the native introduction: {opening:?}"
             );
             assert!(terminal.stdout.is_empty());
-            assert_eq!(opening.matches("Add rules to app").count(), 1, "{opening}");
+            assert_eq!(
+                opening.matches("Add ../rules (rules) to app").count(),
+                1,
+                "{opening}"
+            );
             assert!(!opening.contains("Hydragen"), "{opening}");
             assert!(!opening.contains(env!("CARGO_PKG_VERSION")), "{opening}");
             assert!(
@@ -883,7 +1027,7 @@ fn required_text_controls_reject_blank_before_parsing_in_styled_and_plain_frames
             assert_eq!(fixture.stored()["answers"]["../rules"]["q"], expected);
             let stderr = plain(&terminal.stderr);
             assert!(!stderr.contains("empty text is a string answer"));
-            assert_eq!(stderr.matches("Added rules to app.").count(), 1);
+            assert_eq!(stderr.matches("Added ../rules (rules) to app.").count(), 1);
             if no_color {
                 assert_no_colour(&terminal.stderr);
             }
@@ -954,7 +1098,7 @@ fn guided_optional_skips_format_noncanonical_destination_then_repeat_without_wri
             let expected = if formatting {
                 "Formatted layer manifest for app."
             } else {
-                "No changes needed: rules is already a dependency of app."
+                "No changes needed: ../rules (rules) is already a dependency of app."
             };
             assert_eq!(stderr.matches(expected).count(), 1, "{stderr}");
             assert_eq!(

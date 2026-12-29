@@ -3,6 +3,26 @@ use std::io::{self, IsTerminal};
 
 use console::Style;
 
+/// Compose an unstyled CLI label, escaping each raw leaf exactly once.
+pub(crate) fn dependency_label(reference: &str, local_name: Option<&str>) -> String {
+    use hydragen::diagnostic_text::display;
+    let reference = display(reference);
+    match local_name {
+        Some(name) => format!("{reference} ({})", display(name)),
+        None => reference.to_string(),
+    }
+}
+
+pub(crate) fn declared_dependency_label(
+    dependency: &hydragen::dependencies::DeclaredDependency,
+) -> String {
+    let local_name = match &dependency.source {
+        hydragen::dependencies::DependencySource::Local { .. } => Some(dependency.name.as_str()),
+        hydragen::dependencies::DependencySource::Published { .. } => None,
+    };
+    dependency_label(&dependency.reference, local_name)
+}
+
 /// One invocation's first output attempt, shared explicitly with guided delivery.
 /// This is independent of colour and never writes until a caller has output.
 #[derive(Clone, Debug)]
@@ -109,7 +129,7 @@ impl Presentation {
             .map(|source| {
                 self.style()
                     .bold()
-                    .apply_to(hydragen::diagnostic_text::display(&source.dependency.name))
+                    .apply_to(declared_dependency_label(&source.dependency))
                     .to_string()
             })
             .collect();
@@ -230,13 +250,7 @@ impl Presentation {
         let labels: Vec<String> = plan
             .selected()
             .iter()
-            .map(|entry| {
-                let reference = display(&entry.reference);
-                match &entry.display_name {
-                    Some(name) => format!("{reference} ({})", display(name)),
-                    None => reference.to_string(),
-                }
-            })
+            .map(|entry| dependency_label(&entry.reference, entry.display_name.as_deref()))
             .collect();
         let destination = match plan.destination() {
             hydragen::removal::RemovalDestination::Name(name) => display(name).to_string(),
@@ -321,7 +335,17 @@ impl Presentation {
             return self.add_success(plan);
         }
         let destination = &plan.current().metadata.name;
-        let saved = answers.saved_layers();
+        let saved: Vec<_> = plan
+            .requested_sources()
+            .iter()
+            .filter(|source| {
+                answers
+                    .entries()
+                    .iter()
+                    .any(|entry| entry.answer_key == source.answer_key)
+            })
+            .map(|source| declared_dependency_label(&source.dependency))
+            .collect();
         let green = self.style().green();
         if changes.kind == ChangeKind::AnswersOnly && plan.requested_sources().len() == 1 {
             return format!(
@@ -331,7 +355,7 @@ impl Presentation {
                 } else {
                     "Saved answers for "
                 }),
-                green.clone().bold().apply_to(saved[0]),
+                green.clone().bold().apply_to(&saved[0]),
                 green.apply_to(" in "),
                 green.clone().bold().apply_to(destination),
                 green.apply_to(".")
@@ -352,7 +376,7 @@ impl Presentation {
             let names: Vec<_> = plan
                 .already_present()
                 .iter()
-                .map(|entry| entry.name.as_str())
+                .map(declared_dependency_label)
                 .collect();
             self.add_group(&mut output, "Already present", &names);
             output
@@ -365,7 +389,7 @@ impl Presentation {
         output
     }
 
-    fn add_group(self, output: &mut String, label: &'static str, names: &[&str]) {
+    fn add_group(self, output: &mut String, label: &'static str, names: &[String]) {
         if names.is_empty() {
             return;
         }
@@ -387,10 +411,10 @@ impl Presentation {
             ("✓", self.style().green())
         };
         let single = match (plan.added(), plan.already_present()) {
-            ([entry], []) => Some(("Added ", &entry.name, " to ")),
+            ([entry], []) => Some(("Added ", declared_dependency_label(entry), " to ")),
             ([], [entry]) => Some((
                 "No changes needed: ",
-                &entry.name,
+                declared_dependency_label(entry),
                 " is already a dependency of ",
             )),
             _ => None,
@@ -445,7 +469,7 @@ impl Presentation {
             ));
             for entry in entries {
                 output.push_str("\n  ");
-                output.push_str(&entry.name);
+                output.push_str(&declared_dependency_label(entry));
             }
         }
         output.push('\n');
@@ -489,6 +513,35 @@ impl Severity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dependency_labels_escape_raw_leaves_once_without_style_or_source_inference() {
+        let reference = "./配置 with spaces\\literal\n\u{1b}[2J\u{202e}";
+        let name = "name\t\u{85}";
+        assert_eq!(
+            dependency_label(reference, Some(name)),
+            r"./配置 with spaces\literal\n\x1b[2J\u{202e} (name\t\u{85})"
+        );
+        assert_eq!(
+            dependency_label(reference, None),
+            r"./配置 with spaces\literal\n\x1b[2J\u{202e}"
+        );
+        let published = hydragen::dependencies::DeclaredDependency {
+            name: "@scope/rules".into(),
+            reference: "@scope/rules@1.2.3-beta.1+build.7".into(),
+            source: hydragen::dependencies::DependencySource::Published {
+                version: "1.2.3-beta.1+build.7".into(),
+            },
+            origin: hydragen::dependencies::SourceOrigin::Argument {
+                index: 0,
+                reference: "@scope/rules@1.2.3-beta.1+build.7".into(),
+            },
+        };
+        assert_eq!(
+            declared_dependency_label(&published),
+            "@scope/rules@1.2.3-beta.1+build.7"
+        );
+    }
 
     #[test]
     fn removal_reference_labels_preserve_single_success_emphasis_and_plain_batch_rows() {
@@ -708,35 +761,34 @@ mod tests {
     }
 
     #[test]
-    fn add_introductions_use_verified_deduplicated_requests_not_paths_or_unrequested_layers() {
+    fn add_introductions_use_retained_deduplicated_labels_not_unrequested_layers() {
         for decorated in [false, true] {
             for (requested, expected) in [
                 (
                     vec!["../rules", "../rules/./"],
-                    "Add @example/rules to @example/app",
+                    "Add ../rules (@example/rules) to @example/app",
                 ),
                 (
                     vec!["../tooling", "../rules"],
-                    "Add @example/tooling, @example/rules to @example/app",
+                    "Add ../tooling (@example/tooling), ../rules (@example/rules) to @example/app",
                 ),
             ] {
                 let plan = add_plan(&["../other"], &requested);
                 let introduction = presentation(decorated).add_introduction(&plan);
                 assert_eq!(console::strip_ansi_codes(&introduction), expected);
                 assert!(!introduction.contains("Hydragen"));
-                assert!(!introduction.contains("../"));
                 assert!(!introduction.contains("other"));
             }
             let repeat = add_plan(&["../rules"], &["../rules"]);
             assert_eq!(
                 console::strip_ansi_codes(&presentation(decorated).add_introduction(&repeat)),
-                "Add @example/rules to @example/app"
+                "Add ../rules (@example/rules) to @example/app"
             );
         }
     }
 
     #[test]
-    fn single_add_results_use_verified_names_and_effective_outcome_cardinality() {
+    fn single_add_results_use_retained_labels_and_effective_outcome_cardinality() {
         for existing in [&[][..], &["../other"][..]] {
             for requested in [
                 vec!["../rules"],
@@ -749,10 +801,18 @@ mod tests {
                         existing.push("../rules");
                     }
                     let plan = add_plan(&existing, &requested);
-                    let expected = if already_present {
-                        "No changes needed: @example/rules is already a dependency of @example/app.\n"
+                    let reference = if already_present {
+                        "../rules"
                     } else {
-                        "Added @example/rules to @example/app.\n"
+                        requested[0]
+                    };
+                    let dependency = format!("{reference} (@example/rules)");
+                    let expected = if already_present {
+                        format!(
+                            "No changes needed: {dependency} is already a dependency of @example/app.\n"
+                        )
+                    } else {
+                        format!("Added {dependency} to @example/app.\n")
                     };
                     assert_eq!(presentation(false).add_success(&plan), expected);
                     let styled = presentation(true).add_success(&plan);
@@ -766,7 +826,7 @@ mod tests {
                     } else {
                         presentation(true).style().green().bold()
                     };
-                    for name in ["@example/rules", "@example/app"] {
+                    for name in [dependency.as_str(), "@example/app"] {
                         assert!(
                             styled.contains(&names.apply_to(name).to_string()),
                             "{styled:?}"
@@ -787,7 +847,10 @@ mod tests {
                 vec![],
                 vec!["../tooling", "../rules", "../tooling"],
                 "Dependencies updated for ",
-                vec![("Added", vec!["@example/tooling", "@example/rules"])],
+                vec![(
+                    "Added",
+                    vec!["../tooling (@example/tooling)", "../rules (@example/rules)"],
+                )],
             ),
             (
                 vec!["../rules", "../tooling", "../other"],
@@ -795,7 +858,7 @@ mod tests {
                 "No changes needed for ",
                 vec![(
                     "Already present",
-                    vec!["@example/tooling", "@example/rules"],
+                    vec!["../tooling (@example/tooling)", "../rules (@example/rules)"],
                 )],
             ),
             (
@@ -803,8 +866,8 @@ mod tests {
                 vec!["../tooling", "../rules"],
                 "Dependencies updated for ",
                 vec![
-                    ("Added", vec!["@example/tooling"]),
-                    ("Already present", vec!["@example/rules"]),
+                    ("Added", vec!["../tooling (@example/tooling)"]),
+                    ("Already present", vec!["../rules (@example/rules)"]),
                 ],
             ),
             (vec![], vec![], "No changes needed for ", vec![]),
@@ -861,7 +924,7 @@ mod tests {
             ),
             (
                 AddCompletionState::Unchanged,
-                "No changes needed: @example/rules is already a dependency of @example/app.\n",
+                "No changes needed: ../rules (@example/rules) is already a dependency of @example/app.\n",
                 "ℹ",
             ),
         ] {
@@ -914,9 +977,9 @@ mod tests {
             .unwrap();
             let answers = questions.complete(&supplied).unwrap();
             let expected = if repeat {
-                "Saved answers for rules in app.\n"
+                "Saved answers for ../rules (rules) in app.\n"
             } else {
-                "Added rules to app.\n\nAnswers saved (1)\n  rules\n"
+                "Added ../rules (rules) to app.\n\nAnswers saved (1)\n  ../rules (rules)\n"
             };
             assert_eq!(
                 presentation(false).add_completion(
@@ -951,7 +1014,7 @@ mod tests {
                             .style()
                             .green()
                             .bold()
-                            .apply_to("rules")
+                            .apply_to("../rules (rules)")
                             .to_string()
                     )
                 );
@@ -1006,7 +1069,7 @@ mod tests {
             assert_eq!(
                 plain,
                 format!(
-                    "{}Dependencies updated for app.\n\nAlready present (2)\n  tooling\n  rules\n\nAnswers saved (2)\n  tooling\n  rules\n",
+                    "{}Dependencies updated for app.\n\nAlready present (2)\n  ../tooling (tooling)\n  ../rules (rules)\n\nAnswers saved (2)\n  ../tooling (tooling)\n  ../rules (rules)\n",
                     if decorated { "✓ " } else { "" }
                 )
             );
@@ -1019,6 +1082,66 @@ mod tests {
                 existing, output,
                 "empty groups must not add a separator or count"
             );
+        }
+    }
+
+    #[test]
+    fn saved_result_labels_include_only_recorded_requested_sources_once_in_request_order() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        std::fs::create_dir(&app).unwrap();
+        std::fs::write(
+            app.join("layer.json"),
+            r#"{"name":"app","dependencies":["../rules/./","../empty","../tools"],"answers":{"../rules/./":{"saved":false}}}"#,
+        ).unwrap();
+        for (directory, document) in [
+            (
+                "rules",
+                serde_json::json!({"name":"design-system","questions":{"saved":true,"a":true,"b":true}}),
+            ),
+            ("empty", serde_json::json!({"name":"empty"})),
+            (
+                "tools",
+                serde_json::json!({"name":"tooling","questions":{"q":true}}),
+            ),
+        ] {
+            let source = root.path().join(directory);
+            std::fs::create_dir(&source).unwrap();
+            std::fs::write(source.join("layer.json"), document.to_string()).unwrap();
+        }
+        let plan = hydragen::dependencies::prepare_add(
+            &app,
+            &[
+                "../empty".into(),
+                "../tools/.".into(),
+                "../rules".into(),
+                "../rules/./".into(),
+            ],
+        )
+        .unwrap();
+        let questions = hydragen::questions::prepare_questions(&plan).unwrap();
+        let supplied = hydragen::questions::decode_inline_answers(
+            r#"{"../rules/./":{"a":null,"b":0},"../tools":{"q":true}}"#,
+        )
+        .unwrap();
+        let answers = questions.complete(&supplied).unwrap();
+        assert_eq!(answers.answer_count(), 3);
+        assert_eq!(answers.saved_layers(), vec!["tooling", "design-system"]);
+        assert_eq!(answers.changes(&plan).sources_with_new_answers, 2);
+        for decorated in [false, true] {
+            let output = presentation(decorated).add_completion(
+                &plan,
+                &answers,
+                crate::diagnostics::AddCompletionState::Updated,
+            );
+            assert_eq!(
+                console::strip_ansi_codes(&output),
+                format!(
+                    "{}Dependencies updated for app.\n\nAlready present (3)\n  ../empty (empty)\n  ../tools (tooling)\n  ../rules/./ (design-system)\n\nAnswers saved (2)\n  ../tools (tooling)\n  ../rules/./ (design-system)\n",
+                    if decorated { "✓ " } else { "" },
+                ),
+            );
+            assert!(!output.contains("saved\":"));
         }
     }
 

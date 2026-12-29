@@ -166,7 +166,7 @@ fn actual_batch_edits_canonicalize_every_format_and_report_mixed_outcomes_once()
         assert!(output.status.success(), "{}", text(&output.stderr));
         assert_eq!(
             text(&output.stdout),
-            "Dependencies updated for app.\n\nAdded (2)\n  @example/shared-rules\n  tooling\n\nAlready present (1)\n  old\n"
+            "Dependencies updated for app.\n\nAdded (2)\n  ../Shared Rules @team (@example/shared-rules)\n  ../tooling (tooling)\n\nAlready present (1)\n  ../old (old)\n"
         );
         assert!(output.stderr.is_empty());
         assert_plain(&output);
@@ -229,7 +229,7 @@ fn single_results_cover_scoped_names_repeats_aliases_and_unrequested_declaration
         assert!(output.status.success(), "{label}: {}", text(&output.stderr));
         assert_eq!(
             text(&output.stdout),
-            format!("Added {name} to {destination}.\n"),
+            format!("Added {reference} ({name}) to {destination}.\n"),
             "{label}"
         );
         assert!(output.stderr.is_empty());
@@ -255,7 +255,9 @@ fn single_results_cover_scoped_names_repeats_aliases_and_unrequested_declaration
         assert!(output.status.success(), "{label}: {}", text(&output.stderr));
         assert_eq!(
             text(&output.stdout),
-            format!("No changes needed: {name} is already a dependency of {destination}.\n"),
+            format!(
+                "No changes needed: {reference} ({name}) is already a dependency of {destination}.\n"
+            ),
             "{label}"
         );
         assert!(output.stderr.is_empty());
@@ -283,15 +285,15 @@ fn two_effective_results_keep_grouped_output_even_with_one_name_in_each_group() 
     for (existing, expected) in [
         (
             "[]",
-            "Dependencies updated for app.\n\nAdded (2)\n  tooling\n  rules\n",
+            "Dependencies updated for app.\n\nAdded (2)\n  ../tooling (tooling)\n  ../rules (rules)\n",
         ),
         (
             "\n  - ../rules\n  - ../tooling\n  - ../unrequested",
-            "No changes needed for app.\n\nAlready present (2)\n  tooling\n  rules\n",
+            "No changes needed for app.\n\nAlready present (2)\n  ../tooling (tooling)\n  ../rules (rules)\n",
         ),
         (
             "[../rules, ../unrequested]",
-            "Dependencies updated for app.\n\nAdded (1)\n  tooling\n\nAlready present (1)\n  rules\n",
+            "Dependencies updated for app.\n\nAdded (1)\n  ../tooling (tooling)\n\nAlready present (1)\n  ../rules (rules)\n",
         ),
     ] {
         let fixture = Fixture::new();
@@ -312,6 +314,143 @@ fn two_effective_results_keep_grouped_output_even_with_one_name_in_each_group() 
         assert_plain(&output);
         assert_eq!(fs::read_dir(&fixture.app).unwrap().count(), 1);
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn retained_labels_and_answer_keys_survive_aliases_controls_and_mixed_recording() {
+    for existing in [false, true] {
+        for multiple in [false, true] {
+            let fixture = Fixture::new();
+            let directory = "UI space\\literal\n\u{1b}[2J";
+            let source = fixture.layer(directory, "design-system");
+            fs::write(
+                source.join("layer.yaml"),
+                json!({"name":"design-system","questions":{"a":true,"b":true}}).to_string(),
+            )
+            .unwrap();
+            let stored = format!("../{directory}/./");
+            let alias = format!("../{directory}");
+            let effective = if existing { &stored } else { &alias };
+            let escaped = if existing {
+                r"../UI space\literal\n\x1b[2J/./"
+            } else {
+                r"../UI space\literal\n\x1b[2J"
+            };
+            let label = format!("{escaped} (design-system)");
+            let mut document = json!({"name":"app"});
+            if existing {
+                document["dependencies"] = json!([stored]);
+            }
+            let path = fixture.current(LayerManifestFormat::Json, &document.to_string());
+            let mut input = json!({effective: {"a":false,"b":0}});
+            let mut arguments = vec!["add", alias.as_str(), stored.as_str(), alias.as_str()];
+            if multiple {
+                let tooling = fixture.layer("tooling", "tools");
+                fs::write(
+                    tooling.join("layer.yaml"),
+                    json!({"name":"tools","questions":{"q":true}}).to_string(),
+                )
+                .unwrap();
+                input["../tooling/./"] = json!({"q":null});
+                arguments.extend(["../tooling/./", "../tooling"]);
+            }
+            let supplied = input.to_string();
+            arguments.extend(["--answers", &supplied]);
+            let plan = hydragen::dependencies::prepare_add(
+                &fixture.app,
+                &arguments[1..arguments.len() - 2]
+                    .iter()
+                    .map(|argument| (*argument).to_owned())
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+            let questions = hydragen::questions::prepare_questions(&plan).unwrap();
+            assert_eq!(questions.missing()[0].layer_name, "design-system");
+            assert_eq!(questions.missing()[0].dependency.reference, *effective);
+            assert_eq!(
+                questions.missing()[0].answer_key.as_str(),
+                effective.as_str()
+            );
+            let answers = questions
+                .complete(&hydragen::questions::decode_inline_answers(&supplied).unwrap())
+                .unwrap();
+            assert_eq!(answers.answer_count(), if multiple { 3 } else { 2 });
+            assert_eq!(
+                answers.saved_layers(),
+                if multiple {
+                    vec!["design-system", "tools"]
+                } else {
+                    vec!["design-system"]
+                }
+            );
+            let output = fixture.run(&arguments);
+            assert!(output.status.success(), "{}", text(&output.stderr));
+            assert!(output.stderr.is_empty());
+            let expected = match (existing, multiple) {
+                (false, false) => {
+                    format!("Added {label} to app.\n\nAnswers saved (1)\n  {label}\n")
+                }
+                (true, false) => format!("Saved answers for {label} in app.\n"),
+                (false, true) => format!(
+                    "Dependencies updated for app.\n\nAdded (2)\n  {label}\n  ../tooling/./ (tools)\n\nAnswers saved (2)\n  {label}\n  ../tooling/./ (tools)\n"
+                ),
+                (true, true) => format!(
+                    "Dependencies updated for app.\n\nAdded (1)\n  ../tooling/./ (tools)\n\nAlready present (1)\n  {label}\n\nAnswers saved (2)\n  {label}\n  ../tooling/./ (tools)\n"
+                ),
+            };
+            assert_eq!(text(&output.stdout), expected);
+            assert_plain(&output);
+            let loaded = hydragen::discover(&fixture.app).unwrap().load().unwrap();
+            assert_eq!(loaded.document["dependencies"][0], *effective);
+            assert_eq!(
+                loaded.document["answers"][effective],
+                json!({"a":false,"b":0})
+            );
+            assert!(loaded.document["answers"].get("design-system").is_none());
+            if multiple {
+                assert_eq!(
+                    loaded.document["answers"]["../tooling/./"],
+                    json!({"q":null})
+                );
+            }
+            let original = fs::read(&path).unwrap();
+            let repeat = fixture.run(&["add", alias.as_str(), stored.as_str(), "--answers", "{}"]);
+            assert!(repeat.status.success(), "{}", text(&repeat.stderr));
+            assert_eq!(
+                text(&repeat.stdout),
+                format!("No changes needed: {label} is already a dependency of app.\n")
+            );
+            assert!(repeat.stderr.is_empty());
+            assert_eq!(fs::read(&path).unwrap(), original);
+        }
+    }
+}
+
+#[test]
+fn questionless_unknown_id_uses_retained_dependency_but_unknown_key_remains_key_only() {
+    let fixture = Fixture::new();
+    fixture.layer("shared-ui", "design-system");
+    let original = r#"{"name":"app","dependencies":["../shared-ui/./"]}"#;
+    let path = fixture.current(LayerManifestFormat::Json, original);
+    let output = fixture.run(&[
+        "add",
+        "../shared-ui",
+        "--answers",
+        r#"{"../shared-ui/./":{"unknown":1},"unrequested":{}}"#,
+    ]);
+    let error = assert_answer_refusal(&output, &path, original.as_bytes());
+    assert!(
+        error.contains("layer '../shared-ui/./ (design-system)', question 'unknown'"),
+        "{error}"
+    );
+    assert!(error.contains("answer key 'unrequested'"), "{error}");
+    assert!(!error.contains("unrequested ("), "{error}");
+    assert!(
+        error.contains("Inline --answers: /..~1shared-ui~1.~1/unknown"),
+        "{error}"
+    );
+    assert!(!error.contains("Add ../shared-ui"), "{error}");
 }
 
 #[test]
@@ -341,7 +480,7 @@ fn absent_and_empty_arrays_are_editable_in_every_format() {
             let output = fixture.run(&["add", "../rules", "../rules"]);
             assert!(output.status.success(), "{}", text(&output.stderr));
             assert!(!text(&output.stdout).contains("Already present"));
-            assert_eq!(text(&output.stdout), "Added rules to app.\n");
+            assert_eq!(text(&output.stdout), "Added ../rules (rules) to app.\n");
             document["dependencies"] = json!(["../rules"]);
             assert_eq!(
                 hydragen::discover(&fixture.app)
@@ -380,7 +519,7 @@ fn formatting_only_expands_alias_values_then_canonical_repeat_keeps_inode_and_mt
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert_eq!(
         text(&output.stdout),
-        "No changes needed: rules is already a dependency of app.\n"
+        "No changes needed: ../rules (rules) is already a dependency of app.\n"
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), canonical);
     assert_eq!(
@@ -638,7 +777,7 @@ fn captured_output_stays_plain_even_with_force_and_interaction_controls() {
         );
         assert!(output.status.success());
         assert_plain(&output);
-        assert_eq!(text(&output.stdout), "Added rules to app.\n");
+        assert_eq!(text(&output.stdout), "Added ../rules (rules) to app.\n");
         assert!(output.stderr.is_empty());
         let output = run(
             &fixture.app,
@@ -649,7 +788,7 @@ fn captured_output_stays_plain_even_with_force_and_interaction_controls() {
         assert_plain(&output);
         assert_eq!(
             text(&output.stdout),
-            "No changes needed: rules is already a dependency of app.\n"
+            "No changes needed: ../rules (rules) is already a dependency of app.\n"
         );
         assert!(output.stderr.is_empty());
         let output = run(&fixture.app, &["add", "../missing"], &environment);
@@ -668,7 +807,7 @@ fn canonical_update_expands_shared_alias_without_changing_its_other_value() {
     let output = fixture.run(&["add", "../new"]);
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert!(output.stderr.is_empty());
-    assert_eq!(text(&output.stdout), "Added new to app.\n");
+    assert_eq!(text(&output.stdout), "Added ../new (new) to app.\n");
     assert_eq!(
         fs::read_to_string(path).unwrap(),
         "name: app\ndependencies:\n  - ../rules\n  - ../new\ncustom:\n  - ../rules\n"
@@ -728,7 +867,7 @@ fn warning_delivery_is_best_effort_and_cannot_turn_completed_add_into_failure() 
             "{:?}",
             capture.output
         );
-        assert_eq!(capture.output.stdout, b"Added rules to app.\n");
+        assert_eq!(capture.output.stdout, b"Added ../rules (rules) to app.\n");
         assert!(capture.output.stderr.is_empty());
         if matches!(delivery, output_failure_support::Delivery::BrokenPipe) {
             assert!(capture.consumed.is_empty());
@@ -794,7 +933,10 @@ fn symlinked_current_is_refused_but_dependency_links_and_directory_aliases_are_r
     symlink(&rules, fixture._root.path().join("rules-link")).unwrap();
     let output = fixture.run(&["add", "../rules-link", "../rules"]);
     assert!(output.status.success(), "{}", text(&output.stderr));
-    assert_eq!(text(&output.stdout), "Added rules to app.\n");
+    assert_eq!(
+        text(&output.stdout),
+        "Added ../rules-link (rules) to app.\n"
+    );
     assert_eq!(text(&output.stderr).matches("Warning:").count(), 1);
     assert_eq!(
         hydragen::discover(&fixture.app)
@@ -811,7 +953,7 @@ fn symlinked_current_is_refused_but_dependency_links_and_directory_aliases_are_r
     assert!(repeated.status.success(), "{}", text(&repeated.stderr));
     assert_eq!(
         text(&repeated.stdout),
-        "No changes needed: rules is already a dependency of app.\n"
+        "No changes needed: ../rules-link (rules) is already a dependency of app.\n"
     );
     assert_eq!(fs::read(&path).unwrap(), original);
     assert_eq!(
@@ -920,9 +1062,9 @@ fn live_stdout_reader_is_a_successful_complete_report_negative_control() {
         assert_eq!(
             capture.consumed,
             if noop {
-                b"No changes needed: rules is already a dependency of app.\n".as_slice()
+                b"No changes needed: ../rules (rules) is already a dependency of app.\n".as_slice()
             } else {
-                b"Added rules to app.\n".as_slice()
+                b"Added ../rules (rules) to app.\n".as_slice()
             }
         );
     }
@@ -1010,7 +1152,10 @@ fn answer_file_combines_typed_values_with_saved_answers_and_uses_invocation_base
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert!(output.stderr.is_empty());
     assert_plain(&output);
-    assert_eq!(text(&output.stdout), "Saved answers for rules in app.\n");
+    assert_eq!(
+        text(&output.stdout),
+        "Saved answers for ../rules (rules) in app.\n"
+    );
     let document = hydragen::discover(&fixture.app)
         .unwrap()
         .load()
@@ -1046,7 +1191,10 @@ fn answer_only_update_is_success_then_saved_falsy_answers_are_a_true_noop() {
     fs::write(&input, r#"{"../rules":{"q":null}}"#).unwrap();
     let output = fixture.run(&["add", "../rules", "--answers", input.to_str().unwrap()]);
     assert!(output.status.success(), "{}", text(&output.stderr));
-    assert_eq!(text(&output.stdout), "Saved answers for rules in app.\n");
+    assert_eq!(
+        text(&output.stdout),
+        "Saved answers for ../rules (rules) in app.\n"
+    );
     assert!(output.stderr.is_empty());
     let original = fs::read(&path).unwrap();
     let before = fs::metadata(&path).unwrap();
@@ -1064,7 +1212,7 @@ fn answer_only_update_is_success_then_saved_falsy_answers_are_a_true_noop() {
         assert!(output.status.success(), "{}", text(&output.stderr));
         assert_eq!(
             text(&output.stdout),
-            "No changes needed: rules is already a dependency of app.\n"
+            "No changes needed: ../rules (rules) is already a dependency of app.\n"
         );
         assert!(output.stderr.is_empty());
         assert_plain(&output);
@@ -1157,7 +1305,7 @@ fn missing_answers_without_file_fail_and_full_batch_and_saved_checks_precede_fil
     );
     let output = fixture.run(&["add", "../rules"]);
     let error = assert_answer_refusal(&output, &path, original);
-    assert!(error.contains("Missing answer for layer 'rules', question 'q'"));
+    assert!(error.contains("Missing answer for layer '../rules (rules)', question 'q'"));
     assert!(error.contains("--answers VALUE"));
     assert!(error.contains("terminal with all three standard streams attached"));
     let output = fixture.run(&[
@@ -1232,7 +1380,7 @@ fn questionless_file_and_parser_boundaries_remain_compact_and_source_required() 
     fs::write(&input, "{}").unwrap();
     let output = fixture.run(&["add", "../rules", "--answers", input.to_str().unwrap()]);
     assert!(output.status.success(), "{}", text(&output.stderr));
-    assert_eq!(text(&output.stdout), "Added rules to app.\n");
+    assert_eq!(text(&output.stdout), "Added ../rules (rules) to app.\n");
     assert!(output.stderr.is_empty());
 }
 
@@ -1266,7 +1414,7 @@ fn answer_groups_follow_explicit_requests_and_do_not_collect_unrequested_or_tran
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert_eq!(
         text(&output.stdout),
-        "Dependencies updated for app.\n\nAdded (2)\n  b\n  a\n\nAnswers saved (2)\n  b\n  a\n"
+        "Dependencies updated for app.\n\nAdded (2)\n  ../b (b)\n  ../a (a)\n\nAnswers saved (2)\n  ../b (b)\n  ../a (a)\n"
     );
     let document = hydragen::discover(&fixture.app)
         .unwrap()
@@ -1286,7 +1434,7 @@ fn answer_groups_follow_explicit_requests_and_do_not_collect_unrequested_or_tran
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert_eq!(
         text(&output.stdout),
-        "Dependencies updated for app.\n\nAlready present (2)\n  b\n  a\n\nAnswers saved (2)\n  b\n  a\n"
+        "Dependencies updated for app.\n\nAlready present (2)\n  ../b (b)\n  ../a (a)\n\nAnswers saved (2)\n  ../b (b)\n  ../a (a)\n"
     );
 }
 
@@ -1381,7 +1529,10 @@ fn inline_answers_save_typed_values_then_reuse_saved_answers_without_rewriting()
         " \t\r\n {\"../rules\":{\"q\":[null,false,0,\"\",{\"nested\":[\" exact \",{}]}]}}\r\n";
     let output = fixture.run(&["add", "../rules", "--answers", input]);
     assert!(output.status.success(), "{}", text(&output.stderr));
-    assert_eq!(text(&output.stdout), "Saved answers for rules in app.\n");
+    assert_eq!(
+        text(&output.stdout),
+        "Saved answers for ../rules (rules) in app.\n"
+    );
     assert!(output.stderr.is_empty());
     let document = hydragen::discover(&fixture.app)
         .unwrap()
@@ -1401,7 +1552,7 @@ fn inline_answers_save_typed_values_then_reuse_saved_answers_without_rewriting()
         assert!(output.status.success(), "{}", text(&output.stderr));
         assert_eq!(
             text(&output.stdout),
-            "No changes needed: rules is already a dependency of app.\n"
+            "No changes needed: ../rules (rules) is already a dependency of app.\n"
         );
         assert_eq!(fs::read(&path).unwrap(), original);
         assert_eq!(
@@ -1586,7 +1737,7 @@ fn cli_accepts_non_utf8_answer_path_even_when_its_first_native_byte_is_a_brace()
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert_eq!(
         text(&output.stdout),
-        "Added rules to app.\n\nAnswers saved (1)\n  rules\n"
+        "Added ../rules (rules) to app.\n\nAnswers saved (1)\n  ../rules (rules)\n"
     );
     assert_eq!(
         fs::read_to_string(fixture.app.join(&spelling)).unwrap(),
@@ -1648,7 +1799,7 @@ fn omitted_optionals_allow_unattended_add_and_explicit_empty_maps_without_answer
         };
         let output = fixture.run(&args);
         assert!(output.status.success(), "{}", text(&output.stderr));
-        assert_eq!(text(&output.stdout), "Added rules to app.\n");
+        assert_eq!(text(&output.stdout), "Added ../rules (rules) to app.\n");
         let stored = hydragen::discover(&fixture.app)
             .unwrap()
             .load()
@@ -1661,7 +1812,7 @@ fn omitted_optionals_allow_unattended_add_and_explicit_empty_maps_without_answer
         assert!(output.status.success(), "{}", text(&output.stderr));
         assert_eq!(
             text(&output.stdout),
-            "No changes needed: rules is already a dependency of app.\n"
+            "No changes needed: ../rules (rules) is already a dependency of app.\n"
         );
         assert_eq!(fs::read(&path).unwrap(), original);
         assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);

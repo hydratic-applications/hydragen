@@ -153,12 +153,19 @@ useful choice over existing approaches.
    `layer.yaml` or another path relative to that layer's root over repeating its
    absolute directory. Running from a nested directory does not change that base.
    Make the base clear when needed, and retain absolute paths where necessary to
-   distinguish an outside location or support recovery. Display must not change
-   stored references, filesystem identity or metadata values.
+    distinguish an outside location or support recovery. Display must not change
+    stored references, filesystem identity or metadata values.
+
+    Identify the same dependency consistently across commands and guided work.
+    Show its retained reference first, with an available local declared name as
+    supplementary context: `../shared-ui (design-system)`. Keep destination names,
+    answer keys and name-validation facts distinct; a useful label must not
+    redefine their meaning.
 
    Introduce guided work with one concise sentence describing the operation,
-   such as “Add layer-a to layer-b”, rather than a logo, product/version banner or
-   generic instructions. Do not show branded openings for any command. Routine
+    such as “Add ../layer-a (layer-a) to layer-b”, rather than a logo,
+    product/version banner or generic instructions. Do not show branded openings
+    for any command. Routine
    one-shot actions should report their result without an extra introduction;
    help and version remain available when explicitly requested.
 
@@ -807,6 +814,11 @@ same directory through another path should retain the existing reference and
 answer association, not create a second set of choices. Manually changing the
 stored path requires moving its answer group deliberately.
 
+The same relationship should be recognizable in add and remove results,
+already-present and saved-answer feedback, and question context:
+`../shared-ui (design-system)`. A different argument spelling must not disguise
+the reference actually retained in the consumer.
+
 ### Repairing configuration without unrelated blockers
 
 A developer runs `hydragen remove layer-a` from `layer-b`, which declares
@@ -824,7 +836,8 @@ should explain actual limitations or consequences of the requested work, not tur
 every operation into a report of unrelated configuration problems.
 
 In this example, removing by the uniquely established name should leave the older
-`layer-a` answer group unchanged and simply report `Removed layer-a from layer-b.`
+`layer-a` answer group unchanged and simply report
+`Removed ../layer-a (layer-a) from layer-b.`
 It should not infer ownership, migrate or discard that group, or warn merely that
 it remains. A known shared answer group still used by a surviving dependency
 likewise needs preservation, not a warning that cleanup was incomplete. Where an

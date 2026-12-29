@@ -238,8 +238,12 @@ spelling: the existing reference stays unchanged. A name claimed by a different
 directory or an existing published dependency is a conflict, not an implicit
 replacement. Repeated new sources are added only once.
 
-Success names the destination layer and requested dependencies, distinguishing
-`Added`, `Already present`, and saved answers. `Already present` means declared
+Success names the destination layer and identifies requested dependencies by
+their retained reference and local name, such as
+`Added ../layer-a (layer-a) to layer-b.` The same labels appear in
+`Added`, `Already present`, saved-answer results and guided question context.
+An alias re-add shows the existing stored path, not the new argument spelling.
+`Already present` means declared
 before this invocation. Repeated sources with complete valid saved answers
 produce a no-change result when the file is already canonically formatted; saving
 missing answers for an existing dependency is a real update. Add always requires

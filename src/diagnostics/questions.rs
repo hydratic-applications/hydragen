@@ -201,15 +201,17 @@ fn identity(issue: &QuestionIssue) -> Text {
             .then_literal(display(&issue.answer_key).to_string())
             .then_prose("'");
     }
+    let label = issue.dependency.as_ref().map_or_else(
+        || display(&issue.layer_name).to_string(),
+        crate::presentation::declared_dependency_label,
+    );
     match &issue.question_id {
         Some(id) => Text::prose("layer '")
-            .then_literal(display(&issue.layer_name).to_string())
+            .then_literal(label)
             .then_prose("', question '")
             .then_literal(display(id).to_string())
             .then_prose("'"),
-        None => Text::prose("layer '")
-            .then_literal(display(&issue.layer_name).to_string())
-            .then_prose("'"),
+        None => Text::prose("layer '").then_literal(label).then_prose("'"),
     }
 }
 
@@ -440,6 +442,17 @@ pub(super) fn input_failure_in(
 mod tests {
     use super::*;
 
+    fn dependency(reference: &str, name: &str) -> hydragen::dependencies::DeclaredDependency {
+        hydragen::dependencies::DeclaredDependency {
+            reference: reference.into(),
+            name: name.into(),
+            source: hydragen::dependencies::DependencySource::Local {
+                directory: "/source".into(),
+            },
+            origin: hydragen::dependencies::SourceOrigin::Current,
+        }
+    }
+
     fn assert_local_answer_key_recovery(existing: bool) {
         use hydragen::dependencies::prepare_add;
         use hydragen::questions::{decode_inline_answers, prepare_questions};
@@ -489,8 +502,36 @@ mod tests {
         assert_eq!(problem.issues[0].answer_key, rejected);
         assert!(matches!(problem.issues[1].error, QuestionError::Missing));
         assert_eq!(&problem.issues[1].answer_key, expected);
+        assert!(problem.issues[0].dependency.is_none());
+        assert_eq!(
+            problem.issues[1].dependency.as_ref(),
+            Some(&plan.requested_sources()[0].dependency)
+        );
+        assert_eq!(questions.missing()[0].dependency.reference, *expected);
         let model = input_failure(&problem, supplied.origin());
         let body = model.body();
+        let dependency = crate::presentation::dependency_label(expected, Some("rules"));
+        assert!(
+            body.contains(&format!("layer '{dependency}', question 'q'")),
+            "{body}"
+        );
+        for width in [40, 80] {
+            for decorated in [false, true] {
+                let rendered = model.render_at_width(
+                    crate::presentation::Presentation {
+                        decorated,
+                        basic: false,
+                    },
+                    width,
+                );
+                assert!(rendered.contains(&dependency), "{rendered:?}");
+                assert!(
+                    rendered.contains(&display(rejected).to_string()),
+                    "{rendered:?}"
+                );
+                assert!(!rendered.contains("\x1b[2J"));
+            }
+        }
         assert!(
             body.contains(&format!("Answer key: '{}'", display(expected))),
             "{body}"
@@ -530,6 +571,50 @@ mod tests {
     #[test]
     fn existing_local_alias_recovery_preserves_original_stored_answer_key() {
         assert_local_answer_key_recovery(true);
+    }
+
+    #[test]
+    fn questionless_requested_sources_keep_retained_identity_for_unknown_question_ids() {
+        use hydragen::dependencies::prepare_add;
+        use hydragen::questions::{decode_inline_answers, prepare_questions};
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("shared ui")).unwrap();
+        std::fs::write(
+            root.path().join("shared ui/layer.json"),
+            r#"{"name":"design-system"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.path().join("layer.json"),
+            r#"{"name":"app","dependencies":["./shared ui"]}"#,
+        )
+        .unwrap();
+        let plan = prepare_add(root.path(), &["./shared ui/.".into()]).unwrap();
+        let questions = prepare_questions(&plan).unwrap();
+        assert!(questions.missing().is_empty());
+        let supplied =
+            decode_inline_answers(r#"{"./shared ui":{"unknown":true},"unrequested":{}}"#).unwrap();
+        let failure = questions.complete(&supplied).unwrap_err();
+        assert_eq!(failure.issues.len(), 2);
+        let known = &failure.issues[0];
+        assert_eq!(known.layer_name, "design-system");
+        assert_eq!(known.answer_key, "./shared ui");
+        assert_eq!(
+            known.dependency.as_ref(),
+            Some(&plan.requested_sources()[0].dependency)
+        );
+        assert!(known.source_path.is_none());
+        assert!(known.origin.is_none());
+        let unknown = &failure.issues[1];
+        assert!(unknown.dependency.is_none());
+        assert!(unknown.layer_name.is_empty());
+        let body = input_failure(&failure, supplied.origin()).body();
+        assert!(
+            body.contains("layer './shared ui (design-system)', question 'unknown'"),
+            "{body}"
+        );
+        assert!(body.contains("answer key 'unrequested'"), "{body}");
+        assert!(!body.contains("unrequested ("), "{body}");
     }
 
     #[test]
@@ -580,6 +665,7 @@ mod tests {
         let model = failure(&QuestionFailure {
             issues: vec![QuestionIssue {
                 layer_name: "rules".into(),
+                dependency: Some(dependency("../rules", "rules")),
                 answer_key: "../rules".into(),
                 question_id: Some("q".into()),
                 source_path: None,
@@ -606,6 +692,7 @@ mod tests {
             &QuestionFailure {
                 issues: vec![QuestionIssue {
                     layer_name: "@scope/rules~test".into(),
+                    dependency: Some(dependency("./source", "@scope/rules~test")),
                     answer_key: "@scope/rules~test".into(),
                     question_id: None,
                     source_path: None,
@@ -616,7 +703,7 @@ mod tests {
             &SuppliedAnswerOrigin::Inline,
         );
         let body = model.body();
-        assert!(body.starts_with("Missing answer for layer '@scope/rules~test'."));
+        assert!(body.starts_with("Missing answer for layer './source (@scope/rules~test)'."));
         assert!(body.contains("Inline --answers: /@scope~1rules~0test"));
         assert!(body.contains("Inline input never falls back to files or questions"));
         assert!(!body.contains("question '"));
@@ -667,6 +754,7 @@ mod tests {
             let model = failure(&QuestionFailure {
                 issues: vec![QuestionIssue {
                     layer_name: "rules".into(),
+                    dependency: Some(dependency("../rules", "rules")),
                     answer_key: "../rules".into(),
                     question_id: Some("q".into()),
                     source_path: Some("source/layer.json".into()),
@@ -727,6 +815,7 @@ mod tests {
         let model = failure(&QuestionFailure {
             issues: vec![QuestionIssue {
                 layer_name: "rules".into(),
+                dependency: Some(dependency("../rules", "rules")),
                 answer_key: "../rules".into(),
                 question_id: Some(raw.into()),
                 source_path: Some(raw.into()),
@@ -776,6 +865,7 @@ mod tests {
             &QuestionFailure {
                 issues: vec![QuestionIssue {
                     layer_name: "rules".into(),
+                    dependency: Some(dependency("../rules", "rules")),
                     answer_key: "../rules".into(),
                     question_id: Some(raw.into()),
                     source_path: None,

@@ -112,7 +112,10 @@ fn control_containing_native_target_resolves_and_is_stored_unchanged() {
         "{:?}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(safe_text(&output.stdout), "Added rules to app.\n");
+    assert_eq!(
+        safe_text(&output.stdout),
+        "Added ../real\\x1b[2J\\r\\n\\t\\x7f\\u{85}\\u{202e}\\u{2028} (rules) to app.\n"
+    );
     assert!(safe_text(&output.stderr).is_empty());
     let stored = fs::read_to_string(app.join("layer.json")).unwrap();
     let document: serde_json::Value = serde_json::from_str(&stored).unwrap();
@@ -128,7 +131,7 @@ fn control_containing_native_target_resolves_and_is_stored_unchanged() {
     );
     assert_eq!(
         safe_text(&repeat.stdout),
-        "No changes needed: rules is already a dependency of app.\n"
+        "No changes needed: ../real\\x1b[2J\\r\\n\\t\\x7f\\u{85}\\u{202e}\\u{2028} (rules) is already a dependency of app.\n"
     );
     assert!(safe_text(&repeat.stderr).is_empty());
     assert_eq!(fs::read_to_string(app.join("layer.json")).unwrap(), stored);

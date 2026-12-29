@@ -158,7 +158,7 @@ fn recorded_answer_result_heading_has_neutral_role_dim_count_and_normal_items() 
     let item = output
         .raw
         .lines()
-        .find(|line| console::strip_ansi_codes(line).trim() == "rules")
+        .find(|line| console::strip_ansi_codes(line).trim() == "../rules (rules)")
         .unwrap();
     assert!(
         !item.contains('\x1b'),

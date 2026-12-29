@@ -91,7 +91,8 @@ fn terminal_alias_noop_preserves_stored_reference_inode_mtime_and_symlink_target
                 },
             );
             assert!(output.status.success(), "{}", output.plain());
-            let expected = "No changes needed: rules is already a dependency of app.\n";
+            let expected =
+                "No changes needed: ../rules-link (rules) is already a dependency of app.\n";
             assert_eq!(
                 output.plain(),
                 if mode == "styled" {
@@ -156,7 +157,7 @@ fn formatting_only_terminal_result_is_green_then_canonical_repeat_is_blue() {
                 let message = if formatted {
                     "Formatted layer manifest for app.\n"
                 } else {
-                    "No changes needed: rules is already a dependency of app.\n"
+                    "No changes needed: ../rules (rules) is already a dependency of app.\n"
                 };
                 assert_eq!(
                     output.plain(),
@@ -302,7 +303,8 @@ fn single_results_at_review_widths_cover_names_repeats_aliases_and_unrequested_d
                     } else {
                         ("Added ", " to ")
                     };
-                    let sentence = format!("{prefix}{name}{relation}{destination}.\n");
+                    let dependency = format!("{reference} ({name})");
+                    let sentence = format!("{prefix}{dependency}{relation}{destination}.\n");
                     if mode == "styled" {
                         let symbol = if already_present { "ℹ" } else { "✓" };
                         assert_eq!(output.plain(), format!("\n{symbol} {sentence}"));
@@ -317,7 +319,7 @@ fn single_results_at_review_widths_cover_names_repeats_aliases_and_unrequested_d
                             format!(
                                 "\n{}{}{}{}{}\n",
                                 text.apply_to(format!("{symbol} {prefix}")),
-                                names.apply_to(name),
+                                names.apply_to(&dependency),
                                 text.apply_to(relation),
                                 names.apply_to(destination),
                                 text.apply_to(".")
@@ -371,17 +373,17 @@ fn two_effective_results_at_review_widths_keep_grouping_including_one_added_one_
                 (
                     "added",
                     "[]",
-                    "Dependencies updated for app.\n\nAdded (2)\n  tooling\n  rules\n",
+                    "Dependencies updated for app.\n\nAdded (2)\n  ../tooling (tooling)\n  ../rules (rules)\n",
                 ),
                 (
                     "present",
                     "\n  - ../rules\n  - ../tooling\n  - ../unrequested",
-                    "No changes needed for app.\n\nAlready present (2)\n  tooling\n  rules\n",
+                    "No changes needed for app.\n\nAlready present (2)\n  ../tooling (tooling)\n  ../rules (rules)\n",
                 ),
                 (
                     "mixed",
                     "[../rules, ../unrequested]",
-                    "Dependencies updated for app.\n\nAdded (1)\n  tooling\n\nAlready present (1)\n  rules\n",
+                    "Dependencies updated for app.\n\nAdded (1)\n  ../tooling (tooling)\n\nAlready present (1)\n  ../rules (rules)\n",
                 ),
             ] {
                 let fixture = Fixture::new();
@@ -500,12 +502,12 @@ fn all_terminal_mixed_success_and_noop_are_compact_with_normal_foreground_detail
         if label.starts_with("mixed") {
             assert_eq!(
                 plain,
-                "\n✓ Dependencies updated for app.\n\nAdded (2)\n  @example/shared-rules\n  tooling\n\nAlready present (1)\n  old\n"
+                "\n✓ Dependencies updated for app.\n\nAdded (2)\n  ../rules (@example/shared-rules)\n  ../tooling (tooling)\n\nAlready present (1)\n  ../old (old)\n"
             );
         } else {
             assert_eq!(
                 plain,
-                "\nℹ No changes needed for app.\n\nAlready present (2)\n  @example/shared-rules\n  old\n"
+                "\nℹ No changes needed for app.\n\nAlready present (2)\n  ../rules (@example/shared-rules)\n  ../old (old)\n"
             );
         }
         output.evidence(label);
@@ -522,7 +524,7 @@ fn grouped_noop_info_obeys_plain_controls_without_writes_or_stderr_output() {
     let original = "name: app\ndependencies:\n  - ../rules\n  - ../tooling\n";
     fs::write(&path, original).unwrap();
     let before = fs::metadata(&path).unwrap();
-    let expected = "No changes needed for app.\n\nAlready present (2)\n  tooling\n  rules\n";
+    let expected = "No changes needed for app.\n\nAlready present (2)\n  ../tooling (tooling)\n  ../rules (rules)\n";
     for control in [
         "no-color",
         "clicolor-zero",
@@ -737,9 +739,9 @@ fn explicit_disables_ci_and_dumb_term_win_over_forced_colour_on_real_terminals()
             assert_eq!(
                 output.plain(),
                 if label == "ci-force" {
-                    "Added rules to app.\n"
+                    "Added ../rules (rules) to app.\n"
                 } else {
-                    "\nAdded rules to app.\n"
+                    "\nAdded ../rules (rules) to app.\n"
                 }
             );
             output.evidence(&format!("single-{label}-added-{width}"));
@@ -755,9 +757,9 @@ fn explicit_disables_ci_and_dumb_term_win_over_forced_colour_on_real_terminals()
             assert_eq!(
                 output.plain(),
                 if label == "ci-force" {
-                    "No changes needed: rules is already a dependency of app.\n"
+                    "No changes needed: ../rules (rules) is already a dependency of app.\n"
                 } else {
-                    "\nNo changes needed: rules is already a dependency of app.\n"
+                    "\nNo changes needed: ../rules (rules) is already a dependency of app.\n"
                 }
             );
             assert!(!output.raw.contains('\x1b'));
@@ -798,7 +800,10 @@ fn mixed_stream_redirection_stays_plain_despite_force_and_does_not_prompt() {
             let file = fs::read_to_string(&capture).unwrap_or_default();
             let combined = format!("{}{file}", output.raw);
             assert!(!combined.contains('\x1b'), "{stream}: {combined}");
-            assert_eq!(combined.replace('\r', ""), "Added rules to app.\n");
+            assert_eq!(
+                combined.replace('\r', ""),
+                "Added ../rules (rules) to app.\n"
+            );
             assert!(!combined.contains(['✓', 'ℹ']));
             output.evidence(&format!("single-redirect-{stream}-added-{width}"));
             let output = fixture.run(
@@ -810,7 +815,7 @@ fn mixed_stream_redirection_stays_plain_despite_force_and_does_not_prompt() {
             let combined = format!("{}{file}", output.raw);
             assert_eq!(
                 combined.replace('\r', ""),
-                "No changes needed: rules is already a dependency of app.\n"
+                "No changes needed: ../rules (rules) is already a dependency of app.\n"
             );
             output.evidence(&format!("single-redirect-{stream}-present-{width}"));
             let output = fixture.run(&["add", "../missing"], settings());
@@ -893,7 +898,10 @@ fn narrow_terminals_and_long_scoped_names_keep_compact_results_and_full_names() 
         },
     );
     assert!(output.status.success());
-    assert_eq!(output.plain(), format!("\n✓ Added {name} to app.\n"));
+    assert_eq!(
+        output.plain(),
+        format!("\n✓ Added ../rules ({name}) to app.\n")
+    );
     assert_eq!(output.plain().matches(&name).count(), 1);
     output.evidence("long-scoped-name-32");
     fixture.layer("conflict", &name);

@@ -462,11 +462,16 @@ same validation as saved/inline/file/final-plan values; controls do not define
 a second acceptance grammar.
 
 Guided add starts with a short operation sentence, such as
-`Add shared-buttons to my-project`, without a logo or version banner.
-Prompts lead with the question title, then show quiet `layer-name · question_id`
-context beneath it. The entire context line is dim regular-weight text, leaving
+`Add ../shared-buttons (shared-buttons) to my-project`, without a logo or version
+banner. Prompts lead with the question title, then show quiet
+`retained-reference (local-name) · question_id` context beneath it.
+The context and add results identify the same retained dependency declaration,
+not a different alias supplied for this invocation. Answer keys remain separate
+storage identifiers.
+The entire context line is dim regular-weight text, leaving
 the question visually primary and cyan for active controls. Without a distinct
-title, the identifier is the main label and only the layer appears beneath it.
+title, the identifier is the main label and only the dependency label appears
+beneath it, without repeating the identifier.
 Descriptions provide further context.
 The native layout, optional annotation, rejection, and `Skipped` presentation
 follow init. There is no final confirmation step. Escape/Ctrl-C cancels the whole

@@ -518,7 +518,7 @@ impl GuidedSession {
     ) -> QuestionThemeScope<'a> {
         *self.question.lock().unwrap() = Some(QuestionDisplay {
             label,
-            layer: display(&question.layer_name).to_string(),
+            layer: crate::presentation::declared_dependency_label(&question.dependency),
             id: (question.title() != question.id).then(|| display(&question.id).to_string()),
             optional: question.optional(),
             rows: vec![],
@@ -1456,7 +1456,7 @@ mod tests {
         theme.presentation.decorated = true;
         *theme.question.lock().unwrap() = Some(QuestionDisplay {
             label: "Which variant?".into(),
-            layer: "rules".into(),
+            layer: "../shared-ui (rules)".into(),
             id: Some("variant".into()),
             optional: false,
             rows: vec![],
@@ -1468,10 +1468,13 @@ mod tests {
             ThemeState::Cancel,
         ] {
             let header = theme.format_header(&state, "not parsed");
-            assert!(header.contains("\x1b[2mrules\x1b[0m"), "{header:?}");
+            assert!(
+                header.contains("\x1b[2m../shared-ui (rules)\x1b[0m"),
+                "{header:?}"
+            );
             assert!(header.contains("\x1b[2m · variant\x1b[0m"), "{header:?}");
-            assert!(!header.contains("\x1b[1mrules"), "{header:?}");
-            assert!(!header.contains("\x1b[36mrules"), "{header:?}");
+            assert!(!header.contains("\x1b[1m../shared-ui"), "{header:?}");
+            assert!(!header.contains("\x1b[36m../shared-ui"), "{header:?}");
         }
         let active = theme.format_header(&ThemeState::Active, "not parsed");
         assert!(
@@ -1483,7 +1486,7 @@ mod tests {
         theme.question.lock().unwrap().as_mut().unwrap().id = None;
         let header = theme.format_header(&ThemeState::Active, "not parsed");
         let plain = console::strip_ansi_codes(&header);
-        assert!(plain.ends_with("\n│  rules\n"), "{plain}");
+        assert!(plain.ends_with("\n│  ../shared-ui (rules)\n"), "{plain}");
         assert!(!plain.contains(['[', ']', '·']), "{plain}");
     }
 
