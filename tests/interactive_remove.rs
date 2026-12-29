@@ -12,7 +12,7 @@ use add_pty_support::{Settings, run};
 fn fixture(directory: &Path) {
     fs::write(
         directory.join("layer.yaml"),
-        "name: app\ndependencies: [../absent, pub@1.0.0]\nanswers:\n  ../absent:\n    old: false\n",
+        "name: app\nhydragen: =0.1.0\ndependencies: [../absent, pub@1.0.0]\nanswers:\n  ../absent:\n    old: false\n",
     )
     .unwrap();
 }
@@ -130,10 +130,13 @@ fn retained_legacy_answers_are_silent_with_only_the_named_result() {
     let app = root.path().join("layer-b");
     fs::create_dir(&app).unwrap();
     fs::create_dir(root.path().join("layer-a")).unwrap();
-    fs::write(root.path().join("layer-a/layer.yaml"), "name: layer-a\n").unwrap();
+    fs::write(
+        root.path().join("layer-a/layer.yaml"),
+        "name: layer-a\nhydragen: =0.1.0\n",
+    )
+    .unwrap();
     let path = app.join("layer.yaml");
-    let original =
-        "name: layer-b\ndependencies: [../layer-a]\nanswers:\n  layer-a:\n    variant: primary\n";
+    let original = "name: layer-b\nhydragen: =0.1.0\ndependencies: [../layer-a]\nanswers:\n  layer-a:\n    variant: primary\n";
     for width in [40, 80] {
         for (environment, decorated) in [
             (vec![], true),
@@ -185,27 +188,27 @@ fn relevant_cleanup_warning_follows_primary_result_and_other_preservation_is_qui
         for (environment, decorated) in [(vec![], true), (vec![("NO_COLOR", "1")], false)] {
             for (document, selection, warns) in [
                 (
-                    json!({"name":"app","dependencies":["./absent",false],"answers":{"./absent":{"q":"private-payload"}}}),
+                    json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./absent",false],"answers":{"./absent":{"q":"private-payload"}}}),
                     "./absent",
                     true,
                 ),
                 (
-                    json!({"name":"app","dependencies":["./absent",false],"answers":{"legacy":{"q":"private-payload"}}}),
+                    json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./absent",false],"answers":{"legacy":{"q":"private-payload"}}}),
                     "./absent",
                     false,
                 ),
                 (
-                    json!({"name":"app","dependencies":["./absent"],"answers":["private-payload"]}),
+                    json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./absent"],"answers":["private-payload"]}),
                     "./absent",
                     false,
                 ),
                 (
-                    json!({"name":"app","dependencies":["pub@1.0.0","pub@2.0.0"],"answers":{"pub":{"q":"private-payload"}}}),
+                    json!({"hydragen":"=0.1.0", "name":"app","dependencies":["pub@1.0.0","pub@2.0.0"],"answers":{"pub":{"q":"private-payload"}}}),
                     "pub@1.0.0",
                     false,
                 ),
                 (
-                    json!({"name":"app","author":42,"dependencies":["./absent"],"questions":{"q":{"$ref":"https://example.invalid/private-payload"}}}),
+                    json!({"hydragen":"=0.1.0", "name":"app","author":42,"dependencies":["./absent"],"questions":{"q":{"$ref":"https://example.invalid/private-payload"}}}),
                     "./absent",
                     false,
                 ),
@@ -406,7 +409,7 @@ fn task_first_unclassified_name_failure_keeps_neutral_location_and_single_openin
     let root = tempfile::tempdir().unwrap();
     fs::write(
         root.path().join("layer.json"),
-        r#"{"name":"app","dependencies":[false,"pub@1.0.0"]}"#,
+        r#"{"hydragen":"=0.1.0","name":"app","dependencies":[false,"pub@1.0.0"]}"#,
     )
     .unwrap();
     for (environment, decorated) in [(vec![], true), (vec![("NO_COLOR", "1")], false)] {

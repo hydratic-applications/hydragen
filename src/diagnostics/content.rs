@@ -5,6 +5,87 @@ use crate::diagnostic_body::{Diagnostic, DiagnosticText as Text, Row};
 use hydragen::diagnostic_text::display;
 use hydragen::layer_manifest::{MetadataError, schema};
 
+/// `path` is escaped by the path-aware caller; declaration/name/version remain data.
+pub(super) fn compatibility_diagnostic(
+    source: &hydragen::compatibility::Error,
+    name: Option<&str>,
+    path: &str,
+) -> Diagnostic {
+    use hydragen::compatibility::Error;
+    let mut model = match source {
+        Error::Unsupported {
+            requirement,
+            running,
+        } => {
+            let subject = name.map_or_else(
+                || Text::prose("The layer"),
+                |name| {
+                    Text::prose("Layer '")
+                        .then_literal(display(name).to_string())
+                        .then_prose("'")
+                },
+            );
+            let mut model = Diagnostic::new(
+                subject
+                    .then_prose(" does not declare support for Hydragen ")
+                    .then_literal(display(running).to_string())
+                    .then_prose("."),
+            );
+            model.details.field(
+                "Supported Hydragen versions:",
+                display(requirement).to_string(),
+            );
+            model.correction = Some(Text::prose("Use a Hydragen release allowed by this declaration, or review and test the layer before changing its '").then_literal("hydragen").then_prose("' declaration."));
+            model
+        }
+        Error::Schema(schema::Error::Content(violation)) if matches!(&violation.kind, schema::ViolationKind::Required { property } if property == "hydragen") =>
+        {
+            let mut model = Diagnostic::new(
+                Text::prose("Missing required '")
+                    .then_literal("hydragen")
+                    .then_prose("' declaration."),
+            );
+            model.correction = Some(Text::prose("Ask the layer author to review and test supported Hydragen versions, then declare them in '").then_literal("hydragen").then_prose("'. Copying today's init default does not establish support."));
+            model
+        }
+        Error::Schema(schema::Error::Content(violation))
+            if violation.instance_path == "/hydragen" =>
+        {
+            let mut model = Diagnostic::new(Text::prose(match violation.kind {
+                schema::ViolationKind::Type => "The 'hydragen' declaration must be a string.",
+                schema::ViolationKind::CompatibilityBounds => {
+                    "The 'hydragen' range is empty or reversed."
+                }
+                _ => "Invalid 'hydragen' declaration.",
+            }));
+            schema_details(&schema::Error::Content(violation.clone()), &mut model);
+            model.correction = Some(match violation.kind {
+                schema::ViolationKind::Type => Text::prose("Declare supported Hydragen versions as a string; '").then_literal("hydragen").then_prose("' is required."),
+                schema::ViolationKind::CompatibilityBounds => Text::prose("Set the inclusive lower release bound below the exclusive upper release bound after reviewing the layer's supported versions."),
+                _ if violation.schema_path == "/$defs/compatibility/oneOf"
+                    && violation.keyword == "oneOf" => Text::prose("Use '").then_literal("=VERSION").then_prose("' or '").then_literal(">=LOWER <UPPER").then_prose("' with complete SemVer versions, release-only bounds, and ASCII spaces between range clauses; do not add surrounding whitespace. Review and test the layer's supported versions."),
+                _ => model.correction.take().unwrap_or_else(|| Text::prose("Correct the declaration using the reported schema constraint after reviewing the layer's supported versions.")),
+            });
+            model
+        }
+        Error::Schema(error) => metadata_diagnostic(&MetadataError::from(error.clone()), path),
+    };
+    // Setup/root failures already retain the file through metadata composition.
+    if matches!(source, Error::Unsupported { .. })
+        || matches!(source, Error::Schema(schema::Error::Content(violation))
+            if violation.instance_path == "/hydragen"
+                || matches!(&violation.kind, schema::ViolationKind::Required { property } if property == "hydragen"))
+    {
+        model.details.prepend_field("Layer manifest:", path);
+        if !matches!(source, Error::Unsupported { .. })
+            && let Some(name) = name
+        {
+            model.details.field("Layer:", display(name).to_string());
+        }
+    }
+    model
+}
+
 #[cfg(test)]
 pub(super) const DECLARED_REFERENCE_CORRECTION: &str = "Use an explicit local path beginning with ./ or ../, an absolute path, or a published reference with an exact version, such as '@scope/shared-config@1.2.3'.";
 
@@ -203,6 +284,9 @@ pub(super) fn schema_details(source: &schema::Error, model: &mut Diagnostic) {
                 schema::ViolationKind::Other => Text::prose(
                     "Correct the value at the reported location using the schema constraint above.",
                 ),
+                schema::ViolationKind::CompatibilityBounds => Text::prose(
+                    "Set the inclusive lower supported Hydragen version bound below the exclusive upper bound.",
+                ),
                 schema::ViolationKind::QuestionDefinition(_) => unreachable!("handled above"),
             });
         }
@@ -242,18 +326,22 @@ fn association_details(error: &schema::AssociationError, model: &mut Diagnostic)
                     .then_prose("' at ")
                     .then_literal(display(instance_path).to_string()),
             );
-            model.details.field(
-                "Available answer keys:",
-                if available_keys.is_empty() {
-                    "(none)".into()
-                } else {
-                    available_keys
-                        .iter()
-                        .map(|key| format!("'{key}'"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                },
-            );
+            let mut keys = Text::default();
+            if available_keys.is_empty() {
+                keys = Text::prose("(none)");
+            } else {
+                for (index, key) in available_keys.iter().enumerate() {
+                    keys = keys
+                        .then_prose(
+                            hydragen::inline_list::Conjunction::Or
+                                .separator(index, available_keys.len()),
+                        )
+                        .then_prose("'")
+                        .then_literal(key.to_string())
+                        .then_prose("'");
+                }
+            }
+            model.details.field("Available answer keys:", keys);
         }
     }
 }
@@ -292,6 +380,65 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn compatibility_support_literals_keep_roles_and_escape_once_at_narrow_widths() {
+        let requirement = ">=1.0.0 <2.0.0";
+        let running = "2.0.0+build with spaces\n";
+        let name = "shared layer\x1b[2J";
+        let path = r"folder with spaces/layer\n.yaml";
+        let model = compatibility_diagnostic(
+            &hydragen::compatibility::Error::Unsupported {
+                requirement: requirement.into(),
+                running: running.into(),
+            },
+            Some(name),
+            path,
+        );
+        let canonical = model.body();
+        for decorated in [false, true] {
+            let output = model.render_at_width(
+                crate::presentation::Presentation {
+                    decorated,
+                    basic: false,
+                },
+                40,
+            );
+            let plain = console::strip_ansi_codes(&output);
+            for literal in [
+                requirement,
+                r"2.0.0+build with spaces\n",
+                r"shared layer\x1b[2J",
+                path,
+            ] {
+                assert!(plain.contains(literal), "{plain}");
+            }
+            assert!(!plain.contains(r"layer\\n.yaml"));
+            assert!(!plain.contains("proven incompatible"));
+            assert!(!plain.contains("force"));
+            crate::diagnostic_body::assert_neutral_supporting(&output);
+        }
+        assert_eq!(model.body(), canonical);
+    }
+
+    #[test]
+    fn compatibility_setup_keeps_internal_recovery_and_file_context() {
+        let model = compatibility_diagnostic(
+            &hydragen::compatibility::Error::Schema(schema::Error::Setup {
+                message: "validator setup\x1b[2J\nfailed".into(),
+                detail: None,
+            }),
+            Some("untrusted name"),
+            "layer.json",
+        );
+        let body = model.body();
+        assert!(body.starts_with("Internal layer manifest schema error."));
+        assert!(body.contains("Layer manifest: 'layer.json'"));
+        assert!(body.contains(r"validator setup\x1b[2J\nfailed"));
+        assert!(body.contains("changing valid input will not resolve it"));
+        assert!(!body.contains("untrusted name"));
+        assert!(!body.contains("Use '=VERSION'"));
+    }
+
     fn association_model(document: serde_json::Value) -> Diagnostic {
         let error = schema::validate(&document).unwrap_err();
         assert!(matches!(error, schema::Error::Association(_)));
@@ -301,7 +448,7 @@ mod tests {
     #[test]
     fn association_diagnostics_attribute_collision_without_invented_schema_rules() {
         let model = association_model(json!({
-            "name":"app", "dependencies":["@team/ui@1.0.0", "@team/ui@2.0.0"]
+            "name":"app", "hydragen":"=0.1.0", "dependencies":["@team/ui@1.0.0", "@team/ui@2.0.0"]
         }));
         assert_eq!(
             model.summary.to_string(),
@@ -328,14 +475,14 @@ mod tests {
     #[test]
     fn association_diagnostics_escape_orphans_and_show_separated_fields_without_a_tip() {
         let model = association_model(json!({
-            "name":"app", "dependencies":["../ui\n~old", "z@1.0.0"],
+            "name":"app", "hydragen":"=0.1.0", "dependencies":["../ui\n~old", "z@1.0.0"],
             "answers":{"../orphan\n~group":{}}
         }));
         assert_eq!(
             model.details.plain_blocks(),
             [
                 r"Answer group: '../orphan\n~group' at /answers/..~1orphan\n~0group",
-                r"Available answer keys: '../ui\n~old', 'z'",
+                r"Available answer keys: '../ui\n~old' or 'z'",
             ]
         );
         let body = model.body();
@@ -345,7 +492,8 @@ mod tests {
         assert!(body.contains("\n\nAvailable answer keys: "));
         assert!(!body.contains("Tip:"));
         assert!(model.correction.is_none());
-        let model = association_model(json!({"name":"app", "answers":{"legacy":{}}}));
+        let model =
+            association_model(json!({"name":"app", "hydragen":"=0.1.0", "answers":{"legacy":{}}}));
         assert!(model.body().contains("Available answer keys: (none)"));
     }
 

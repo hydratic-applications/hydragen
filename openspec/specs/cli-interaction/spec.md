@@ -9,6 +9,90 @@ unintended files.
 
 ## Requirements
 
+### Requirement: Choose list layout deliberately across CLI output
+
+Current and future application-owned CLI output MUST select a list layout for
+readability before applying inline punctuation. Short, simple items forming part
+of a sentence or compact annotation MUST use the shared inline grammar.
+Lists needing individual scanning, comparison, outcome counts/grouping, or
+per-item explanation MUST use an appropriate newline/vertical layout.
+Natural terminal wrapping MUST NOT substitute for deliberate vertical structure.
+
+Existing counted dependency result groups, source-grouped failures, native
+selector options, and help layouts MUST retain their vertical structure.
+This rule MUST NOT flatten them into sentences. Existing answer-only completion
+MUST retain its single-sentence contract, and source summaries MUST retain their
+compact native annotations. No universal item-count or width-based layout switch
+is introduced by this requirement.
+
+Contributor guidance in `AGENTS.md` MUST document layout selection and inline
+grammar as standing rules, including their application to future commands.
+The current implementation audit MUST classify affected list sites by meaning
+and layout, not mechanically replace every string join.
+
+#### Scenario: Individual outcomes remain easy to scan
+
+- **WHEN** add reports several added and already-present dependencies
+- **THEN** it retains separate counted groups with one dependency per line
+- **AND** it does not replace those groups with an Oxford-comma sentence
+
+#### Scenario: Failure groups retain their explanations
+
+- **WHEN** verification reports independent failures for several sources
+- **THEN** each source retains its ordered diagnostic group and actionable details
+- **AND** a new inline-list rule does not combine the failures into one inventory
+
+#### Scenario: A future command needs a list
+
+- **WHEN** a contributor designs output with long entries or per-item explanations
+- **THEN** standing guidance requires an appropriate vertical layout
+- **AND** short sentence-like lists instead follow shared inline grammar
+
+### Requirement: Compose grammatical application-owned inline lists
+
+Application-owned inline enumerations MUST use `a and b` for two items and an
+Oxford comma before the final conjunction for three or more: `a, b, and c`.
+Alternative choices MUST use `a or b` and `a, b, or c` instead.
+One item MUST remain unchanged; an empty collection MUST contribute no list text,
+leaving the caller responsible for omission of its surrounding section.
+These rules MUST cover sentences, labelled inline inventories, and compact
+annotations in current and future commands, in styled and plain output.
+
+Shared separator logic MUST preserve supplied order, quoting, escaped text,
+existing deduplication, and individual item emphasis. Separators MUST NOT acquire
+name-only bold emphasis. It MUST NOT parse rendered English to infer list
+meaning, normalise payloads, sort items, or introduce output side effects.
+
+Machine-oriented output, persisted values, command/input syntax, path delimiters,
+priority notation, vertical lists, and opaque third-party diagnostic text MUST NOT
+be rewritten as English inline lists. Alternative choices MUST NOT be presented
+as a requirement to select every item.
+
+#### Scenario: Detected filenames form an inline inventory
+
+- **WHEN** a duplicate-layer-manifest warning names `layer.yaml` and `layer.toml`
+- **THEN** the inline inventory uses `layer.yaml and layer.toml`
+- **AND** three detected filenames use an Oxford comma before `and`
+- **AND** the priority chain retains its ` > ` notation
+
+#### Scenario: Accepted values are alternatives
+
+- **WHEN** an application-owned diagnostic lists `yaml`, `toml`, and `json` as alternatives
+- **THEN** its inline list reads `yaml, toml, or json`
+- **AND** quoting and the actual accepted values remain unchanged
+
+#### Scenario: Styling does not change grammar or item identity
+
+- **WHEN** the same inline list is rendered with and without eligible styling
+- **THEN** removing styling yields the same words, separators, and order
+- **AND** conjunctions remain distinct from bold item emphasis
+
+#### Scenario: Empty and single-item collections do not gain punctuation
+
+- **WHEN** the shared formatter receives zero items or one item
+- **THEN** it returns empty list text or the unchanged rendered item respectively
+- **AND** it adds no conjunction, comma, sentence ending, or newline
+
 ### Requirement: Select an interaction mode without blocking automation
 
 The CLI MUST accept global `--non-interactive` before or after the subcommand.
@@ -390,7 +474,8 @@ hints. Project filenames, Git keys/scopes, account logins and raw remote URLs MU
 remain out of display summaries. Non-public GitHub hosts MUST retain `on <host>`
 independently per source family, including the marker; public-host matching MUST
 remain case-insensitive. Unsafe login/host components MUST still be rejected.
-Families MUST join with comma-space, without a final `and`.
+Families MUST follow shared inline grammar: one unchanged family, two joined
+with `and`, and three or more with an Oxford comma before the final `and`.
 
 Full detailed hints, contact-field provenance, record identities, ordering,
 eligibility, and provenance distinctions MUST remain internal even when display
@@ -419,8 +504,12 @@ before format selection. Unrelated prompts MUST remain unchanged.
 
 #### Scenario: Repeated settings collapse without losing evidence
 - **WHEN** the same name comes from multiple Git settings, GitHub profile and local-account sources
-- **THEN** its summary is `Git, GitHub, local account`
+- **THEN** its summary is `Git, GitHub, and local account`
 - **AND** all distinct detailed hints, ordering and eligibility remain unchanged
+
+#### Scenario: Two source families use a conjunction without a comma
+- **WHEN** the same name or contact has only Git and GitHub source families
+- **THEN** its summary is `Git and GitHub`
 
 #### Scenario: Project files share one family
 - **WHEN** three supported project files declare the same author
@@ -460,7 +549,7 @@ before format selection. Unrelated prompts MUST remain unchanged.
 #### Scenario: Contact summaries use only actual field sources
 
 - **WHEN** multiple project files and Git settings supply the same contact
-- **THEN** its summary is `project metadata, Git` while full field-level evidence remains internal
+- **THEN** its summary is `project metadata and Git` while full field-level evidence remains internal
 - **AND** name-only or differently valued contact sources do not appear in that summary
 - **AND** distinct Enterprise hosts and profile/organisation sources remain separate
 

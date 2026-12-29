@@ -62,14 +62,14 @@ fn short_and_long_flags_create_identical_layer_manifest_bytes_in_every_format() 
     let text = "  \"quoted\" \\path\n配置 🦀  ";
     for format in LayerManifestFormat::ALL {
         for (metadata, expected) in [
-            (vec![], json!({"name":"example"})),
+            (vec![], json!({"name":"example", "hydragen":"=0.1.0"})),
             (
                 vec![("-a", "--author", text)],
-                json!({"name":"example", "author":{"name":text}}),
+                json!({"name":"example", "author":{"name":text}, "hydragen":"=0.1.0"}),
             ),
             (
                 vec![("-d", "--description", text)],
-                json!({"name":"example", "description":text}),
+                json!({"name":"example", "description":text, "hydragen":"=0.1.0"}),
             ),
             (
                 vec![
@@ -80,7 +80,7 @@ fn short_and_long_flags_create_identical_layer_manifest_bytes_in_every_format() 
                         "Alex <alex@example.com> (https://example.com)",
                     ),
                 ],
-                json!({"name":"example", "author":{"name":"Alex", "email":"alex@example.com", "url":"https://example.com"}, "description":text}),
+                json!({"name":"example", "author":{"name":"Alex", "email":"alex@example.com", "url":"https://example.com"}, "description":text, "hydragen":"=0.1.0"}),
             ),
         ] {
             let mut sources = Vec::new();
@@ -207,6 +207,8 @@ fn author_contacts_and_shorthand_generate_ordered_objects_in_every_format() {
                 .unwrap();
             assert_eq!(loaded.document["author"], expected);
             assert_eq!(loaded.document["description"], "Root description");
+            assert_eq!(loaded.compatibility, "=0.1.0");
+            assert_eq!(loaded.document["hydragen"], "=0.1.0");
             assert_eq!(
                 loaded.document["name"],
                 directory.path().file_name().unwrap().to_str().unwrap()
@@ -229,6 +231,10 @@ fn author_contacts_and_shorthand_generate_ordered_objects_in_every_format() {
             if format == LayerManifestFormat::Toml {
                 assert!(
                     source.find("description =").unwrap() < source.find("[author]").unwrap(),
+                    "{source}"
+                );
+                assert!(
+                    source.find("hydragen =").unwrap() < source.find("[author]").unwrap(),
                     "{source}"
                 );
             }
@@ -371,7 +377,7 @@ fn non_interactive_override_is_accepted_before_and_after_init() {
         assert_success(&command(directory.path()).args(arguments).output().unwrap());
         assert_eq!(
             read_layer_manifest(directory.path()),
-            json!({"name": "example"})
+            json!({"name": "example", "hydragen":"=0.1.0"})
         );
     }
 }
@@ -388,7 +394,7 @@ fn ci_and_explicit_override_use_the_directory_name_without_prompts() {
         assert_success(&output);
         assert_eq!(
             read_layer_manifest(directory.path()),
-            json!({"name": directory.path().file_name().unwrap().to_str().unwrap()})
+            json!({"name": directory.path().file_name().unwrap().to_str().unwrap(), "hydragen":"=0.1.0"})
         );
     }
 }
@@ -504,7 +510,7 @@ fn a_live_input_pipe_is_not_read_or_awaited() {
     assert_success(&child.wait_with_output().unwrap());
     assert_eq!(
         read_layer_manifest(directory.path()),
-        json!({"name": directory.path().file_name().unwrap().to_str().unwrap()})
+        json!({"name": directory.path().file_name().unwrap().to_str().unwrap(), "hydragen":"=0.1.0"})
     );
 }
 
@@ -534,7 +540,7 @@ fn a_result_output_failure_does_not_claim_the_layer_manifest_was_not_created() {
     assert!(!String::from_utf8_lossy(&output.stderr).contains("No files were changed"));
     assert_eq!(
         read_layer_manifest(directory.path()),
-        json!({"name": "example"})
+        json!({"name": "example", "hydragen":"=0.1.0"})
     );
     assert_eq!(
         fs::read_to_string(directory.path().join("keep.txt")).unwrap(),
@@ -564,7 +570,7 @@ fn a_live_result_reader_receives_the_complete_init_report_before_assertions() {
     );
     assert_eq!(
         read_layer_manifest(directory.path()),
-        json!({"name":"example"})
+        json!({"name":"example", "hydragen":"=0.1.0"})
     );
     assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
 }
@@ -590,7 +596,7 @@ fn closed_stdout_runtime_acceptance_is_distinct_from_a_returned_broken_pipe() {
     assert!(capture.output.stderr.is_empty());
     assert_eq!(
         read_layer_manifest(directory.path()),
-        json!({"name":"example"})
+        json!({"name":"example", "hydragen":"=0.1.0"})
     );
     assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
 }
@@ -606,7 +612,7 @@ fn initialises_without_git_and_creates_only_the_layer_manifest() {
     assert_success(&init(directory.path(), &["--name", "example"]));
     assert_eq!(
         read_layer_manifest(directory.path()),
-        json!({"name": "example"})
+        json!({"name": "example", "hydragen":"=0.1.0"})
     );
     assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
 }
@@ -616,15 +622,15 @@ fn accepts_independent_optional_fields() {
     for (arguments, expected) in [
         (
             vec!["--author", "Team"],
-            json!({"name": "example", "author": {"name": "Team"}}),
+            json!({"name": "example", "author": {"name": "Team"}, "hydragen":"=0.1.0"}),
         ),
         (
             vec!["--description", "Layer"],
-            json!({"name": "example", "description": "Layer"}),
+            json!({"name": "example", "description": "Layer", "hydragen":"=0.1.0"}),
         ),
         (
             vec!["--author", "Team", "--description", "Layer"],
-            json!({"name": "example", "author": {"name": "Team"}, "description": "Layer"}),
+            json!({"name": "example", "author": {"name": "Team"}, "description": "Layer", "hydragen":"=0.1.0"}),
         ),
     ] {
         let directory = tempdir().unwrap();
@@ -652,7 +658,7 @@ fn optional_metadata_preserves_whitespace_escaping_and_unicode() {
     ));
     assert_eq!(
         read_layer_manifest(directory.path()),
-        json!({"name": "@example/.config", "author": {"name": text}, "description": text})
+        json!({"name": "@example/.config", "author": {"name": text}, "description": text, "hydragen":"=0.1.0"})
     );
 }
 
@@ -774,7 +780,7 @@ fn every_format_preserves_valid_scoped_names_and_full_name_length_boundaries() {
             assert_success_in_format(&output, format);
             assert_eq!(
                 independently_read_format(directory.path(), format),
-                json!({"name": name})
+                json!({"name": name, "hydragen":"=0.1.0"})
             );
             assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
         }
@@ -812,7 +818,7 @@ fn help_explains_defaults_and_optional_metadata_without_writes() {
                 "yaml, yml, toml, json, jsonc",
                 "Format defaults to yaml (layer.yaml)",
                 "Any input flag",
-                "Guided Author offers project-declared authors first; other suggestions can come from Git, local accounts and optional GitHub lookups",
+                "Guided Author offers project-declared authors first; other suggestions can come from Git, local accounts, and optional GitHub lookups",
                 "with grouped source hints",
                 "Choose a name, Enter another author, or Skip",
                 "With no suggestions or after Enter another author, use an empty optional input; empty text and Skip omit author",
@@ -893,10 +899,10 @@ fn copied_help_examples_keep_their_shell_arguments() {
             LayerManifestFormat::Yaml
         };
         let expected = match index {
-            0 | 3 | 4 => json!({"name": format!("example-{index}")}),
-            1 => json!({"name": "shared-rules"}),
+            0 | 3 | 4 => json!({"name": format!("example-{index}"), "hydragen":"=0.1.0"}),
+            1 => json!({"name": "shared-rules", "hydragen":"=0.1.0"}),
             2 => {
-                json!({"name": "shared-agent-rules", "author": {"name": "Example team"}, "description": "Shared agent rules."})
+                json!({"name": "shared-agent-rules", "author": {"name": "Example team"}, "description": "Shared agent rules.", "hydragen":"=0.1.0"})
             }
             _ => unreachable!(),
         };
@@ -931,7 +937,7 @@ fn transformed_directory_suggestions_are_shared_by_flag_only_routes() {
             assert_success_in_format(&output, format);
             assert_eq!(
                 independently_read_format(&directory, format),
-                json!({"name": expected})
+                json!({"name": expected, "hydragen":"=0.1.0"})
             );
             assert!(directory.is_dir(), "the directory spelling must not change");
             assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
@@ -961,7 +967,10 @@ fn unavailable_directory_suggestions_allow_explicit_overrides() {
         assert_failure(&init(&directory, &[]), "Supply --name explicitly");
         assert_eq!(fs::read_dir(&directory).unwrap().count(), 0);
         assert_success(&init(&directory, &["--name", "explicit"]));
-        assert_eq!(read_layer_manifest(&directory), json!({"name": "explicit"}));
+        assert_eq!(
+            read_layer_manifest(&directory),
+            json!({"name": "explicit", "hydragen":"=0.1.0"})
+        );
     }
 }
 
@@ -974,7 +983,10 @@ fn an_unusable_directory_name_needs_an_explicit_override() {
     assert_failure(&init(&directory, &[]), "Supply --name explicitly");
     assert!(!directory.join("layer.yaml").exists());
     assert_success(&init(&directory, &["--name", "explicit"]));
-    assert_eq!(read_layer_manifest(&directory), json!({"name": "explicit"}));
+    assert_eq!(
+        read_layer_manifest(&directory),
+        json!({"name": "explicit", "hydragen":"=0.1.0"})
+    );
 }
 
 #[test]
@@ -1177,7 +1189,7 @@ fn runs_without_stdin_git_or_service_configuration() {
     assert_success(&output);
     assert_eq!(
         read_layer_manifest(directory.path()),
-        json!({"name": "example"})
+        json!({"name": "example", "hydragen":"=0.1.0"})
     );
 }
 
@@ -1240,6 +1252,7 @@ fn independently_read_format(directory: &Path, format: LayerManifestFormat) -> V
         }
     };
     hydragen::layer_manifest::schema::validate(&document).unwrap();
+    assert_eq!(document["hydragen"], "=0.1.0");
     document
 }
 
@@ -1251,7 +1264,7 @@ fn every_format_flag_alone_uses_directory_name_and_exact_filename() {
         assert_success_in_format(&output, format);
         assert_eq!(
             independently_read_format(directory.path(), format),
-            json!({"name": directory.path().file_name().unwrap().to_str().unwrap()})
+            json!({"name": directory.path().file_name().unwrap().to_str().unwrap(), "hydragen":"=0.1.0"})
         );
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
     }
@@ -1285,7 +1298,7 @@ fn all_formats_preserve_metadata_and_omit_unsupplied_fields() {
                 );
                 assert_eq!(
                     document.as_object().unwrap().len(),
-                    1 + usize::from(author) + usize::from(description)
+                    2 + usize::from(author) + usize::from(description)
                 );
                 assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
             }
@@ -1302,7 +1315,7 @@ fn all_formats_transform_directory_suggestions_and_preserve_optional_combination
                 let directory = parent.path().join("my-project.v2_config");
                 fs::create_dir(&directory).unwrap();
                 let mut args = vec!["--format", format.extension()];
-                let mut expected = json!({"name": "my-project.v2-config"});
+                let mut expected = json!({"name": "my-project.v2-config", "hydragen":"=0.1.0"});
                 if author {
                     args.extend(["--author", "Team"]);
                     expected["author"] = json!({"name": "Team"});
@@ -1350,7 +1363,7 @@ fn all_cli_codecs_preserve_schema_unicode_and_overflow_looking_strings() {
             assert!(output.stderr.is_empty(), "{output:?}");
             assert_eq!(
                 independently_read_format(directory.path(), format),
-                json!({"name": "example", "author": {"name": value}, "description": value})
+                json!({"name": "example", "author": {"name": value}, "description": value, "hydragen":"=0.1.0"})
             );
             // The real loader must also preserve writer-quoted numeric-looking strings.
             assert_eq!(
@@ -1359,7 +1372,7 @@ fn all_cli_codecs_preserve_schema_unicode_and_overflow_looking_strings() {
                     .load()
                     .unwrap()
                     .document,
-                json!({"name": "example", "author": {"name": value}, "description": value})
+                json!({"name": "example", "author": {"name": value}, "description": value, "hydragen":"=0.1.0"})
             );
         }
     }
@@ -1385,13 +1398,13 @@ fn every_format_retains_exact_full_output_and_invalid_input_diagnostics() {
         assert_success_in_format(&output, format);
         let expected = match format {
             LayerManifestFormat::Yaml | LayerManifestFormat::Yml => {
-                "name: example\nauthor:\n  name: Example team\ndescription: Shared rules\n"
+                "name: example\nauthor:\n  name: Example team\ndescription: Shared rules\nhydragen: =0.1.0\n"
             }
             LayerManifestFormat::Toml => {
-                "name = \"example\"\ndescription = \"Shared rules\"\n\n[author]\nname = \"Example team\"\n"
+                "name = \"example\"\ndescription = \"Shared rules\"\nhydragen = \"=0.1.0\"\n\n[author]\nname = \"Example team\"\n"
             }
             LayerManifestFormat::Json | LayerManifestFormat::Jsonc => {
-                "{\n  \"name\": \"example\",\n  \"author\": {\n    \"name\": \"Example team\"\n  },\n  \"description\": \"Shared rules\"\n}\n"
+                "{\n  \"name\": \"example\",\n  \"author\": {\n    \"name\": \"Example team\"\n  },\n  \"description\": \"Shared rules\",\n  \"hydragen\": \"=0.1.0\"\n}\n"
             }
         };
         assert_eq!(
@@ -1443,7 +1456,7 @@ fn every_format_rejects_schema_invalid_defaults_but_preserves_explicit_overrides
             assert!(output.stderr.is_empty());
             assert_eq!(
                 independently_read_format(&directory, format),
-                json!({"name": "explicit"})
+                json!({"name": "explicit", "hydragen":"=0.1.0"})
             );
         }
     }
@@ -1467,7 +1480,7 @@ fn explicit_json_retains_two_space_pretty_style_and_escaping() {
     assert!(output.stderr.is_empty());
     assert_eq!(
         fs::read_to_string(directory.path().join("layer.json")).unwrap(),
-        "{\n  \"name\": \"example\",\n  \"description\": \"a\\\"b\\nc\"\n}\n"
+        "{\n  \"name\": \"example\",\n  \"description\": \"a\\\"b\\nc\",\n  \"hydragen\": \"=0.1.0\"\n}\n"
     );
 }
 
@@ -1560,7 +1573,7 @@ fn duplicate_refusal_warns_once_in_priority_order_before_error() {
         ];
         assert!(diagnostic_assert_support::contains(
             &stderr,
-            "layer.yaml, layer.yml, layer.toml, layer.json, layer.jsonc.",
+            "layer.yaml, layer.yml, layer.toml, layer.json, and layer.jsonc.",
             &filenames
         ));
         assert!(diagnostic_assert_support::contains(
@@ -1651,7 +1664,7 @@ fn invalid_format_values_are_clap_errors_not_paths_or_prompts() {
         );
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(2));
-        assert!(stderr.contains("yaml, yml, toml, json, jsonc"));
+        assert!(stderr.contains("yaml, yml, toml, json, or jsonc"));
         assert!(!stderr.contains("Warning:"));
         assert!(!stderr.contains("already exists"));
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 2);

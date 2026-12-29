@@ -293,7 +293,8 @@ fn standalone_if_rejects_malformed_patterns_as_attributed_content() {
     assert_eq!(failure.path, "/if/pattern");
     assert!(failure.message.contains("regex"), "{failure}");
 
-    let source = json!({"name":"source","questions":{"q/~":authored}}).to_string();
+    let source =
+        json!({"name":"source","hydragen":"=0.1.0","questions":{"q/~":authored}}).to_string();
     let error =
         parse_source(Path::new("layer.json"), LayerManifestFormat::Json, source).unwrap_err();
     let hydragen::LayerManifestError::Metadata {
@@ -380,7 +381,7 @@ fn nested_referenced_backtracking_errors_remain_fatal_and_located_at_the_answer(
 
 #[test]
 fn known_map_shapes_and_schema_definitions_are_checked_by_every_loader() {
-    let document = json!({"name":"source","dependencies":["@scope/a@1.0.0"],"questions":{
+    let document = json!({"hydragen":"=0.1.0", "name":"source","dependencies":["@scope/a@1.0.0"],"questions":{
         "object":{"type":"object","properties":{"choices":{"choices":[1]}}},
         "flag":true
     }, "answers":{"@scope/a":{"q/~":[false,0,""]}}});
@@ -397,13 +398,13 @@ fn known_map_shapes_and_schema_definitions_are_checked_by_every_loader() {
         assert_eq!(loaded.questions.len(), 2);
     }
     for document in [
-        json!({"name":"s","questions":null}),
-        json!({"name":"s","questions":{" ":true}}),
-        json!({"name":"s","questions":{"q":1}}),
-        json!({"name":"s","questions":{"q":{"type":42}}}),
-        json!({"name":"s","answers":{"Bad":{}}}),
-        json!({"name":"s","answers":{"a":null}}),
-        json!({"name":"s","answers":{"a":{" ":null}}}),
+        json!({"hydragen":"=0.1.0", "name":"s","questions":null}),
+        json!({"hydragen":"=0.1.0", "name":"s","questions":{" ":true}}),
+        json!({"hydragen":"=0.1.0", "name":"s","questions":{"q":1}}),
+        json!({"hydragen":"=0.1.0", "name":"s","questions":{"q":{"type":42}}}),
+        json!({"hydragen":"=0.1.0", "name":"s","answers":{"Bad":{}}}),
+        json!({"hydragen":"=0.1.0", "name":"s","answers":{"a":null}}),
+        json!({"hydragen":"=0.1.0", "name":"s","answers":{"a":{" ":null}}}),
     ] {
         assert!(maintained::validate(&document).is_err(), "{document}");
     }
@@ -413,9 +414,10 @@ fn known_map_shapes_and_schema_definitions_are_checked_by_every_loader() {
 
 #[test]
 fn authored_definition_failures_are_content_not_internal_setup_with_escaped_question_paths() {
-    let failure =
-        maintained::validate(&json!({"name":"s","questions":{"q/~":{"items":{"type":42}}}}))
-            .unwrap_err();
+    let failure = maintained::validate(
+        &json!({"hydragen":"=0.1.0", "name":"s","questions":{"q/~":{"items":{"type":42}}}}),
+    )
+    .unwrap_err();
     let maintained::Error::Content(violation) = failure else {
         panic!("authored schema must be content");
     };
@@ -431,23 +433,23 @@ fn authored_definition_failures_are_content_not_internal_setup_with_escaped_ques
     for (format, source) in [
         (
             LayerManifestFormat::Json,
-            r#"{"name":"s","questions":{"q":{"type":"string","type":"integer"}}}"#,
+            r#"{"hydragen":"=0.1.0","name":"s","questions":{"q":{"type":"string","type":"integer"}}}"#,
         ),
         (
             LayerManifestFormat::Jsonc,
-            r#"{"name":"s","questions":{"q":{"type":"string","ty\u0070e":"integer"}}}"#,
+            r#"{"hydragen":"=0.1.0","name":"s","questions":{"q":{"type":"string","ty\u0070e":"integer"}}}"#,
         ),
         (
             LayerManifestFormat::Yaml,
-            "name: s\nquestions:\n  q: {type: string, type: integer}\n",
+            "name: s\nhydragen: =0.1.0\nquestions:\n  q: {type: string, type: integer}\n",
         ),
         (
             LayerManifestFormat::Yml,
-            "name: s\nquestions:\n  q: true\n  q: false\n",
+            "name: s\nhydragen: =0.1.0\nquestions:\n  q: true\n  q: false\n",
         ),
         (
             LayerManifestFormat::Toml,
-            "name='s'\nquestions.q.type='string'\nquestions.q.type='integer'\n",
+            "name='s'\nhydragen = '=0.1.0'\nquestions.q.type='string'\nquestions.q.type='integer'\n",
         ),
     ] {
         assert!(
@@ -463,7 +465,8 @@ fn authored_definition_failures_are_content_not_internal_setup_with_escaped_ques
 #[test]
 fn loader_preserves_definition_kinds_both_conflict_paths_and_resource_payloads() {
     fn definition(question: Value) -> schema::DefinitionError {
-        let source = json!({"name":"s","questions":{"q/~":question}}).to_string();
+        let source =
+            json!({"hydragen":"=0.1.0", "name":"s","questions":{"q/~":question}}).to_string();
         let failure =
             parse_source(Path::new("layer.json"), LayerManifestFormat::Json, source).unwrap_err();
         let hydragen::LayerManifestError::Metadata {
@@ -554,10 +557,10 @@ fn canonical_copy_bounds_large_literals_and_counts_only_retained_equal_aliases()
 fn enum_filter_and_prompt_descriptors_are_standard_validator_backed() {
     let dir = tempfile::tempdir().unwrap();
     for (name, doc) in [
-        ("app", json!({"name":"app"})),
+        ("app", json!({"hydragen":"=0.1.0", "name":"app"})),
         (
             "source",
-            json!({"name":"source","questions":{
+            json!({"hydragen":"=0.1.0", "name":"source","questions":{
                 "e":{"enum":[false,0,"",null,[],{}],"type":["integer","null"]},
                 "s":{"type":"string"}, "b":{"type":"boolean","const":false},
                 "i":{"type":"integer"},"n":{"type":"number"},"u":{"type":["string","null"]},
@@ -590,7 +593,8 @@ fn enum_filter_and_prompt_descriptors_are_standard_validator_backed() {
     assert_eq!(kinds["r"], &PromptKind::Json);
     std::fs::write(
         dir.path().join("source/layer.json"),
-        json!({"name":"source","questions":{"empty":{"choices":[]}}}).to_string(),
+        json!({"hydragen":"=0.1.0", "name":"source","questions":{"empty":{"choices":[]}}})
+            .to_string(),
     )
     .unwrap();
     let add = hydragen::dependencies::prepare_add(&dir.path().join("app"), &["../source".into()])

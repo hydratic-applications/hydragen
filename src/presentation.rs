@@ -2,6 +2,7 @@ use std::ffi::OsStr;
 use std::io::{self, IsTerminal};
 
 use console::Style;
+use hydragen::inline_list::Conjunction::And;
 
 /// Compose an unstyled CLI label, escaping each raw leaf exactly once.
 pub(crate) fn dependency_label(reference: &str, local_name: Option<&str>) -> String {
@@ -135,7 +136,7 @@ impl Presentation {
             .collect();
         format!(
             "Add {} to {}",
-            names.join(", "),
+            And.join(&names),
             self.style()
                 .bold()
                 .apply_to(hydragen::diagnostic_text::display(
@@ -331,7 +332,7 @@ impl Presentation {
                 green.apply_to(".")
             );
         }
-        if changes.new_answers == 0 {
+        if changes.kind != ChangeKind::AnswersOnly {
             return self.add_success(plan);
         }
         let destination = &plan.current().metadata.name;
@@ -344,63 +345,28 @@ impl Presentation {
                     .iter()
                     .any(|entry| entry.answer_key == source.answer_key)
             })
-            .map(|source| declared_dependency_label(&source.dependency))
+            .map(|source| {
+                self.style()
+                    .green()
+                    .bold()
+                    .apply_to(declared_dependency_label(&source.dependency))
+                    .to_string()
+            })
             .collect();
         let green = self.style().green();
-        if changes.kind == ChangeKind::AnswersOnly && plan.requested_sources().len() == 1 {
-            return format!(
-                "{}{}{}{}{}\n",
-                green.apply_to(if self.decorated {
-                    "✓ Saved answers for "
-                } else {
-                    "Saved answers for "
-                }),
-                green.clone().bold().apply_to(&saved[0]),
-                green.apply_to(" in "),
-                green.clone().bold().apply_to(destination),
-                green.apply_to(".")
-            );
-        }
-        let mut output = if changes.kind == ChangeKind::AnswersOnly {
-            let prefix = if self.decorated {
-                "✓ Dependencies updated for "
+        let saved = And.join_with(&saved, |text| green.apply_to(text).to_string());
+        format!(
+            "{}{}{}{}{}\n",
+            green.apply_to(if self.decorated {
+                "✓ Saved answers for "
             } else {
-                "Dependencies updated for "
-            };
-            let mut output = format!(
-                "{}{}{}",
-                green.apply_to(prefix),
-                green.clone().bold().apply_to(destination),
-                green.apply_to(".")
-            );
-            let names: Vec<_> = plan
-                .already_present()
-                .iter()
-                .map(declared_dependency_label)
-                .collect();
-            self.add_group(&mut output, "Already present", &names);
-            output
-        } else {
-            // Actual dependency additions retain their green status headline.
-            self.add_success(plan).trim_end_matches('\n').to_owned()
-        };
-        self.add_group(&mut output, "Answers saved", &saved);
-        output.push('\n');
-        output
-    }
-
-    fn add_group(self, output: &mut String, label: &'static str, names: &[String]) {
-        if names.is_empty() {
-            return;
-        }
-        output.push_str(&format!(
-            "\n\n{}",
-            crate::help::diagnostic_counted_label(label, names.len(), self.decorated)
-        ));
-        for name in names {
-            output.push_str("\n  ");
-            output.push_str(name);
-        }
+                "Saved answers for "
+            }),
+            saved,
+            green.apply_to(" to "),
+            green.clone().bold().apply_to(destination),
+            green.apply_to(".")
+        )
     }
 
     pub fn add_success(self, plan: &hydragen::dependencies::AddPlan) -> String {
@@ -547,11 +513,15 @@ mod tests {
     fn removal_reference_labels_preserve_single_success_emphasis_and_plain_batch_rows() {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join("source")).unwrap();
-        std::fs::write(root.path().join("source/layer.json"), r#"{"name":"rules"}"#).unwrap();
+        std::fs::write(
+            root.path().join("source/layer.json"),
+            r#"{"name":"rules","hydragen":"=0.1.0"}"#,
+        )
+        .unwrap();
         for batch in [false, true] {
             std::fs::write(
                 root.path().join("layer.json"),
-                r#"{"name":"app","dependencies":["./source","pub@1.2.3"]}"#,
+                r#"{"name":"app","hydragen":"=0.1.0","dependencies":["./source","pub@1.2.3"]}"#,
             )
             .unwrap();
             let requests = if batch {
@@ -603,7 +573,7 @@ mod tests {
             std::fs::write(
                 &path,
                 serde_json::json!({
-                    "name": name, "dependencies": ["./absent"]
+                    "name": name, "hydragen": "=0.1.0", "dependencies": ["./absent"]
                 })
                 .to_string(),
             )
@@ -738,7 +708,7 @@ mod tests {
         std::fs::create_dir(&app).unwrap();
         std::fs::write(
             app.join("layer.json"),
-            serde_json::json!({"name": "@example/app", "dependencies": existing}).to_string(),
+            serde_json::json!({"name": "@example/app", "hydragen":"=0.1.0", "dependencies": existing}).to_string(),
         )
         .unwrap();
         for directory in ["rules", "tooling", "other"] {
@@ -746,7 +716,7 @@ mod tests {
             std::fs::create_dir(&path).unwrap();
             std::fs::write(
                 path.join("layer.yaml"),
-                format!("name: '@example/{directory}'\n"),
+                format!("name: '@example/{directory}'\nhydragen: '=0.1.0'\n"),
             )
             .unwrap();
         }
@@ -770,14 +740,20 @@ mod tests {
                 ),
                 (
                     vec!["../tooling", "../rules"],
-                    "Add ../tooling (@example/tooling), ../rules (@example/rules) to @example/app",
+                    "Add ../tooling (@example/tooling) and ../rules (@example/rules) to @example/app",
+                ),
+                (
+                    vec!["../tooling", "../rules", "../other", "../tooling"],
+                    "Add ../tooling (@example/tooling), ../rules (@example/rules), and ../other (@example/other) to @example/app",
                 ),
             ] {
                 let plan = add_plan(&["../other"], &requested);
                 let introduction = presentation(decorated).add_introduction(&plan);
                 assert_eq!(console::strip_ansi_codes(&introduction), expected);
                 assert!(!introduction.contains("Hydragen"));
-                assert!(!introduction.contains("other"));
+                if !requested.contains(&"../other") {
+                    assert!(!introduction.contains("other"));
+                }
             }
             let repeat = add_plan(&["../rules"], &["../rules"]);
             assert_eq!(
@@ -956,15 +932,15 @@ mod tests {
             std::fs::create_dir(&rules).unwrap();
             std::fs::write(
                 rules.join("layer.json"),
-                r#"{"name":"rules","questions":{"q":true}}"#,
+                r#"{"name":"rules","hydragen":"=0.1.0","questions":{"q":true}}"#,
             )
             .unwrap();
             std::fs::write(
                 app.join("layer.json"),
                 if repeat {
-                    r#"{"name":"app","dependencies":["../rules"]}"#
+                    r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../rules"]}"#
                 } else {
-                    r#"{"name":"app"}"#
+                    r#"{"name":"app","hydragen":"=0.1.0"}"#
                 },
             )
             .unwrap();
@@ -977,9 +953,9 @@ mod tests {
             .unwrap();
             let answers = questions.complete(&supplied).unwrap();
             let expected = if repeat {
-                "Saved answers for ../rules (rules) in app.\n"
+                "Saved answers for ../rules (rules) to app.\n"
             } else {
-                "Added ../rules (rules) to app.\n\nAnswers saved (1)\n  ../rules (rules)\n"
+                "Added ../rules (rules) to app.\n"
             };
             assert_eq!(
                 presentation(false).add_completion(
@@ -1023,13 +999,13 @@ mod tests {
     }
 
     #[test]
-    fn multi_layer_answer_only_completion_groups_requested_layers_without_exposing_values() {
+    fn references_added_omit_answer_summary_even_for_existing_sources_with_new_answers() {
         let root = tempfile::tempdir().unwrap();
         let app = root.path().join("app");
         std::fs::create_dir(&app).unwrap();
         std::fs::write(
             app.join("layer.json"),
-            r#"{"name":"app","dependencies":["../rules","../tooling"]}"#,
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../rules"]}"#,
         )
         .unwrap();
         for name in ["rules", "tooling"] {
@@ -1037,27 +1013,29 @@ mod tests {
             std::fs::create_dir(&source).unwrap();
             std::fs::write(
                 source.join("layer.json"),
-                serde_json::json!({"name": name, "questions": {"q": true}}).to_string(),
+                serde_json::json!({
+                    "name": name, "hydragen": "=0.1.0", "questions": {"q": true}
+                })
+                .to_string(),
             )
             .unwrap();
         }
         let plan =
             hydragen::dependencies::prepare_add(&app, &["../tooling".into(), "../rules".into()])
                 .unwrap();
-        let questions = hydragen::questions::prepare_questions(&plan).unwrap();
         let supplied = hydragen::questions::SuppliedAnswers::from_value(
             serde_json::json!({
-                "../rules": {"q": "private-rules-answer"},
-                "../tooling": {"q": "private-tooling-answer"}
+                "../tooling": {"q": "private-tooling"},
+                "../rules": {"q": "private-rules"}
             }),
             None,
         )
         .unwrap();
-        let answers = questions.complete(&supplied).unwrap();
-        assert_eq!(
-            answers.changes(&plan).kind,
-            hydragen::questions::ChangeKind::AnswersOnly
-        );
+        let answers = hydragen::questions::prepare_questions(&plan)
+            .unwrap()
+            .complete(&supplied)
+            .unwrap();
+        assert_eq!(answers.changes(&plan).sources_with_new_answers, 2);
         for decorated in [false, true] {
             let presentation = presentation(decorated);
             let output = presentation.add_completion(
@@ -1065,23 +1043,188 @@ mod tests {
                 &answers,
                 crate::diagnostics::AddCompletionState::Updated,
             );
-            let plain = console::strip_ansi_codes(&output);
+            assert_eq!(output, presentation.add_success(&plan));
             assert_eq!(
-                plain,
+                console::strip_ansi_codes(&output),
                 format!(
-                    "{}Dependencies updated for app.\n\nAlready present (2)\n  ../tooling (tooling)\n  ../rules (rules)\n\nAnswers saved (2)\n  ../tooling (tooling)\n  ../rules (rules)\n",
-                    if decorated { "✓ " } else { "" }
-                )
+                    "{}Dependencies updated for app.\n\nAdded (1)\n  ../tooling (tooling)\n\nAlready present (1)\n  ../rules (rules)\n",
+                    if decorated { "✓ " } else { "" },
+                ),
             );
+            assert!(!output.contains("Saved answers"));
+            assert!(!output.contains("Answers saved"));
             assert!(!output.contains("private-"));
-            assert!(!output.contains("No changes needed"));
-            assert!(!output.contains("\x1b[34m"));
-            let mut existing = output.clone();
-            presentation.add_group(&mut existing, "Added", &[]);
-            assert_eq!(
-                existing, output,
-                "empty groups must not add a separator or count"
-            );
+        }
+    }
+
+    #[test]
+    fn answer_only_completion_names_only_receiving_layers_in_deduplicated_request_order() {
+        for scoped in [false, true] {
+            for subset in [false, true] {
+                let root = tempfile::tempdir().unwrap();
+                let app = root.path().join("app");
+                let name = |name: &str| {
+                    if scoped {
+                        format!("@example/{name}")
+                    } else {
+                        name.to_owned()
+                    }
+                };
+                let destination = name("app");
+                let rules = name("rules");
+                let tooling = name("tooling");
+                std::fs::create_dir(&app).unwrap();
+                let mut document = serde_json::json!({
+                    "name": destination, "hydragen":"=0.1.0",
+                    "dependencies":["../rules","../tooling"]
+                });
+                if subset {
+                    document["answers"] = serde_json::json!({
+                        "../rules": {"q": "private-rules-answer", "r": false}
+                    });
+                }
+                std::fs::write(app.join("layer.json"), document.to_string()).unwrap();
+                for directory in ["rules", "tooling"] {
+                    let source = root.path().join(directory);
+                    std::fs::create_dir(&source).unwrap();
+                    std::fs::write(
+                        source.join("layer.json"),
+                        serde_json::json!({
+                            "name": name(directory), "hydragen":"=0.1.0",
+                            "questions": {"q": true, "r": true}
+                        })
+                        .to_string(),
+                    )
+                    .unwrap();
+                }
+                let plan = hydragen::dependencies::prepare_add(
+                    &app,
+                    &[
+                        "../tooling".into(),
+                        "../rules".into(),
+                        "../tooling/./".into(),
+                    ],
+                )
+                .unwrap();
+                let questions = hydragen::questions::prepare_questions(&plan).unwrap();
+                let supplied = hydragen::questions::SuppliedAnswers::from_value(
+                    serde_json::json!({
+                        "../rules": {"q": "private-rules-answer", "r": false},
+                        "../tooling": {"q": "private-tooling-answer", "r": 0}
+                    }),
+                    None,
+                )
+                .unwrap();
+                let answers = questions.complete(&supplied).unwrap();
+                assert_eq!(
+                    answers.changes(&plan).kind,
+                    hydragen::questions::ChangeKind::AnswersOnly
+                );
+                let receiving = if subset {
+                    vec![format!("../tooling ({tooling})")]
+                } else {
+                    vec![
+                        format!("../tooling ({tooling})"),
+                        format!("../rules ({rules})"),
+                    ]
+                };
+                for decorated in [false, true] {
+                    let presentation = presentation(decorated);
+                    let output = presentation.add_completion(
+                        &plan,
+                        &answers,
+                        crate::diagnostics::AddCompletionState::Updated,
+                    );
+                    assert_eq!(
+                        console::strip_ansi_codes(&output),
+                        format!(
+                            "{}Saved answers for {} to {destination}.\n",
+                            if decorated { "✓ " } else { "" },
+                            And.join(&receiving)
+                        )
+                    );
+                    assert!(!output.contains("private-"));
+                    assert!(!output.contains("No changes needed"));
+                    assert!(!output.contains("\x1b[34m"));
+                    for name in receiving
+                        .iter()
+                        .map(String::as_str)
+                        .chain([destination.as_str()])
+                    {
+                        assert!(
+                            output.contains(
+                                &presentation
+                                    .style()
+                                    .green()
+                                    .bold()
+                                    .apply_to(name)
+                                    .to_string()
+                            )
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn answer_list_punctuation_has_status_colour_without_name_emphasis() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        std::fs::create_dir(&app).unwrap();
+        std::fs::write(
+            app.join("layer.json"),
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../tooling","../rules","../ui"]}"#,
+        ).unwrap();
+        for name in ["tooling", "rules", "ui"] {
+            let source = root.path().join(name);
+            std::fs::create_dir(&source).unwrap();
+            std::fs::write(
+                source.join("layer.json"),
+                serde_json::json!({
+                    "name":name, "hydragen":"=0.1.0", "questions":{"q":true}
+                })
+                .to_string(),
+            )
+            .unwrap();
+        }
+        let plan = hydragen::dependencies::prepare_add(
+            &app,
+            &["../tooling".into(), "../rules".into(), "../ui".into()],
+        )
+        .unwrap();
+        let supplied = hydragen::questions::SuppliedAnswers::from_value(
+            serde_json::json!({
+                "../tooling":{"q":false}, "../rules":{"q":0}, "../ui":{"q":null}
+            }),
+            None,
+        )
+        .unwrap();
+        let answers = hydragen::questions::prepare_questions(&plan)
+            .unwrap()
+            .complete(&supplied)
+            .unwrap();
+        let styled = presentation(true).add_completion(
+            &plan,
+            &answers,
+            crate::diagnostics::AddCompletionState::Updated,
+        );
+        assert_eq!(
+            console::strip_ansi_codes(&styled),
+            "✓ Saved answers for ../tooling (tooling), ../rules (rules), and ../ui (ui) to app.\n"
+        );
+        let green = presentation(true).style().green();
+        for separator in [", ", ", and "] {
+            assert!(styled.contains(&green.apply_to(separator).to_string()));
+            assert!(!styled.contains(&green.clone().bold().apply_to(separator).to_string()));
+        }
+        for name in [
+            "../tooling (tooling)",
+            "../rules (rules)",
+            "../ui (ui)",
+            "app",
+        ] {
+            assert!(styled.contains(&green.clone().bold().apply_to(name).to_string()));
         }
     }
 
@@ -1092,17 +1235,20 @@ mod tests {
         std::fs::create_dir(&app).unwrap();
         std::fs::write(
             app.join("layer.json"),
-            r#"{"name":"app","dependencies":["../rules/./","../empty","../tools"],"answers":{"../rules/./":{"saved":false}}}"#,
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../rules/./","../empty","../tools"],"answers":{"../rules/./":{"saved":false}}}"#,
         ).unwrap();
         for (directory, document) in [
             (
                 "rules",
-                serde_json::json!({"name":"design-system","questions":{"saved":true,"a":true,"b":true}}),
+                serde_json::json!({"name":"design-system","hydragen":"=0.1.0","questions":{"saved":true,"a":true,"b":true}}),
             ),
-            ("empty", serde_json::json!({"name":"empty"})),
+            (
+                "empty",
+                serde_json::json!({"name":"empty","hydragen":"=0.1.0"}),
+            ),
             (
                 "tools",
-                serde_json::json!({"name":"tooling","questions":{"q":true}}),
+                serde_json::json!({"name":"tooling","hydragen":"=0.1.0","questions":{"q":true}}),
             ),
         ] {
             let source = root.path().join(directory);
@@ -1137,7 +1283,7 @@ mod tests {
             assert_eq!(
                 console::strip_ansi_codes(&output),
                 format!(
-                    "{}Dependencies updated for app.\n\nAlready present (3)\n  ../empty (empty)\n  ../tools (tooling)\n  ../rules/./ (design-system)\n\nAnswers saved (2)\n  ../tools (tooling)\n  ../rules/./ (design-system)\n",
+                    "{}Saved answers for ../tools (tooling) and ../rules/./ (design-system) to app.\n",
                     if decorated { "✓ " } else { "" },
                 ),
             );

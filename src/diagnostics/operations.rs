@@ -484,6 +484,13 @@ pub(super) fn load(error: &LayerManifestError) -> Diagnostic {
 
 pub(super) fn load_in(error: &LayerManifestError, paths: &PathContext) -> Diagnostic {
     match error {
+        LayerManifestError::Compatibility { path, name, source } => {
+            super::content::compatibility_diagnostic(
+                source,
+                name.as_deref(),
+                &paths.path(path, PathRole::FileSystem),
+            )
+        }
         LayerManifestError::Missing { directory } => {
             let mut model = Diagnostic::new(
                 Text::prose("No layer manifest found in '")
@@ -644,6 +651,9 @@ pub(super) fn edit(error: &hydragen::layer_manifest::edit::EditError) -> Diagnos
                     LayerManifestError::Metadata {
                         source: MetadataError::Schema(schema::Error::Setup { .. }),
                         ..
+                    } | LayerManifestError::Compatibility {
+                        source: hydragen::compatibility::Error::Schema(schema::Error::Setup { .. }),
+                        ..
                     }
                 ) {
                     Text::prose("Could not validate the prepared ")
@@ -739,7 +749,7 @@ pub(super) fn replacement_parts(
         }
         model.correction = Some(Text::prose(match operation {
             hydragen::replacement::ReplaceLayerManifestOperation::InspectTarget => {
-                "Check that the selected layer manifest exists, is accessible and is a regular file rather than a symlink."
+                "Check that the selected layer manifest exists, is accessible, and is a regular file rather than a symlink."
             }
             hydragen::replacement::ReplaceLayerManifestOperation::CreateStaging => {
                 "Check directory access and available space before retrying."
@@ -748,7 +758,7 @@ pub(super) fn replacement_parts(
             | hydragen::replacement::ReplaceLayerManifestOperation::PreservePermissions
             | hydragen::replacement::ReplaceLayerManifestOperation::SyncStaging
             | hydragen::replacement::ReplaceLayerManifestOperation::Rename => {
-                "Check directory access, file permissions and available space before retrying."
+                "Check directory access, file permissions, and available space before retrying."
             }
         }));
     }

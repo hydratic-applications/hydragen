@@ -190,9 +190,9 @@ fn duplicate_warning_in(
         .then_literal(paths.path(&discovery.directory, PathRole::FileSystem))
         .then_prose("': ");
     for (index, candidate) in discovery.candidates.iter().enumerate() {
-        if index != 0 {
-            summary = summary.then_prose(", ");
-        }
+        summary = summary.then_prose(
+            hydragen::inline_list::Conjunction::And.separator(index, discovery.candidates.len()),
+        );
         summary = summary.then_literal(candidate.format.filename());
     }
     let mut model = crate::diagnostic_body::Diagnostic::new(summary.then_prose("."));
@@ -242,6 +242,12 @@ fn observation_warning(
                 hydragen::LayerManifestError::Io { .. }
                     | hydragen::LayerManifestError::Metadata {
                         source: hydragen::MetadataError::Schema(
+                            hydragen::layer_manifest::schema::Error::Setup { .. }
+                        ),
+                        ..
+                    }
+                    | hydragen::LayerManifestError::Compatibility {
+                        source: hydragen::compatibility::Error::Schema(
                             hydragen::layer_manifest::schema::Error::Setup { .. }
                         ),
                         ..
@@ -1031,7 +1037,7 @@ mod tests {
             .diagnostic(Severity::Warning, &warning)
         );
         assert!(output.starts_with("Warning: Multiple layer manifests"));
-        assert!(output.contains("layer.yaml, layer.json."));
+        assert!(output.contains("layer.yaml and layer.json."));
         assert!(output.contains("layer.yaml takes priority"));
         assert!(
             output
@@ -1040,6 +1046,18 @@ mod tests {
         assert_eq!(output.matches("Warning:").count(), 1);
         assert!(!output.contains("Using"));
         assert!(!output.contains('\x1b'));
+    }
+
+    #[test]
+    fn duplicate_filename_inventory_uses_oxford_comma_without_changing_priority_syntax() {
+        let directory = tempfile::tempdir().unwrap();
+        for name in ["layer.yaml", "layer.toml", "layer.json"] {
+            fs::write(directory.path().join(name), "").unwrap();
+        }
+        let discovery = hydragen::discover(directory.path()).unwrap();
+        let warning = duplicate_warning(&discovery).unwrap().body();
+        assert!(warning.contains(": layer.yaml, layer.toml, and layer.json."));
+        assert!(warning.contains("layer.yaml > layer.yml > layer.toml > layer.json > layer.jsonc"));
     }
 
     #[test]
@@ -1118,7 +1136,7 @@ mod tests {
             )
             .unwrap();
             let warning = observation_warning(&created).unwrap().body();
-            assert!(warning.contains("layer.yaml, layer.json."));
+            assert!(warning.contains("layer.yaml and layer.json."));
             assert!(warning.contains("layer.yaml takes priority"));
             assert_eq!(warning.matches("Multiple layer manifests found").count(), 1);
             assert!(!warning.contains("another process"));

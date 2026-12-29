@@ -124,11 +124,11 @@ fn complete_file_combined_answer_only_and_noop_persistence_preserve_metadata_in_
         let app = root.path().join("app");
         fs::create_dir(&app).unwrap();
         let definitions = [
-            ("old", json!({"name":"old"})),
+            ("old", json!({"hydragen":"=0.1.0", "name":"old"})),
             (
                 "z",
                 json!({
-                    "name":"@team/zulu",
+                    "hydragen":"=0.1.0", "name":"@team/zulu",
                     "questions":{
                         "saved":{"type":"object"},
                         "config":{"type":"object"},
@@ -141,7 +141,7 @@ fn complete_file_combined_answer_only_and_noop_persistence_preserve_metadata_in_
             ),
             (
                 "a",
-                json!({"name":"@team/alpha","questions":{"settings":{"type":"object"}}}),
+                json!({"hydragen":"=0.1.0", "name":"@team/alpha","questions":{"settings":{"type":"object"}}}),
             ),
         ];
         let mut source_snapshots = Vec::new();
@@ -154,7 +154,7 @@ fn complete_file_combined_answer_only_and_noop_persistence_preserve_metadata_in_
             source_snapshots.push((path, bytes));
         }
         let original = json!({
-            "name":"app","author":"Fixture team","description":"Preserve metadata",
+            "hydragen":"=0.1.0", "name":"app","author":"Fixture team","description":"Preserve metadata",
             "dependencies":["../old","../z"],
             "answers":{"../z":{"saved":{"enabled":true},"stale":"keep"}},
             "custom":{"keep":[true,"literal"]}
@@ -179,7 +179,7 @@ fn complete_file_combined_answer_only_and_noop_persistence_preserve_metadata_in_
         let input_bytes = supplied.to_string().into_bytes();
         fs::write(&input, &input_bytes).unwrap();
         let expected = json!({
-            "name":"app","author":"Fixture team","description":"Preserve metadata",
+            "hydragen":"=0.1.0", "name":"app","author":"Fixture team","description":"Preserve metadata",
             "dependencies":["../old","../z","../a"],
             "answers":{
                 "../z":{

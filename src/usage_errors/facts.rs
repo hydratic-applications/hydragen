@@ -3,6 +3,7 @@
 
 use crate::diagnostic_body::{DiagnosticText, Supporting};
 use clap::error::{ContextKind as K, ContextValue as V, ErrorKind as E};
+use hydragen::inline_list::Conjunction::{self, And, Or};
 
 use super::{
     Diagnostic,
@@ -40,7 +41,7 @@ pub(super) fn adapt(
                     .then_literal(prior)
                     .then_prose("'."),
                 V::Strings(prior) if !prior.is_empty() => {
-                    details.field("Conflicting arguments:", choices(prior, true));
+                    details.field("Conflicting arguments:", choices(prior, true, And));
                     DiagnosticText::prose(format!("The {noun} '"))
                         .then_literal(invalid)
                         .then_prose("' conflicts with other arguments.")
@@ -59,7 +60,7 @@ pub(super) fn adapt(
             let value = fields.string(K::InvalidValue)?;
             let values = fields.strings(K::ValidValue)?;
             if !values.is_empty() {
-                details.field("Possible values:", choices(values, false));
+                details.field("Possible values:", choices(values, false, Or));
             }
             recovery = catalog.recovery(origin, error.kind(), argument);
             if value.is_empty() {
@@ -84,7 +85,7 @@ pub(super) fn adapt(
             match recovery.and_then(|content| content.summary) {
                 Some(summary) => DiagnosticText::prose(summary),
                 None => {
-                    details.field("Required arguments:", choices(missing, false));
+                    details.field("Required arguments:", choices(missing, false, And));
                     DiagnosticText::prose("Required arguments are missing.")
                 }
             }
@@ -93,7 +94,7 @@ pub(super) fn adapt(
             let parent = fields.string(K::InvalidSubcommand)?;
             let commands = fields.strings(K::ValidSubcommand)?;
             if !commands.is_empty() {
-                details.field("Commands:", choices(commands, false));
+                details.field("Commands:", choices(commands, false, Or));
             }
             DiagnosticText::prose("'")
                 .then_literal(parent)
@@ -150,7 +151,7 @@ pub(super) fn adapt(
             if commands.is_empty() {
                 DiagnosticText::prose("Arguments are required.")
             } else {
-                details.field("Commands:", choices(&commands, false));
+                details.field("Commands:", choices(&commands, false, Or));
                 DiagnosticText::prose("A command is required.")
             }
         }
@@ -173,7 +174,7 @@ pub(super) fn adapt(
             Some(V::Strings(values)) if !values.is_empty() => details.field(
                 "Tip:",
                 DiagnosticText::prose("Did you mean ")
-                    .then(choices(values, true))
+                    .then(choices(values, true, Or))
                     .then_prose("?"),
             ),
             Some(V::Strings(_)) | None => {}
@@ -215,12 +216,10 @@ pub(super) fn adapt(
 
 /// Context values are already escaped. Only authored list separators are prose;
 /// each value (including internal spaces) stays an indivisible literal.
-fn choices(values: &[String], quoted: bool) -> DiagnosticText {
+fn choices(values: &[String], quoted: bool, conjunction: Conjunction) -> DiagnosticText {
     let mut text = DiagnosticText::default();
     for (index, value) in values.iter().enumerate() {
-        if index != 0 {
-            text = text.then_prose(", ");
-        }
+        text = text.then_prose(conjunction.separator(index, values.len()));
         if quoted {
             text = text.then_prose("'");
         }
@@ -289,5 +288,67 @@ impl<'a> Fields<'a> {
                 .error
                 .context()
                 .all(|(kind, _)| self.used.contains(&kind))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn choice_cardinalities_keep_authored_grammar_and_literal_spacing_separate() {
+        let values = [
+            "first  value".to_owned(),
+            "second value".to_owned(),
+            "third".to_owned(),
+        ];
+        for (conjunction, expected) in [
+            (
+                And,
+                [
+                    "",
+                    "first  value",
+                    "first  value and second value",
+                    "first  value, second value, and third",
+                ],
+            ),
+            (
+                Or,
+                [
+                    "",
+                    "first  value",
+                    "first  value or second value",
+                    "first  value, second value, or third",
+                ],
+            ),
+        ] {
+            for (count, expected) in expected.into_iter().enumerate() {
+                let text = choices(&values[..count], false, conjunction);
+                assert_eq!(text.to_string(), expected);
+                let lines = text.lines(20, 0, 0);
+                if count > 1 {
+                    assert!(lines.len() > 1, "{lines:?}");
+                    assert!(lines.iter().any(|line| line.contains("second value")));
+                }
+                if count > 0 {
+                    assert!(lines.iter().any(|line| line.contains("first  value")));
+                }
+                assert_eq!(text.to_string(), expected);
+            }
+        }
+        let quoted = choices(&values, true, Or);
+        assert_eq!(
+            quoted.to_string(),
+            "'first  value', 'second value', or 'third'"
+        );
+        let lines = quoted.lines(20, 0, 0);
+        for value in &values {
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.contains(&format!("'{value}'"))),
+                "{lines:?}"
+            );
+        }
     }
 }

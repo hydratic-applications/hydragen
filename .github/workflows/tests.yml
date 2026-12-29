@@ -5,6 +5,15 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      comparison_base:
+        description: Full immutable comparison commit SHA (not a stable baseline)
+        type: string
+        required: true
+      stable_baseline_commit:
+        description: Full previous-stable commit SHA when stable preservation applies
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -31,6 +40,7 @@ jobs:
         with:
           ref: ${{ env.TEST_HEAD }}
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal
@@ -47,6 +57,60 @@ jobs:
         env:
           DIFF_COVER: ${{ runner.temp }}/coverage-venv/bin/diff-cover
         run: python3 -m unittest discover -s tests/coverage -v
+
+      - name: Install isolated compatibility-check dependency
+        run: |
+          python3 -m venv "$RUNNER_TEMP/compatibility-venv"
+          "$RUNNER_TEMP/compatibility-venv/bin/python" -m pip install -r scripts/requirements-compatibility.txt
+
+      - name: Run compatibility helper and synthetic stable histories
+        run: "$RUNNER_TEMP/compatibility-venv/bin/python scripts/run_compatibility_tests.py"
+
+      - name: Validate explicit comparison and stable contexts
+        id: compatibility-context
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          MANUAL_BASE: ${{ inputs.comparison_base }}
+          STABLE_BASELINE: ${{ inputs.stable_baseline_commit || vars.COMPATIBILITY_STABLE_BASELINE_COMMIT }}
+        run: |
+          "$RUNNER_TEMP/compatibility-venv/bin/python" - <<'PY'
+          import os
+          event = os.environ["EVENT_NAME"]
+          base = {"pull_request": os.environ["PR_BASE"], "push": os.environ["PUSH_BEFORE"], "workflow_dispatch": os.environ["MANUAL_BASE"]}.get(event, "")
+          stable = os.environ["STABLE_BASELINE"]
+          def immutable(value):
+              return len(value) in (40, 64) and any(c != "0" for c in value) and all(c in "0123456789abcdef" for c in value)
+          if not immutable(base):
+              raise SystemExit("Explicit PR base, push before, or manual comparison SHA is required; no main/latest fallback")
+          if stable and not immutable(stable):
+              raise SystemExit("Previous-stable context must be a full immutable commit SHA")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"comparison={base}\nstable={stable}\n")
+          PY
+
+      - name: Check out explicitly supplied previous stable evidence
+        if: steps.compatibility-context.outputs.stable != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.compatibility-context.outputs.stable }}
+          path: .compatibility-stable-evidence
+          persist-credentials: false
+
+      - name: Build candidate executable for semantic contracts
+        run: cargo build --locked
+
+      - name: Check candidate semantic contracts and assessments
+        env:
+          COMPARISON_BASE: ${{ steps.compatibility-context.outputs.comparison }}
+          STABLE_BASELINE: ${{ steps.compatibility-context.outputs.stable }}
+        run: |
+          args=(--mode pr --candidate-root . --binary target/debug/hydragen --comparison-base "$COMPARISON_BASE")
+          if [[ -n "$STABLE_BASELINE" ]]; then
+            args+=(--baseline-repo .compatibility-stable-evidence --baseline-commit "$STABLE_BASELINE")
+          fi
+          "$RUNNER_TEMP/compatibility-venv/bin/python" scripts/check_compatibility.py "${args[@]}"
 
   msrv:
     name: Run tests on minimum supported Rust

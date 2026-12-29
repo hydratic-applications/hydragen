@@ -108,7 +108,8 @@ class RepoCase(unittest.TestCase):
 
     def prepare(self, hits=None, event="pull_request", absolute=False):
         self.sources = gate.inventory(self.head)
-        self.raw = report_for(self.sources, hits, self.repo if absolute else None, raw=True)
+        absolute_root = Path(self.git("rev-parse", "--show-toplevel")) if absolute else None
+        self.raw = report_for(self.sources, hits, absolute_root, raw=True)
         (self.repo / "raw.info").write_bytes(self.raw)
         result = self.run_gate(self.args("prepare", event))
         self.assertEqual(result[0], 0, result[1])
@@ -157,6 +158,14 @@ class PolicyTests(RepoCase):
 
     def test_preparation_normalizes_and_preserves_full_inventory(self):
         self.prepare(absolute=True)
+        root = Path(self.git("rev-parse", "--show-toplevel"))
+        self.assertEqual(
+            [line for line in self.raw.decode().splitlines() if line.startswith("SF:")],
+            [f"SF:{root / 'src/lib.rs'}", f"SF:{root / 'src/main.rs'}",
+             f"SF:{root / 'src/old.rs'}"])
+        self.assertEqual(
+            [line for line in self.canonical.decode().splitlines() if line.startswith("SF:")],
+            ["SF:src/lib.rs", "SF:src/main.rs", "SF:src/old.rs"])
         manifest = json.loads((self.artifact / "manifest.json").read_text())
         self.assertEqual(manifest["sources"], gate.inventory(self.head))
         self.assertNotIn(str(self.repo), (self.artifact / "lcov.info").read_text())
@@ -820,7 +829,16 @@ class WorkflowTests(unittest.TestCase):
 
     def test_events_cancellation_and_shared_safeguards(self):
         for text, events, group in [
-            (self.testing, "on:\n  pull_request:\n  push:\n    branches: [main]\n  workflow_dispatch:\n",
+            (self.testing, "on:\n  pull_request:\n  push:\n    branches: [main]\n  workflow_dispatch:\n"
+             "    inputs:\n"
+             "      comparison_base:\n"
+             "        description: Full immutable comparison commit SHA (not a stable baseline)\n"
+             "        type: string\n"
+             "        required: true\n"
+             "      stable_baseline_commit:\n"
+             "        description: Full previous-stable commit SHA when stable preservation applies\n"
+             "        type: string\n"
+             "        required: false\n",
              "testing-${{ github.event.pull_request.number || github.ref }}"),
             (self.coverage, "on:\n  pull_request:\n  workflow_dispatch:\n",
              "coverage-${{ github.event.pull_request.number || github.ref }}"),
@@ -860,9 +878,12 @@ class WorkflowTests(unittest.TestCase):
         for forbidden in ("COVERAGE_", "id-token:", "llvm-cov", "uses: codecov/",
                           "actions/upload-artifact@", "actions/download-artifact@", "scripts/coverage_gate.py"):
             self.assertNotIn(forbidden, self.testing)
-        for body in self.jobs(self.testing).values():
+        for job, body in self.jobs(self.testing).items():
             self.assertNotIn("needs:", body)
-            self.assertNotIn("    if:", body)
+            self.assertNotRegex(body, r"(?m)^    if:")
+            self.assertEqual(re.findall(r"^        if: (.+)$", body, re.M),
+                             ["steps.compatibility-context.outputs.stable != ''"]
+                             if job == "tests" else [])
             self.assertIn("uses: actions/checkout@", body)
             self.assertIn("          ref: ${{ env.TEST_HEAD }}\n", body)
             self.assertIn("          persist-credentials: false\n", body)
@@ -881,8 +902,30 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(re.findall(r"^    timeout-minutes: (\d+)$", windows, re.M), ["30"])
         self.assertIn("    permissions:\n      contents: read\n", windows)
         self.assertIn("    defaults:\n      run:\n        shell: pwsh\n", windows)
-        pins = [re.findall(r"uses: actions/checkout@([0-9a-f]{40})", body) for body in jobs.values()]
-        self.assertEqual(pins, [["3d3c42e5aac5ba805825da76410c181273ba90b1"]] * 3)
+        pins = re.findall(r"uses: actions/checkout@([0-9a-f]{40})", self.testing)
+        self.assertEqual(pins, ["3d3c42e5aac5ba805825da76410c181273ba90b1"] * 4)
+        checkouts = {
+            job: [step for step in re.split(r"^      - name: ", body, flags=re.M)[1:]
+                  if "uses: actions/checkout@" in step]
+            for job, body in jobs.items()
+        }
+        self.assertEqual({job: len(steps) for job, steps in checkouts.items()},
+                         {"tests": 2, "msrv": 1, "windows": 1})
+        for steps in checkouts.values():
+            candidate = steps[0]
+            self.assertEqual(re.findall(r"^          ref: (.+)$", candidate, re.M),
+                             ["${{ env.TEST_HEAD }}"])
+            self.assertNotIn("        if:", candidate)
+            self.assertNotIn("          path:", candidate)
+            for step in steps:
+                self.assertEqual(step.count("          persist-credentials: false\n"), 1)
+        stable = checkouts["tests"][1]
+        self.assertEqual(re.findall(r"^        if: (.+)$", stable, re.M),
+                         ["steps.compatibility-context.outputs.stable != ''"])
+        self.assertEqual(re.findall(r"^          ref: (.+)$", stable, re.M),
+                         ["${{ steps.compatibility-context.outputs.stable }}"])
+        self.assertEqual(re.findall(r"^          path: (.+)$", stable, re.M),
+                         [".compatibility-stable-evidence"])
         self.assertEqual(windows.count("          ref: ${{ env.TEST_HEAD }}\n"), 1)
         self.assertEqual(windows.count("          persist-credentials: false\n"), 1)
         for forbidden in ("needs:", "    if:", "continue-on-error:", "strategy:", "matrix:",

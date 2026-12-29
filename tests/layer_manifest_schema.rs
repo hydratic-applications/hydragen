@@ -42,7 +42,7 @@ fn public_content_validation_covers_shapes_the_typed_writer_cannot_construct() {
         assert_eq!(violation.kind, ViolationKind::Type);
         assert_eq!(violation.keyword, "type");
     }
-    let violation = content(schema::validate(&json!({})).unwrap_err());
+    let violation = content(schema::validate(&json!({"hydragen":"=0.1.0"})).unwrap_err());
     assert_eq!(violation.instance_path, "");
     assert_eq!(
         violation.kind,
@@ -59,7 +59,7 @@ fn public_content_validation_covers_shapes_the_typed_writer_cannot_construct() {
             json!([]),
             json!({}),
         ] {
-            let mut document = json!({"name": "example"});
+            let mut document = json!({"hydragen":"=0.1.0", "name": "example"});
             document[field] = value;
             let violation = content(schema::validate(&document).unwrap_err());
             assert_eq!(violation.instance_path, format!("/{field}"));
@@ -97,7 +97,7 @@ fn schema_field_and_complete_document_paths_agree_without_normalizing() {
             "\u{2003}",
             "\u{2028}\u{3000}",
         ] {
-            let mut document = json!({"name": "example"});
+            let mut document = json!({"hydragen":"=0.1.0", "name": "example"});
             document[field] = json!(value);
             let whole = content(schema::validate(&document).unwrap_err());
             let single = content(schema::validate_field(field, value).unwrap_err());
@@ -118,7 +118,7 @@ fn schema_field_and_complete_document_paths_agree_without_normalizing() {
             "a\u{0}b",
             "\"quote\" \\path\n",
         ] {
-            let mut document = json!({"name": "example"});
+            let mut document = json!({"hydragen":"=0.1.0", "name": "example"});
             document[field] = json!(value);
             schema::validate_field(field, value).unwrap();
             schema::validate(&document).unwrap();
@@ -133,7 +133,7 @@ fn schema_field_and_complete_document_paths_agree_without_normalizing() {
 fn independent_optional_fields_and_uninterpreted_data_are_valid() {
     for author in [None, Some("Team")] {
         for description in [None, Some("Shared rules")] {
-            let mut document = json!({"name": "example", "extra": {"name": null, "$schema": false, "values": [null, true, 3, {"nested": "配置"}]}});
+            let mut document = json!({"hydragen":"=0.1.0", "name": "example", "extra": {"name": null, "$schema": false, "values": [null, true, 3, {"nested": "配置"}]}});
             if let Some(author) = author {
                 document["author"] = json!(author);
             }
@@ -227,8 +227,7 @@ fn invalid_names() -> Vec<String> {
 fn names_follow_the_same_explicit_schema_rules_in_fields_documents_and_every_codec() {
     for (names, valid) in [(valid_names(), true), (invalid_names(), false)] {
         for name in names {
-            let expected =
-                json!({"name": name, "extra": {"name": "NOT a layer name", "dependencies": false}});
+            let expected = json!({"hydragen":"=0.1.0", "name": name, "extra": {"name": "NOT a layer name", "dependencies": false}});
             let original = expected.clone();
             assert_eq!(
                 schema::validate_field("name", &name).is_ok(),
@@ -381,7 +380,7 @@ fn ordered_dependency_content_is_offline_and_identical_after_every_format_parser
         .into_iter()
         .chain(references.iter().map(|reference| Some(json!([reference]))));
     for dependencies in cases {
-        let mut expected = json!({"name": "project", "$schema": "https://unavailable.invalid/schema.json", "extra": {"dependencies": null}});
+        let mut expected = json!({"hydragen":"=0.1.0", "name": "project", "$schema": "https://unavailable.invalid/schema.json", "extra": {"dependencies": null}});
         if let Some(dependencies) = dependencies {
             expected["dependencies"] = dependencies;
         }
@@ -425,7 +424,7 @@ fn dependency_shapes_and_invalid_items_are_content_errors_in_every_format() {
             .map(|reference| json!(["../valid", reference])),
     );
     for dependencies in invalid {
-        let expected = json!({"name": "project", "dependencies": dependencies, "uninterpreted": {"dependencies": false}});
+        let expected = json!({"hydragen":"=0.1.0", "name": "project", "dependencies": dependencies, "uninterpreted": {"dependencies": false}});
         let violation = content(schema::validate(&expected).unwrap_err());
         assert!(
             violation.instance_path.starts_with("/dependencies"),
@@ -468,7 +467,7 @@ fn every_loader_format_validates_schema_property_and_retains_complete_data() {
         ] {
             let directory = tempfile::tempdir().unwrap();
             let mut expected = json!({
-                "name": "@example/.config",
+                "hydragen":"=0.1.0", "name": "@example/.config",
                 "author": "  配置 🦀  ",
                 "extra": {"name": false, "$schema": 42, "objects": [{"values": [true, 1, 2.5, "text"]}], "empty": {}}
             });
@@ -505,7 +504,7 @@ fn every_loader_format_validates_schema_property_and_retains_complete_data() {
         }
         for value in invalid {
             let directory = tempfile::tempdir().unwrap();
-            let expected = json!({"name": "example", "$schema": value});
+            let expected = json!({"hydragen":"=0.1.0", "name": "example", "$schema": value});
             let path = directory.path().join(format.filename());
             let original = source(&expected, format);
             fs::write(&path, &original).unwrap();
@@ -534,11 +533,14 @@ fn schema_invalid_higher_priority_never_falls_back_or_loses_discovery() {
     for (index, higher) in LayerManifestFormat::ALL.into_iter().enumerate() {
         for lower in LayerManifestFormat::ALL.into_iter().skip(index + 1) {
             let directory = tempfile::tempdir().unwrap();
-            let invalid = source(&json!({"name": "higher", "$schema": false}), higher);
+            let invalid = source(
+                &json!({"hydragen":"=0.1.0", "name": "higher", "$schema": false}),
+                higher,
+            );
             fs::write(directory.path().join(higher.filename()), &invalid).unwrap();
             fs::write(
                 directory.path().join(lower.filename()),
-                source(&json!({"name": "lower"}), lower),
+                source(&json!({"hydragen":"=0.1.0", "name": "lower"}), lower),
             )
             .unwrap();
             let discovery = discover(directory.path()).unwrap();
@@ -572,7 +574,7 @@ fn cause_specific_name_guidance_survives_init_and_loaded_layer_adapters() {
         for format in LayerManifestFormat::ALL {
             let directory = tempfile::tempdir().unwrap();
             let path = directory.path().join(format.filename());
-            let text = source(&json!({"name": name}), format);
+            let text = source(&json!({"hydragen":"=0.1.0", "name": name}), format);
             fs::write(&path, &text).unwrap();
             let LayerManifestError::Metadata {
                 path: actual,

@@ -30,11 +30,11 @@ fn orphan_answer_key_and_directory_basename_never_establish_dependency_selection
         fs::create_dir(root.path().join("layer-a")).unwrap();
         fs::write(
             root.path().join("layer-a/layer.json"),
-            r#"{"name":"different-declared-name"}"#,
+            r#"{"hydragen":"=0.1.0","name":"different-declared-name"}"#,
         )
         .unwrap();
         let mut document = json!({
-            "name": "layer-b",
+            "hydragen":"=0.1.0", "name": "layer-b",
             "answers": {"layer-a": {"variant": "saved-answer-must-not-select"}}
         });
         if has_dependency {
@@ -82,7 +82,7 @@ fn nested_unclassified_name_failure_identifies_the_selected_parent_layer_manifes
     let nested = root.path().join("nested/work");
     fs::create_dir_all(&nested).unwrap();
     let path = root.path().join("layer.json");
-    let original = r#"{"name":"app","dependencies":[false,"pub@1.0.0"]}"#;
+    let original = r#"{"hydragen":"=0.1.0","name":"app","dependencies":[false,"pub@1.0.0"]}"#;
     fs::write(&path, original).unwrap();
 
     let output = run(&nested, &["pub"]);
@@ -122,11 +122,11 @@ fn actual_legacy_yaml_preserves_author_and_answers_for_both_routes() {
         fs::create_dir(root.path().join("layer-a")).unwrap();
         fs::write(
             root.path().join("layer-a/layer.yaml"),
-            "name: layer-a\nquestions:\n  variant:\n    type: string\n",
+            "name: layer-a\nhydragen: =0.1.0\nquestions:\n  variant:\n    type: string\n",
         )
         .unwrap();
         fs::write(app.join("layer.yaml"),
-            "name: layer-b\nauthor:\n  name: Example\n  extra: false\ndependencies: [../layer-a]\nanswers:\n  layer-a:\n    variant: secret-saved-value\n").unwrap();
+            "name: layer-b\nhydragen: =0.1.0\nauthor:\n  name: Example\n  extra: false\ndependencies: [../layer-a]\nanswers:\n  layer-a:\n    variant: secret-saved-value\n").unwrap();
         let output = run(&app, &[selection]);
         let warning = String::from_utf8(output.stderr).unwrap();
         assert!(output.status.success(), "{warning}");
@@ -152,46 +152,50 @@ fn canonical_cleanup_and_valid_named_source_questions_are_quiet() {
     fs::create_dir(root.path().join("source")).unwrap();
     fs::write(
         root.path().join("source/layer.json"),
-        json!({"name":"source","questions":{"q":{"type":"string"}}}).to_string(),
+        json!({"hydragen":"=0.1.0", "name":"source","questions":{"q":{"type":"string"}}})
+            .to_string(),
     )
     .unwrap();
     fs::write(
         root.path().join("layer.json"),
-        json!({"name":"app","dependencies":["./source"],"answers":{"./source":{"q":"secret"}}})
+        json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./source"],"answers":{"./source":{"q":"secret"}}})
             .to_string(),
     )
     .unwrap();
     let output = run(root.path(), &["source"]);
     assert!(output.status.success());
     assert!(output.stderr.is_empty(), "{:?}", output.stderr);
-    assert_eq!(saved(root.path()), json!({"name":"app"}));
+    assert_eq!(
+        saved(root.path()),
+        json!({"hydragen":"=0.1.0", "name":"app"})
+    );
 }
 
 #[test]
 fn only_proven_withheld_cleanup_warns_and_invalid_name_uses_relative_path_fallback() {
     for (document, selection, warns) in [
         (
-            json!({"name":"app","dependencies":["./absent"],"answers":["secret"]}),
+            json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./absent"],"answers":["secret"]}),
             "./absent",
             false,
         ),
         (
-            json!({"name":"app","dependencies":["./absent",42],"answers":{"./absent":{"q":"secret"}}}),
+            json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./absent",42],"answers":{"./absent":{"q":"secret"}}}),
             "./absent",
             true,
         ),
         (
-            json!({"name":"app","dependencies":["pub@1.0.0","pub@2.0.0"],"answers":{"pub":{"q":"secret"}}}),
+            json!({"hydragen":"=0.1.0", "name":"app","dependencies":["pub@1.0.0","pub@2.0.0"],"answers":{"pub":{"q":"secret"}}}),
             "pub@1.0.0",
             false,
         ),
         (
-            json!({"name":false,"author":42,"dependencies":["./absent"],"answers":{"legacy":{"q":"secret"}}}),
+            json!({"hydragen":"=0.1.0", "name":false,"author":42,"dependencies":["./absent"],"answers":{"legacy":{"q":"secret"}}}),
             "./absent",
             false,
         ),
         (
-            json!({"name":"app","dependencies":["./absent",42],"answers":{"legacy":{"q":"secret"}}}),
+            json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./absent",42],"answers":{"legacy":{"q":"secret"}}}),
             "./absent",
             false,
         ),
@@ -226,7 +230,8 @@ fn duplicate_invalid_exact_entries_are_one_selection_without_source_reads() {
     let root = tempfile::tempdir().unwrap();
     fs::write(
         root.path().join("layer.json"),
-        json!({"name":"app","dependencies":["INVALID","INVALID","./missing"]}).to_string(),
+        json!({"hydragen":"=0.1.0", "name":"app","dependencies":["INVALID","INVALID","./missing"]})
+            .to_string(),
     )
     .unwrap();
     let output = run(root.path(), &["INVALID"]);
@@ -238,24 +243,28 @@ fn duplicate_invalid_exact_entries_are_one_selection_without_source_reads() {
 #[test]
 fn unsafe_containers_unclassified_name_sources_and_unknown_batches_are_task_first() {
     for (document, selections, obstacle) in [
-        (json!([]), vec!["pub"], "root is not an object"),
         (
-            json!({"name":"app","dependencies":{}}),
+            json!([]),
+            vec!["pub"],
+            "Layer manifest must be one object/mapping document.",
+        ),
+        (
+            json!({"hydragen":"=0.1.0", "name":"app","dependencies":{}}),
             vec!["pub"],
             "not an array",
         ),
         (
-            json!({"name":"app","dependencies":[false,"pub@1.0.0"]}),
+            json!({"hydragen":"=0.1.0", "name":"app","dependencies":[false,"pub@1.0.0"]}),
             vec!["pub"],
             "/dependencies/0",
         ),
         (
-            json!({"name":"app","dependencies":["./missing","pub@1.0.0"]}),
+            json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./missing","pub@1.0.0"]}),
             vec!["pub"],
             "Cannot identify a direct dependency",
         ),
         (
-            json!({"name":"app","dependencies":["pub@1.0.0"]}),
+            json!({"hydragen":"=0.1.0", "name":"app","dependencies":["pub@1.0.0"]}),
             vec!["pub", "unknown"],
             "it is not a dependency of this layer",
         ),
@@ -299,7 +308,7 @@ fn unrequested_question_audits_and_their_limits_do_not_warn() {
         let root = tempfile::tempdir().unwrap();
         fs::write(
             root.path().join("layer.json"),
-            json!({"name":"app","dependencies":["./missing"],"questions":questions}).to_string(),
+            json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./missing"],"questions":questions}).to_string(),
         )
         .unwrap();
         let output = run(root.path(), &["./missing"]);
@@ -316,12 +325,12 @@ fn unrelated_source_and_destination_findings_are_silent_and_preserved() {
     fs::create_dir(root.path().join("source")).unwrap();
     fs::write(
         root.path().join("source/layer.json"),
-        json!({"name":"source","author":42,"answers":{"orphan":{"secret":"do-not-print"}}})
+        json!({"hydragen":"=0.1.0", "name":"source","author":42,"answers":{"orphan":{"secret":"do-not-print"}}})
             .to_string(),
     )
     .unwrap();
     fs::write(root.path().join("layer.json"),
-        json!({"name":"app","dependencies":["./source"],"questions":{"q":{"enum":["private-enum"],"type":42}}}).to_string()).unwrap();
+        json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./source"],"questions":{"q":{"enum":["private-enum"],"type":42}}}).to_string()).unwrap();
     let output = run(root.path(), &["source"]);
     let warning = String::from_utf8(output.stderr).unwrap();
     assert!(output.status.success(), "{warning}");
@@ -338,10 +347,10 @@ fn invalid_source_name_blocks_name_lookup_but_not_exact_selection() {
     fs::create_dir(root.path().join("source")).unwrap();
     fs::write(
         root.path().join("source/layer.json"),
-        r#"{"name":"UPPERCASE"}"#,
+        r#"{"hydragen":"=0.1.0","name":"UPPERCASE"}"#,
     )
     .unwrap();
-    let original = r#"{"name":"app","dependencies":["./source","pub@1.0.0"]}"#;
+    let original = r#"{"hydragen":"=0.1.0","name":"app","dependencies":["./source","pub@1.0.0"]}"#;
     fs::write(root.path().join("layer.json"), original).unwrap();
     let output = run(root.path(), &["pub"]);
     let error = String::from_utf8(output.stderr).unwrap();
@@ -366,11 +375,15 @@ fn self_source_reports_only_final_destination_findings() {
     let root = tempfile::tempdir().unwrap();
     fs::write(
         root.path().join("layer.json"),
-        json!({"name":"app","dependencies":["./"],"answers":{"./":42}}).to_string(),
+        json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./"],"answers":{"./":42}})
+            .to_string(),
     )
     .unwrap();
     let output = run(root.path(), &["app"]);
     assert!(output.status.success(), "{:?}", output.stderr);
     assert!(output.stderr.is_empty(), "{:?}", output.stderr);
-    assert_eq!(saved(root.path()), json!({"name":"app"}));
+    assert_eq!(
+        saved(root.path()),
+        json!({"hydragen":"=0.1.0", "name":"app"})
+    );
 }

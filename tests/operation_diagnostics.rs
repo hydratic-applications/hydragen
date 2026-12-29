@@ -96,16 +96,22 @@ fn add_loaded_name_errors_preserve_field_file_and_all_independent_causes() {
             let bad = case.app.parent().unwrap().join("bad");
             std::fs::create_dir(&bad).unwrap();
             let bad_path = bad.join("layer.json");
-            let bad_text = json!({"name": name}).to_string();
+            let bad_text = json!({"name": name, "hydragen":"=0.1.0"}).to_string();
             std::fs::write(&bad_path, &bad_text).unwrap();
             let good = case.app.parent().unwrap().join("good");
             std::fs::create_dir(&good).unwrap();
-            std::fs::write(good.join("layer.json"), r#"{"name":"good"}"#).unwrap();
+            std::fs::write(
+                good.join("layer.json"),
+                r#"{"name":"good","hydragen":"=0.1.0"}"#,
+            )
+            .unwrap();
             let current_path = case.app.join("layer.json");
             let current = match origin {
-                "current" => json!({"name": name}),
-                "existing" => json!({"name":"app", "dependencies":["../bad"]}),
-                _ => json!({"name":"app"}),
+                "current" => json!({"name": name, "hydragen":"=0.1.0"}),
+                "existing" => {
+                    json!({"name":"app", "hydragen":"=0.1.0", "dependencies":["../bad"]})
+                }
+                _ => json!({"name":"app", "hydragen":"=0.1.0"}),
             }
             .to_string();
             std::fs::write(&current_path, &current).unwrap();
@@ -231,7 +237,7 @@ fn explicit_name_bypasses_invalid_defaults_without_rewriting_optional_metadata()
             serde_json::from_slice(&std::fs::read(case.app.join("layer.json")).unwrap()).unwrap();
         assert_eq!(
             document,
-            serde_json::json!({"name":"valid", "author":{"name":raw}, "description":raw})
+            serde_json::json!({"name":"valid", "author":{"name":raw}, "description":raw, "hydragen":"=0.1.0"})
         );
         assert_eq!(
             std::fs::read_to_string(&keep).unwrap(),

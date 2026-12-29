@@ -11,7 +11,14 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
+// Include only fixture implementation, not integration tests or their PTY lock.
+#[allow(dead_code)]
+#[path = "../../tests/support/terminal_identity_fixture.rs"]
+mod terminal_identity;
+use terminal_identity::{DEFAULT_AUTHOR, IdentityFixture};
+
 const TIMEOUT: Duration = Duration::from_secs(6);
+const PIPELINE_CLEANUP: Duration = Duration::from_secs(1);
 static TERMINAL: Mutex<()> = Mutex::new(());
 
 // Only an ignored test in the binary unit executable reads this protocol. The
@@ -22,6 +29,10 @@ fn terminal_driver() {
     let root = std::env::var_os("HYDRAGEN_AUTHOR_DRIVER_ROOT").expect("driver root");
     let root = std::path::PathBuf::from(root);
     let scenario = std::env::var("HYDRAGEN_AUTHOR_DRIVER_CASE").expect("driver case");
+    if scenario.starts_with("pipeline-") {
+        pipeline_driver(&root, &scenario);
+        return;
+    }
     let clock_root = root.clone();
     let clock = Arc::new(move || {
         let offset = fs::read_to_string(clock_root.join("clock"))
@@ -375,6 +386,349 @@ fn terminal_driver() {
     }
 }
 
+/// Known-ready setup is deliberately inside run_in's guarded start closure.
+/// The real collector/clock variant tests wiring, not first-prompt performance.
+fn pipeline_driver(root: &Path, scenario: &str) {
+    use clap::Parser;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let absolute = UNIX_EPOCH
+        + Duration::from_nanos(
+            std::env::var("HYDRAGEN_AUTHOR_DRIVER_UNTIL")
+                .unwrap()
+                .parse()
+                .unwrap(),
+        );
+    let deadline = Instant::now()
+        + absolute
+            .duration_since(SystemTime::now())
+            .unwrap_or_default();
+    let work_until = deadline - PIPELINE_CLEANUP;
+    let probe = RefCell::new(None);
+    // stdout is a file only to separate libtest's own output. Supply the
+    // reviewed terminal presentation explicitly for this controlled PTY;
+    // release-executable tests still own actual stream/mode detection.
+    let basic = std::env::var("TERM").as_deref() == Ok("dumb");
+    let presentation = Presentation {
+        basic,
+        decorated: !basic
+            && std::env::var("CLICOLOR").as_deref() == Ok("1")
+            && std::env::var_os("NO_COLOR").is_none(),
+    };
+    presentation.configure();
+    let before = terminal_flags();
+    io::stdout().flush().unwrap();
+    let stdout_before = fs::metadata(root.join("stdout")).unwrap().len();
+    // Catch outside the scope that owns Preparation, including setup assertions:
+    // its ordinary Drop closes publication and cancels reserved processes first.
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        crate::run_in(
+            crate::Cli::try_parse_from(["hydragen", "init"]).unwrap(),
+            root,
+            presentation,
+            |flags, non_interactive| {
+                assert!(!flags && !non_interactive);
+                Mode::Guided
+            },
+            |directory| {
+                assert!(Instant::now() < work_until, "pipeline setup watchdog");
+                let now = Instant::now();
+                let clock: testing::Clock = Arc::new(move || now);
+                let preparation = if scenario.starts_with("pipeline-real-") {
+                    testing::start_real(directory, clock)?
+                } else if scenario.starts_with("pipeline-setup-") {
+                    let marker = root.join("pipeline-source-started");
+                    let control = root.join("pipeline-source-control");
+                    testing::start(
+                        clock,
+                        [
+                            Box::new(move |publisher| {
+                                let mut command = std::process::Command::new("/bin/sh");
+                                command
+                                    .args([
+                                        "-c",
+                                        // The temporary RDWR descriptor makes
+                                        // acquisition safe even if the parent
+                                        // closed before spawn. Close its writer
+                                        // before publishing the complete PID.
+                                        "exec 3<>\"$2\"; exec 4<\"$2\"; exec 3>&-; printf '%s\\n' $$ > \"$1\"; read -r release <&4",
+                                        "pipeline-source",
+                                    ])
+                                    .arg(marker)
+                                    .arg(control);
+                                publisher.run(command);
+                                Ok(())
+                            }),
+                            Box::new(|_| Ok(())),
+                        ],
+                    )?
+                } else {
+                    let unicode = scenario == "pipeline-unicode";
+                    testing::start(
+                        clock,
+                        [
+                            Box::new(move |publisher| publish_pipeline(publisher, unicode)),
+                            Box::new(|_| Ok(())),
+                        ],
+                    )?
+                };
+                // Save BEFORE any readiness/scenario assertion can unwind.
+                *probe.borrow_mut() = Some(testing::completion_probe(&preparation));
+                loop {
+                    let source_ready = !scenario.starts_with("pipeline-setup-")
+                        || pipeline_source_pid(root)?.is_some();
+                    if source_ready {
+                        if scenario == "pipeline-setup-error" {
+                            return Err(io::Error::other("injected ready-setup error"));
+                        }
+                        assert_ne!(
+                            scenario, "pipeline-setup-panic",
+                            "injected ready-setup panic"
+                        );
+                    }
+                    if preparation.status() != Status::Pending && source_ready {
+                        break;
+                    }
+                    if Instant::now() >= work_until {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "known-ready source setup exceeded the shared driver watchdog",
+                        ));
+                    }
+                    thread::yield_now();
+                }
+                if scenario == "pipeline-setup-control-eof" {
+                    return Err(io::Error::other("injected control-EOF setup exit"));
+                }
+                if scenario == "pipeline-setup-control-preclosed" {
+                    return Err(io::Error::other("injected preclosed-control setup exit"));
+                }
+                assert_eq!(preparation.status(), Status::Ready);
+                if scenario.starts_with("pipeline-real-") {
+                    let calls = fs::read_to_string(
+                        std::env::var_os("HYDRAGEN_AUTHOR_DRIVER_GIT_CALLS").unwrap(),
+                    )?;
+                    assert_git_milestones(
+                        &calls,
+                        scenario != "pipeline-real-neutral-early-refusal",
+                    );
+                }
+                let choices = testing::ready_choices(&preparation)?;
+                assert_pipeline_evidence(&choices, scenario);
+                assert!(Instant::now() < work_until, "ready evidence watchdog");
+                Ok(preparation)
+            },
+            collect_init_input,
+        )
+        .map_err(|error| error.to_string())
+    }));
+    let primary = match outcome {
+        Ok(Ok(())) => None,
+        Ok(Err(error)) => Some(error),
+        Err(panic) => Some(
+            panic
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).into()))
+                .unwrap_or_else(|| "pipeline panicked with a non-string payload".into()),
+        ),
+    };
+    let after = terminal_flags();
+    fs::write(
+        root.join("terminal-settings"),
+        format!("before: {before:?}\nafter: {after:?}"),
+    )
+    .unwrap();
+    fs::write(
+        root.join("restored"),
+        if before == after { "yes" } else { "no" },
+    )
+    .unwrap();
+
+    let cleanup = probe.borrow().as_ref().map(|probe| {
+        loop {
+            let state = probe.state();
+            if (state.closed && state.completed_lanes == 2 && state.reserved_processes == 0)
+                || Instant::now() >= deadline
+            {
+                break state;
+            }
+            thread::yield_now();
+        }
+    });
+    let acknowledged = cleanup.is_some_and(|state| {
+        state.closed && state.completed_lanes == 2 && state.reserved_processes == 0
+    });
+    fs::write(
+        root.join("cleanup"),
+        serde_json::to_vec(&serde_json::json!({
+            "acknowledged": acknowledged,
+            "closed": cleanup.map(|state| state.closed),
+            "completed_lanes": cleanup.map(|state| state.completed_lanes),
+            "reserved_processes": cleanup.map(|state| state.reserved_processes),
+            "fatal": cleanup.map(|state| state.fatal),
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    io::stdout().flush().unwrap();
+    let stdout_added = fs::metadata(root.join("stdout")).unwrap().len() - stdout_before;
+    if primary.is_some() || !acknowledged || stdout_added != 0 {
+        // Do not replace the primary setup/interaction error with cleanup status.
+        let message = format!(
+            "primary: {primary:?}; cleanup: {cleanup:?}; stdout bytes added: {stdout_added}"
+        );
+        fs::write(root.join("pipeline-error"), &message).unwrap();
+        eprintln!("{message}");
+        std::process::exit(21);
+    }
+    fs::write(root.join("pipeline-result"), b"ok").unwrap();
+}
+
+fn publish_pipeline(
+    publisher: &testing::Publisher<'_>,
+    unicode: bool,
+) -> Result<(), schema::Error> {
+    let publish = |name: &str, source| {
+        assert!(publisher.publish_contacts(name, source, &[])?);
+        Ok::<_, schema::Error>(())
+    };
+    if unicode {
+        publish(
+            "A company-like project name",
+            Source::Project {
+                file: ProjectFile::PackageJson,
+                index: 0,
+            },
+        )?;
+    }
+    publish(DEFAULT_AUTHOR, Source::GitAuthorEnvironment)?;
+    publish(
+        "Fixture GitHub person",
+        Source::GithubProfile {
+            host: "github.com".into(),
+            login: "fixture-person".into(),
+        },
+    )?;
+    if unicode {
+        for (name, login) in [
+            (DEFAULT_AUTHOR, "same-name-org"),
+            ("Membership-only name", "only-org"),
+        ] {
+            publish(
+                name,
+                Source::GithubOrganization {
+                    host: "github.com".into(),
+                    login: login.into(),
+                },
+            )?;
+        }
+    } else {
+        publish(
+            "Context organisation",
+            Source::GithubOrganization {
+                host: "github.com".into(),
+                login: "context-org".into(),
+            },
+        )?;
+        for index in 0..32 {
+            publish(
+                &format!("Z organisation {index:02}"),
+                Source::GithubOrganization {
+                    host: "github.com".into(),
+                    login: format!("org-{index:02}"),
+                },
+            )?;
+        }
+        assert!(publisher.corroborate_origin("github.com", "context-org"));
+    }
+    Ok(())
+}
+
+fn assert_pipeline_evidence(choices: &[Choice], scenario: &str) {
+    let choice = |name: &str| {
+        choices
+            .iter()
+            .find(|choice| choice.name == name)
+            .unwrap_or_else(|| panic!("missing required ready author {name:?}: {choices:?}"))
+    };
+    let git = choice(DEFAULT_AUTHOR);
+    assert!(git.eligible);
+    let profile = choice("Fixture GitHub person");
+    assert!(profile.eligible);
+    assert_eq!(profile.summary, "GitHub");
+    assert_eq!(profile.hint, "GitHub profile fixture-person");
+    if scenario == "pipeline-unicode" {
+        assert_eq!(choices.len(), 4);
+        assert_eq!(choices[0].name, "A company-like project name");
+        assert_eq!(choices[0].summary, "project metadata");
+        assert_eq!(git.summary, "Git and GitHub organisation");
+        assert_eq!(git.records.len(), 2);
+        assert!(git.hint.contains("GIT_AUTHOR_NAME"));
+        assert!(git.hint.contains("GitHub organisation same-name-org"));
+        assert_eq!(
+            choice("Membership-only name").summary,
+            "GitHub organisation"
+        );
+        assert!(!choice("Membership-only name").eligible);
+        return;
+    }
+    let neutral = scenario.starts_with("pipeline-real-neutral-");
+    let organisation = choice("Context organisation");
+    assert_eq!(organisation.eligible, !neutral);
+    assert_eq!(
+        organisation.summary,
+        if neutral {
+            "GitHub organisation"
+        } else {
+            "GitHub organisation and GitHub remote"
+        }
+    );
+    assert_eq!(git.hint, "GIT_AUTHOR_NAME");
+    assert_eq!(organisation.records.len(), 1);
+    assert_eq!(
+        organisation.hint,
+        if neutral {
+            "GitHub organisation context-org"
+        } else {
+            "GitHub organisation context-org and GitHub origin association"
+        }
+    );
+    assert_eq!(
+        choices[0].name,
+        if neutral {
+            DEFAULT_AUTHOR
+        } else {
+            "Context organisation"
+        }
+    );
+    let memberships: Vec<_> = choices
+        .iter()
+        .filter(|choice| choice.kind == crate::author_discovery::AuthorProvenanceKind::Organisation)
+        .collect();
+    assert_eq!(memberships.len(), if neutral { 2 } else { 33 });
+    for other in memberships {
+        if other.name != "Context organisation" {
+            assert!(!other.eligible);
+            assert_eq!(other.summary, "GitHub organisation");
+        }
+    }
+    if neutral {
+        choice("Z unrelated organisation");
+        assert!(
+            choices
+                .iter()
+                .all(|choice| !choice.summary.contains("GitHub remote"))
+        );
+        assert_eq!(git.summary, "Git");
+    } else {
+        for index in 0..32 {
+            choice(&format!("Z organisation {index:02}"));
+        }
+    }
+}
+
 fn terminal_flags() -> (
     libc::tcflag_t,
     libc::tcflag_t,
@@ -418,6 +772,15 @@ struct TerminalDriver {
     output: Vec<u8>,
     closed: bool,
     exited: bool,
+    // Only complete-init fixtures have a single whole-driver wall-clock bound.
+    // Existing latency/cancellation fixtures retain their original timing.
+    pipeline_deadline: Option<Instant>,
+    identity: Option<IdentityFixture>,
+    // Only new held-source fixtures use this capability. No inherited writer,
+    // PID signal or process-group guess is needed to release their builtin read.
+    source_control: Option<fs::File>,
+    pipeline_cancelled: bool,
+    pipeline_forced: bool,
 }
 
 impl TerminalDriver {
@@ -426,17 +789,97 @@ impl TerminalDriver {
     }
 
     fn with_term(scenario: &str, term: &str) -> Self {
-        let lock = TERMINAL.lock().unwrap_or_else(|error| error.into_inner());
+        Self::spawn(
+            scenario,
+            term,
+            110,
+            24,
+            false,
+            tempfile::tempdir().unwrap(),
+            None,
+        )
+    }
+
+    fn pipeline(
+        scenario: &str,
+        term: &str,
+        cols: u16,
+        rows: u16,
+        origins: Option<&[&str]>,
+    ) -> Self {
         let root = tempfile::tempdir().unwrap();
+        let identity = origins.map(|origins| {
+            let identity = pipeline_identity(scenario.starts_with("pipeline-real-neutral-"));
+            identity.repository(root.path(), origins);
+            if scenario.starts_with("pipeline-real-neutral-") {
+                identity.git_config(
+                    root.path(),
+                    "remote.upstream.url",
+                    "https://github.com/context-org/upstream-not-for-display.git",
+                );
+                identity.git_config(
+                    root.path(),
+                    "remote.origin.pushurl",
+                    "https://github.com/context-org/push-only-not-for-display.git",
+                );
+            }
+            identity
+        });
+        Self::spawn(
+            scenario,
+            term,
+            cols,
+            rows,
+            scenario != "pipeline-unicode",
+            root,
+            identity,
+        )
+    }
+
+    fn spawn(
+        scenario: &str,
+        term: &str,
+        cols: u16,
+        rows: u16,
+        colour: bool,
+        root: TempDir,
+        identity: Option<IdentityFixture>,
+    ) -> Self {
+        let lock = TERMINAL.lock().unwrap_or_else(|error| error.into_inner());
+        let mut source_control = scenario.starts_with("pipeline-setup-").then(|| {
+            use std::os::unix::fs::OpenOptionsExt;
+            let path = root.path().join("pipeline-source-control");
+            let native = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+            // SAFETY: this new FIFO is confined to the owned temporary directory.
+            assert_eq!(unsafe { libc::mkfifo(native.as_ptr(), 0o600) }, 0);
+            fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .custom_flags(libc::O_CLOEXEC)
+                .open(path)
+                .unwrap()
+        });
+        if scenario == "pipeline-setup-control-preclosed" {
+            // Deliberately close BEFORE outer spawn/source acquisition, not only
+            // after the source has acknowledged its read-only descriptor.
+            source_control.take();
+        }
         let pair = native_pty_system()
             .openpty(PtySize {
-                rows: 24,
-                cols: 110,
+                rows,
+                cols,
                 pixel_width: 0,
                 pixel_height: 0,
             })
             .unwrap();
         let mut command = CommandBuilder::new("/bin/sh");
+        if let Some(identity) = &identity {
+            identity.apply(&mut command);
+            command.env(
+                "HYDRAGEN_AUTHOR_DRIVER_GIT_CALLS",
+                identity.path().join("git-calls"),
+            );
+        }
         // Preserve queued editor/cancellation keys between console reads without
         // changing output newline handling. PATH contains no system utilities;
         // run absolute stty before stdout is redirected and before the driver
@@ -458,14 +901,22 @@ impl TerminalDriver {
         command.env("HYDRAGEN_AUTHOR_DRIVER_CASE", scenario);
         command.env("DRIVER_STDOUT", root.path().join("stdout"));
         command.env("TERM", term);
-        command.env("NO_COLOR", "1");
-        command.env("CLICOLOR", "0");
-        command.env_remove("CLICOLOR_FORCE");
+        if colour {
+            command.env_remove("NO_COLOR");
+            command.env("CLICOLOR", "1");
+            command.env("CLICOLOR_FORCE", "1");
+        } else {
+            command.env("NO_COLOR", "1");
+            command.env("CLICOLOR", "0");
+            command.env_remove("CLICOLOR_FORCE");
+        }
         command.env_remove("CI");
-        // No real discovery function is reachable from the injected lanes. Also
-        // isolate child environment so fixture subprocesses cannot inherit auth.
-        command.env("HOME", root.path());
-        command.env("PATH", root.path());
+        // Typed fixtures reach no real collectors. Real fixtures clear the whole
+        // environment using the same isolation as release-executable tests.
+        if identity.is_none() {
+            command.env("HOME", root.path());
+            command.env("PATH", root.path());
+        }
         for name in [
             "GH_TOKEN",
             "GITHUB_TOKEN",
@@ -490,6 +941,20 @@ impl TerminalDriver {
             }
             let _ = send.send(Event::Closed);
         });
+        // Fixture repository/gate construction is setup, before this one bound.
+        // Share its absolute end with the child; readiness never resets it.
+        let pipeline_deadline = scenario.starts_with("pipeline-").then(|| {
+            use std::time::{SystemTime, UNIX_EPOCH};
+            command.env(
+                "HYDRAGEN_AUTHOR_DRIVER_UNTIL",
+                (SystemTime::now() + TIMEOUT)
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+                    .to_string(),
+            );
+            Instant::now() + TIMEOUT
+        });
         let child = pair.slave.spawn_command(command).unwrap();
         drop(pair.slave);
         Self {
@@ -503,7 +968,17 @@ impl TerminalDriver {
             output: Vec::new(),
             closed: false,
             exited: false,
+            pipeline_deadline,
+            identity,
+            source_control,
+            pipeline_cancelled: false,
+            pipeline_forced: false,
         }
+    }
+
+    fn work_until(&self) -> Instant {
+        self.pipeline_deadline
+            .map_or_else(|| Instant::now() + TIMEOUT, |end| end - PIPELINE_CLEANUP)
     }
 
     fn receive(&mut self) {
@@ -519,7 +994,7 @@ impl TerminalDriver {
     }
 
     fn wait(&mut self, text: &str) {
-        let until = Instant::now() + TIMEOUT;
+        let until = self.work_until();
         while !self.text().contains(text) {
             assert!(
                 Instant::now() < until,
@@ -531,7 +1006,7 @@ impl TerminalDriver {
     }
 
     fn file(&mut self, name: &str) -> String {
-        let until = Instant::now() + TIMEOUT;
+        let until = self.work_until();
         loop {
             if let Ok(value) = fs::read_to_string(self.root.path().join(name))
                 && !value.is_empty()
@@ -590,7 +1065,7 @@ impl TerminalDriver {
     }
 
     fn frame_since(&mut self, offset: usize, field: &str) -> String {
-        let until = Instant::now() + TIMEOUT;
+        let until = self.work_until();
         loop {
             let fresh = console::strip_ansi_codes(&String::from_utf8_lossy(&self.output[offset..]))
                 .replace('\r', "");
@@ -629,11 +1104,99 @@ impl TerminalDriver {
         panic!("missing {label}: {frame}");
     }
 
+    fn author_frame(&mut self) -> String {
+        self.frame_since(0, "Author")
+    }
+
+    fn focus_author(&mut self, label: &str, action: bool) -> String {
+        let mut frame = self.author_frame();
+        let mut upwards = false;
+        for _ in 0..128 {
+            let (selected, candidate) = focused_author(&frame);
+            if selected == label && candidate != action {
+                return frame;
+            }
+            if selected == "Skip" && !candidate {
+                upwards = true;
+            }
+            let offset = self.output.len();
+            self.send(if upwards { b"\x1b[A" } else { b"\x1b[B" });
+            frame = self.frame_since(offset, "Author");
+        }
+        panic!("Could not select author {label:?}: {frame}");
+    }
+
+    fn no_layer_manifests(&self) {
+        for format in LayerManifestFormat::ALL {
+            assert!(
+                fs::symlink_metadata(self.root.path().join(format.filename())).is_err(),
+                "premature layer manifest: {}",
+                format.filename()
+            );
+        }
+    }
+
+    fn pipeline_name(&mut self) -> String {
+        self.wait("Name");
+        self.no_layer_manifests();
+        self.send(b"example\r");
+        self.author_frame()
+    }
+
+    fn finish_pipeline(&mut self) -> serde_json::Value {
+        self.omit_contacts();
+        self.no_layer_manifests();
+        self.send(b"\r");
+        self.wait("Layer manifest format");
+        self.wait("jsonc");
+        self.no_layer_manifests();
+        self.send(b"\r");
+        let status = self.finish();
+        let error = fs::read_to_string(self.root.path().join("pipeline-error")).unwrap_or_default();
+        assert!(!self.pipeline_forced, "forced outer termination: {error}");
+        assert!(status.success(), "{status:?}: {error}\n{}", self.text());
+        assert_eq!(self.file("pipeline-result"), "ok");
+        let cleanup: serde_json::Value = serde_json::from_str(&self.file("cleanup")).unwrap();
+        assert_eq!(
+            cleanup,
+            serde_json::json!({
+                "acknowledged": true, "closed": true, "completed_lanes": 2,
+                "reserved_processes": 0, "fatal": false,
+            })
+        );
+        let text = self.text();
+        let completion = "Layer initialised, layer manifest created at: layer.yaml";
+        assert_eq!(text.matches(completion).count(), 1, "{text}");
+        assert_eq!(text.matches("Layer initialised").count(), 1, "{text}");
+        let line = text.lines().find(|line| line.contains(completion)).unwrap();
+        assert!(
+            !line.contains(&self.root.path().display().to_string()),
+            "{line}"
+        );
+        assert!(!text.contains("Initialised layer:"), "{text}");
+        // Decode independently, not with the production layer manifest loader.
+        let bytes = fs::read_to_string(self.root.path().join("layer.yaml")).unwrap();
+        assert!(bytes.ends_with('\n'));
+        let document = serde_saphyr::from_str(&bytes).unwrap();
+        schema::validate(&document).unwrap();
+        document
+    }
+
     fn finish(&mut self) -> ExitStatus {
-        let until = Instant::now() + TIMEOUT;
+        let until = self
+            .pipeline_deadline
+            .unwrap_or_else(|| Instant::now() + TIMEOUT);
         let status = loop {
             if let Some(status) = self.child.try_wait().unwrap() {
                 break status;
+            }
+            if let Some(deadline) = self.pipeline_deadline {
+                if Instant::now() >= deadline - PIPELINE_CLEANUP {
+                    self.request_pipeline_cancel();
+                }
+                if Instant::now() >= deadline - PIPELINE_CLEANUP / 2 {
+                    self.force_pipeline_exit();
+                }
             }
             assert!(
                 Instant::now() < until,
@@ -650,16 +1213,77 @@ impl TerminalDriver {
         if self.reader.as_ref().is_some_and(JoinHandle::is_finished) {
             self.reader.take().unwrap().join().unwrap();
         }
+        assert!(
+            !self.pipeline_forced,
+            "driver exit stalled past the shared work cutoff; forced outer termination is not cleanup acknowledgement: {}",
+            self.text()
+        );
         assert_eq!(
             self.file("restored"),
             "yes",
             "terminal modes changed: {}",
             self.file("terminal-settings")
         );
-        for format in LayerManifestFormat::ALL {
-            assert!(!self.root.path().join(format.filename()).exists());
+        if self.pipeline_deadline.is_none() {
+            for format in LayerManifestFormat::ALL {
+                assert!(!self.root.path().join(format.filename()).exists());
+            }
         }
         status
+    }
+
+    fn request_pipeline_cancel(&mut self) {
+        if !self.pipeline_cancelled {
+            self.pipeline_cancelled = true;
+            if let Some(writer) = &mut self.writer
+                && let Err(error) = writer.write_all(b"\x03").and_then(|()| writer.flush())
+            {
+                eprintln!("pipeline cancellation input failed: {error}");
+            }
+        }
+    }
+
+    fn force_pipeline_exit(&mut self) {
+        if !self.pipeline_forced {
+            self.pipeline_forced = true;
+            // Release the new fixture's source even if the outer owner cannot
+            // unwind. Closing a capability cannot target a reused PID/group.
+            self.source_control.take();
+            // Called only while this owned child has NOT been reaped. Reserve
+            // the remaining half-second for direct-child reaping/observation.
+            if let Err(error) = self.child.kill() {
+                eprintln!("pipeline forced outer termination failed: {error}");
+            }
+        }
+    }
+
+    fn assert_source_disappeared(&mut self, pid: i32) {
+        let deadline = self.pipeline_deadline.expect("pipeline deadline");
+        loop {
+            // Observation only: never use signal 0 to infer signalling authority.
+            if fixture_source_gone(pid).unwrap() {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "fixture source {pid} survived cleanup"
+            );
+            self.receive();
+        }
+    }
+
+    fn source_pid(&mut self) -> i32 {
+        let until = self.work_until();
+        loop {
+            if let Some(pid) = pipeline_source_pid(self.root.path()).unwrap() {
+                return pid;
+            }
+            assert!(
+                Instant::now() < until,
+                "waiting for a complete source PID record"
+            );
+            self.receive();
+        }
     }
 
     fn complete(&mut self) -> serde_json::Value {
@@ -672,7 +1296,7 @@ impl TerminalDriver {
     }
 
     fn omit_contacts(&mut self) {
-        let until = Instant::now() + TIMEOUT;
+        let until = self.work_until();
         let mut offset = 0;
         loop {
             let fresh = console::strip_ansi_codes(&String::from_utf8_lossy(&self.output[offset..]))
@@ -737,6 +1361,79 @@ impl TerminalDriver {
 
 impl Drop for TerminalDriver {
     fn drop(&mut self) {
+        if let Some(deadline) = self.pipeline_deadline {
+            if !self.exited {
+                // Give the real collector stack its normal cancellation/drop
+                // path inside the RESERVED part of the original six seconds.
+                self.request_pipeline_cancel();
+                while Instant::now() < deadline {
+                    if self.child.try_wait().ok().flatten().is_some() {
+                        self.exited = true;
+                        break;
+                    }
+                    if Instant::now() >= deadline - PIPELINE_CLEANUP / 2 {
+                        self.force_pipeline_exit();
+                    }
+                    self.receive();
+                }
+                if !self.exited {
+                    eprintln!(
+                        "pipeline outer child did not acknowledge reaping before its deadline"
+                    );
+                }
+            }
+            self.source_control.take();
+            // EOF is the failure guard, not acknowledgement. Observe whether
+            // the held source actually disappeared within the SAME deadline.
+            if self.root.path().join("pipeline-source-control").exists() {
+                loop {
+                    match pipeline_source_pid(self.root.path()) {
+                        Ok(Some(pid)) => {
+                            while matches!(fixture_source_gone(pid), Ok(false))
+                                && Instant::now() < deadline
+                            {
+                                self.receive();
+                            }
+                            if !matches!(fixture_source_gone(pid), Ok(true)) {
+                                eprintln!(
+                                    "pipeline fixture source {pid} disappearance not acknowledged"
+                                );
+                            }
+                            break;
+                        }
+                        Ok(None) if Instant::now() < deadline => self.receive(),
+                        Ok(None) => {
+                            eprintln!("pipeline fixture source PID record remained incomplete");
+                            break;
+                        }
+                        Err(error) => {
+                            eprintln!("pipeline fixture source PID record failed: {error}");
+                            break;
+                        }
+                    }
+                }
+            }
+            self.writer.take();
+            if self.reader.as_ref().is_some_and(JoinHandle::is_finished) {
+                let _ = self.reader.take().unwrap().join();
+            }
+            let acknowledgement = fs::read_to_string(self.root.path().join("cleanup"));
+            if self.pipeline_forced
+                || !acknowledgement.as_ref().ok().is_some_and(|text| {
+                    serde_json::from_str::<serde_json::Value>(text)
+                        .ok()
+                        .is_some_and(|state| state["acknowledged"] == true)
+                })
+            {
+                // Preserve the unwinding assertion and separately expose missing
+                // acknowledgement; killing the outer child is not cleanup proof.
+                eprintln!(
+                    "pipeline cleanup not acknowledged (forced outer termination: {}): {acknowledgement:?}",
+                    self.pipeline_forced
+                );
+            }
+            return;
+        }
         if !self.exited {
             let _ = self.child.kill();
             let until = Instant::now() + Duration::from_secs(1);
@@ -760,6 +1457,453 @@ impl Drop for TerminalDriver {
         if self.reader.as_ref().is_some_and(JoinHandle::is_finished) {
             let _ = self.reader.take().unwrap().join();
         }
+    }
+}
+
+fn focused_author(frame: &str) -> (&str, bool) {
+    let item = frame
+        .lines()
+        .find_map(|line| line.strip_prefix("│  ● "))
+        .expect("Author must be a native selector");
+    match item.rsplit_once(" (") {
+        Some((name, hint)) if hint.ends_with(')') => (name, true),
+        _ => (item, false),
+    }
+}
+
+/// The newline is the publication boundary. A positive digit prefix without it
+/// is still pending, never a PID that either side may treat as acknowledged.
+fn pipeline_source_pid(root: &Path) -> io::Result<Option<i32>> {
+    let file = match fs::File::open(root.join("pipeline-source-started")) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut bytes = Vec::new();
+    file.take(33).read_to_end(&mut bytes)?;
+    let malformed = || io::Error::other("source PID record must be a positive integer and newline");
+    if bytes.len() > 32 {
+        return Err(io::Error::other("source PID record exceeded 32 bytes"));
+    }
+    let Some(digits) = bytes.strip_suffix(b"\n") else {
+        return if bytes.contains(&b'\n') {
+            Err(malformed())
+        } else {
+            Ok(None)
+        };
+    };
+    if !matches!(digits.first(), Some(b'1'..=b'9')) || !digits.iter().all(u8::is_ascii_digit) {
+        return Err(malformed());
+    }
+    let pid = std::str::from_utf8(digits)
+        .map_err(|_| malformed())?
+        .parse::<i32>()
+        .map_err(|_| malformed())?;
+    Ok(Some(pid))
+}
+
+#[test]
+fn pipeline_source_pid_requires_a_complete_bounded_positive_record() {
+    let root = tempfile::tempdir().unwrap();
+    let marker = root.path().join("pipeline-source-started");
+    assert_eq!(pipeline_source_pid(root.path()).unwrap(), None);
+    for partial in ["", "1", "12", "123"] {
+        fs::write(&marker, partial).unwrap();
+        assert_eq!(pipeline_source_pid(root.path()).unwrap(), None);
+    }
+    fs::write(&marker, "123\n").unwrap();
+    assert_eq!(pipeline_source_pid(root.path()).unwrap(), Some(123));
+    for malformed in [
+        "\n",
+        "0\n",
+        "-1\n",
+        "+1\n",
+        "01\n",
+        "1 \n",
+        "1\n2",
+        "1\n2\n",
+        "2147483648\n",
+    ] {
+        fs::write(&marker, malformed).unwrap();
+        assert!(pipeline_source_pid(root.path()).is_err(), "{malformed:?}");
+    }
+    fs::write(&marker, "1".repeat(33)).unwrap();
+    assert!(pipeline_source_pid(root.path()).is_err());
+}
+
+fn fixture_source_gone(pid: i32) -> io::Result<bool> {
+    if pid <= 0 {
+        return Err(io::Error::other("fixture source PID must be positive"));
+    }
+    // Used ONLY for observation; ownership comes from the FIFO/child handles.
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        return Ok(false);
+    }
+    let error = io::Error::last_os_error();
+    if error.raw_os_error() == Some(libc::ESRCH) {
+        Ok(true)
+    } else {
+        Err(error)
+    }
+}
+
+fn author_detail(frame: &str) -> String {
+    frame
+        .lines()
+        .find_map(|line| line.strip_prefix("│  ● "))
+        .and_then(|line| line.rsplit_once(" ("))
+        .and_then(|(_, hint)| hint.strip_suffix(')'))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn author_rows(frame: &str) -> Vec<&str> {
+    frame
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("│  ● ")
+                .or_else(|| line.strip_prefix("│  ○ "))
+        })
+        .collect()
+}
+
+fn pipeline_identity(neutral: bool) -> IdentityFixture {
+    use serde_json::json;
+    let identity = IdentityFixture::new().with_github_host("github.com");
+    let organisations = if neutral {
+        json!([
+            {"name":"Context organisation","login":"context-org","email":"team@example.invalid",
+             "websiteUrl":"https://team.example.invalid","url":"https://github.com/context-org"},
+            {"name":"Z unrelated organisation","login":"unrelated-org"}
+        ])
+    } else {
+        let mut organisations = vec![json!({"name":"Context organisation","login":"context-org"})];
+        organisations.extend((0..32).map(|index| {
+            json!({"name":format!("Z organisation {index:02}"),"login":format!("org-{index:02}")})
+        }));
+        json!(organisations)
+    };
+    let mut profile = json!({"name":"Fixture GitHub person","login":"fixture-person"});
+    if neutral {
+        profile["email"] = json!("private-rest@example.invalid");
+    }
+    identity.github(
+        profile,
+        json!({"data":{"viewer":{"login":"fixture-person","organizations":{
+            "nodes":organisations,"pageInfo":{"hasNextPage":false,"endCursor":null}
+        }}}}),
+    );
+    identity
+}
+
+fn assert_context_request_boundary(identity: &IdentityFixture) {
+    let calls = identity.calls("gh");
+    assert_eq!(calls.lines().count(), 2, "{calls}");
+    assert!(
+        calls
+            .lines()
+            .all(|line| line.starts_with("api --hostname github.com ")),
+        "{calls}"
+    );
+    assert!(
+        calls.contains("user --include") && calls.contains("graphql"),
+        "{calls}"
+    );
+    for forbidden in ["auth ", "repos/", "orgs/", "user/emails"] {
+        assert!(!calls.contains(forbidden), "{calls}");
+    }
+    identity.assert_read_only_git();
+}
+
+fn assert_git_milestones(calls: &str, effective_origin: bool) {
+    let mut expected = vec![
+        r"config --null --show-scope --show-origin --includes --get-regexp ^(author|user)\.(name|email)$",
+        "rev-parse --is-inside-work-tree --is-bare-repository --show-toplevel",
+        r"config --null --includes --get-regexp ^(remote\.origin\.url|url\..*\.insteadof)$",
+    ];
+    if effective_origin {
+        expected.push("remote get-url --all origin");
+    }
+    // Equality proves execution, exact-once ordering and no extra probes. The
+    // fixed argument log contains no raw URL/config response or private payload.
+    assert_eq!(calls.lines().collect::<Vec<_>>(), expected, "{calls}");
+}
+
+#[test]
+fn ready_unicode_and_basic_summaries_keep_exact_rows_and_persist_skip() {
+    for term in ["xterm-256color", "dumb"] {
+        let mut driver = TerminalDriver::pipeline("pipeline-unicode", term, 120, 24, None);
+        let initial = driver.pipeline_name();
+        for (name, summary) in [
+            (DEFAULT_AUTHOR, "Git and GitHub organisation"),
+            ("Fixture GitHub person", "GitHub"),
+            ("Membership-only name", "GitHub organisation"),
+        ] {
+            assert!(
+                initial.contains(&format!("{name} ({summary})")),
+                "{initial}"
+            );
+        }
+        for (name, action, expected_detail) in [
+            ("A company-like project name", false, "project metadata"),
+            (DEFAULT_AUTHOR, false, "Git and GitHub organisation"),
+            ("Fixture GitHub person", false, "GitHub"),
+            ("Membership-only name", false, "GitHub organisation"),
+            ("Enter another author", true, ""),
+            ("Skip", true, ""),
+        ] {
+            let frame = driver.focus_author(name, action);
+            assert_eq!(focused_author(&frame), (name, !action));
+            assert!(frame.contains(&format!("│  ● {name}")), "{frame}");
+            let selected = frame
+                .lines()
+                .find(|line| line.starts_with("│  ● "))
+                .unwrap();
+            assert_eq!(
+                console::measure_text_width(selected.split_once(name).unwrap().0),
+                5
+            );
+            assert_eq!(author_detail(&frame), expected_detail);
+            if !action {
+                assert_eq!(author_rows(&initial), author_rows(&frame));
+            }
+            if name == DEFAULT_AUTHOR {
+                assert!(
+                    frame.contains("A company-like project name (project metadata)"),
+                    "{frame}"
+                );
+            }
+        }
+        driver.send(b"\r");
+        assert_eq!(
+            driver.finish_pipeline(),
+            serde_json::json!({"hydragen":"=0.1.0","name":"example"})
+        );
+        // Reject EVERY SGR sequence, not merely colour on selected rows. This
+        // also rules out all foreground/bold/dim/italic spans checked previously.
+        let raw = String::from_utf8_lossy(&driver.output);
+        assert!(
+            !raw.split("\x1b[").skip(1).any(|part| part
+                .find('m')
+                .is_some_and(|end| part[..end].chars().all(|c| c.is_ascii_digit() || c == ';'))),
+            "{raw}"
+        );
+    }
+}
+
+#[test]
+fn ready_promoted_memberships_keep_all_widths_actions_and_persist_last_author() {
+    for cols in [40, 60, 80] {
+        let mut driver =
+            TerminalDriver::pipeline("pipeline-promoted", "xterm-256color", cols, 12, None);
+        let initial = driver.pipeline_name();
+        assert_eq!(focused_author(&initial), ("Context organisation", true));
+        assert_eq!(
+            author_detail(&initial),
+            "GitHub organisation and GitHub remote"
+        );
+        for index in 0..32 {
+            let label = format!("Z organisation {index:02}");
+            let frame = driver.focus_author(&label, false);
+            assert_eq!(focused_author(&frame), (label.as_str(), true), "{frame}");
+            assert_eq!(author_detail(&frame), "GitHub organisation");
+        }
+        for label in ["Enter another author", "Skip"] {
+            let frame = driver.focus_author(label, true);
+            assert_eq!(focused_author(&frame), (label, false));
+            assert_eq!(author_detail(&frame), "");
+        }
+        driver.focus_author("Z organisation 31", false);
+        driver.send(b"\r");
+        assert_eq!(
+            driver.finish_pipeline(),
+            serde_json::json!({
+                "hydragen":"=0.1.0","name":"example","author":{"name":"Z organisation 31"}
+            })
+        );
+    }
+}
+
+#[test]
+fn ready_real_neutral_origins_preserve_all_twelve_boundaries_and_written_skip() {
+    for (origins, effective_origin) in [
+        (vec![], false),
+        (
+            vec!["git@github.com:fixture-person/personal-fork.git"],
+            true,
+        ),
+        (
+            vec![
+                "https://github.com/context-org/one.git",
+                "https://github.com/context-org/two.git",
+            ],
+            true,
+        ),
+        (
+            vec!["https://github.com/nonmember-org/repository.git"],
+            true,
+        ),
+        (vec!["git@ssh-alias:context-org/repository.git"], true),
+        (
+            vec!["https://different.example/context-org/repository.git"],
+            true,
+        ),
+        (
+            vec![
+                "https://credential-user:credential-password@github.com/context-org/repository.git",
+            ],
+            false,
+        ),
+        (
+            vec!["https://github.com/context-org/repository.git?secret-query-canary"],
+            false,
+        ),
+        (
+            vec!["https://github.com/context-org/../repository.git"],
+            false,
+        ),
+        (
+            vec!["https://github.com/context-org/repo%2fsitory.git"],
+            false,
+        ),
+        (vec!["ext::sh -c 'touch executed-remote-canary'"], false),
+        (
+            vec!["https://github.com/context-org/one.git\nhttps://github.com/context-org/two.git"],
+            false,
+        ),
+    ] {
+        let mut driver = TerminalDriver::pipeline(
+            if effective_origin {
+                "pipeline-real-neutral-effective-origin"
+            } else {
+                "pipeline-real-neutral-early-refusal"
+            },
+            "xterm-256color",
+            120,
+            24,
+            Some(&origins),
+        );
+        let initial = driver.pipeline_name();
+        assert_eq!(
+            focused_author(&initial),
+            (DEFAULT_AUTHOR, true),
+            "{origins:?}: {initial}"
+        );
+        let organisation = driver.focus_author("Context organisation", false);
+        assert_eq!(
+            author_detail(&organisation),
+            "GitHub organisation",
+            "{origins:?}: {organisation}"
+        );
+        driver.focus_author("Skip", true);
+        driver.send(b"\r");
+        assert_eq!(
+            driver.finish_pipeline(),
+            serde_json::json!({"hydragen":"=0.1.0","name":"example"})
+        );
+        let text = driver.text();
+        for forbidden in [
+            "GitHub remote",
+            "Warning:",
+            "credential-user",
+            "credential-password",
+            "secret-query-canary",
+            "upstream-not-for-display",
+            "push-only-not-for-display",
+            "executed-remote-canary",
+        ] {
+            assert!(!text.contains(forbidden), "{origins:?}: {text}");
+        }
+        assert!(!driver.root.path().join("executed-remote-canary").exists());
+        assert_context_request_boundary(driver.identity.as_ref().unwrap());
+    }
+}
+
+#[test]
+fn ready_real_collectors_promote_from_thirty_three_memberships_and_write_selected_author() {
+    let mut driver = TerminalDriver::pipeline(
+        "pipeline-real-promoted",
+        "xterm-256color",
+        80,
+        12,
+        Some(&["git@github.com:context-org/scroll-repository.git"]),
+    );
+    let initial = driver.pipeline_name();
+    assert_eq!(focused_author(&initial), ("Context organisation", true));
+    assert_eq!(
+        author_detail(&initial),
+        "GitHub organisation and GitHub remote"
+    );
+    let selected = driver.focus_author("Z organisation 31", false);
+    assert_eq!(focused_author(&selected), ("Z organisation 31", true));
+    assert_eq!(author_detail(&selected), "GitHub organisation");
+    driver.send(b"\r");
+    assert_eq!(
+        driver.finish_pipeline(),
+        serde_json::json!({
+            "hydragen":"=0.1.0","name":"example","author":{"name":"Z organisation 31"}
+        })
+    );
+    assert_context_request_boundary(driver.identity.as_ref().unwrap());
+}
+
+#[test]
+fn ready_pipeline_setup_failures_preserve_primary_error_and_acknowledge_owned_cleanup() {
+    for (scenario, primary) in [
+        ("pipeline-setup-error", "injected ready-setup error"),
+        ("pipeline-setup-panic", "injected ready-setup panic"),
+        (
+            "pipeline-setup-watchdog",
+            "known-ready source setup exceeded the shared driver watchdog",
+        ),
+        (
+            "pipeline-setup-control-eof",
+            "injected control-EOF setup exit",
+        ),
+        (
+            "pipeline-setup-control-preclosed",
+            "injected preclosed-control setup exit",
+        ),
+    ] {
+        let mut driver = TerminalDriver::pipeline(scenario, "xterm-256color", 120, 24, None);
+        if scenario == "pipeline-setup-control-preclosed" {
+            assert!(driver.source_control.is_none());
+        }
+        let pid = driver.source_pid();
+        if scenario == "pipeline-setup-control-eof" {
+            // Proves the writer was close-on-exec: EOF releases builtin read
+            // while the outer child is still alive, without another worker.
+            assert!(driver.child.try_wait().unwrap().is_none());
+            driver.source_control.take();
+        }
+        assert!(!driver.finish().success());
+        assert!(
+            !driver.pipeline_forced,
+            "setup did not exit through Preparation::Drop"
+        );
+        assert!(Instant::now() < driver.pipeline_deadline.unwrap());
+        let error = driver.file("pipeline-error");
+        assert!(error.contains(primary), "{error}");
+        let cleanup: serde_json::Value = serde_json::from_str(&driver.file("cleanup")).unwrap();
+        assert_eq!(
+            cleanup,
+            serde_json::json!({
+                "acknowledged": true, "closed": true, "completed_lanes": 2,
+                "reserved_processes": 0, "fatal": false,
+            })
+        );
+        // Keep the parent writer OPEN for normal error/panic/watchdog cases so
+        // the failure guard cannot conceal a missing production source cleanup.
+        assert_eq!(
+            driver.source_control.is_some(),
+            !matches!(
+                scenario,
+                "pipeline-setup-control-eof" | "pipeline-setup-control-preclosed"
+            )
+        );
+        driver.assert_source_disappeared(pid);
+        driver.no_layer_manifests();
+        assert!(!driver.root.path().join("pipeline-result").exists());
     }
 }
 

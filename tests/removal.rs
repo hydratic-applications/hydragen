@@ -27,6 +27,7 @@ fn all_formats_preserve_independently_specified_survivors_and_literal_values() {
             let root = tempfile::tempdir().unwrap();
             let original = json!({
                 "$schema":"https://example.com/layer.json",
+                "hydragen":"=0.1.0",
                 "name":"app", "author":author, "description":"  unchanged\ntext  ",
                 "dependencies":["../gone", "@team/stay@1.0.0", "./empty", "./keep"],
                 "questions":{"own":{"type":"object","default":{"prompt":"literal","choices":[false,0]}}},
@@ -54,6 +55,7 @@ fn all_formats_preserve_independently_specified_survivors_and_literal_values() {
             let decoded = parse_source(&path, format, candidate).unwrap().document;
             let expected = json!({
                 "$schema":"https://example.com/layer.json",
+                "hydragen":"=0.1.0",
                 "name":"app", "author":author, "description":"  unchanged\ntext  ",
                 "dependencies":["@team/stay@1.0.0", "./keep"],
                 "questions":{"own":{"type":"object","default":{"prompt":"literal","choices":[false,0]}}},
@@ -88,7 +90,7 @@ fn final_dependency_omission_and_answer_empty_rules_in_every_format() {
             Some(json!({"./gone":{"old":false}})),
         ] {
             let root = tempfile::tempdir().unwrap();
-            let mut original = json!({"name":"app","dependencies":["./gone"]});
+            let mut original = json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./gone"]});
             if let Some(value) = &answers {
                 original["answers"] = value.clone();
             }
@@ -98,9 +100,9 @@ fn final_dependency_omission_and_answer_empty_rules_in_every_format() {
             let candidate = edit::remove_dependencies(&plan).unwrap();
             let actual = parse_source(&path, format, candidate).unwrap().document;
             let expected = if answers == Some(json!({})) {
-                json!({"name":"app","answers":{}})
+                json!({"hydragen":"=0.1.0", "name":"app","answers":{}})
             } else {
-                json!({"name":"app"})
+                json!({"hydragen":"=0.1.0", "name":"app"})
             };
             assert_eq!(actual, expected, "{format}: {answers:?}");
         }
@@ -112,9 +114,12 @@ fn name_and_reference_repeats_freeze_first_request_and_all_established_names() {
     let root = tempfile::tempdir().unwrap();
     write_json(
         root.path(),
-        json!({"name":"app","dependencies":["./source","@team/pub@1.2.3"]}),
+        json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./source","@team/pub@1.2.3"]}),
     );
-    write_json(&root.path().join("source"), json!({"name":"@team/rules"}));
+    write_json(
+        &root.path().join("source"),
+        json!({"hydragen":"=0.1.0", "name":"@team/rules"}),
+    );
     let plan = prepare_remove(
         root.path(),
         &requests(&["./source", "@team/pub", "@team/rules", "./source"]),
@@ -148,9 +153,12 @@ fn unknown_requests_are_unmodified_ordered_atomic_and_not_filesystem_aliases() {
     let root = tempfile::tempdir().unwrap();
     write_json(
         root.path(),
-        json!({"name":"app","dependencies":["./source","rules@1.2.0"]}),
+        json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./source","rules@1.2.0"]}),
     );
-    write_json(&root.path().join("source"), json!({"name":"declared"}));
+    write_json(
+        &root.path().join("source"),
+        json!({"hydragen":"=0.1.0", "name":"declared"}),
+    );
     let path = root.path().join("layer.json");
     let original = fs::read(&path).unwrap();
     let failure = prepare_remove(
@@ -174,7 +182,7 @@ fn unavailable_local_blocks_published_name_but_not_exact_references() {
     let root = tempfile::tempdir().unwrap();
     write_json(
         root.path(),
-        json!({"name":"app","dependencies":["./missing","@team/pub@1.0.0"]}),
+        json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./missing","@team/pub@1.0.0"]}),
     );
     let failure = prepare_remove(root.path(), &requests(&["@team/pub"])).unwrap_err();
     assert!(matches!(
@@ -190,9 +198,12 @@ fn duplicate_names_are_ambiguous_by_declaration_even_same_directory_aliases() {
     let root = tempfile::tempdir().unwrap();
     write_json(
         root.path(),
-        json!({"name":"same","dependencies":["./source","././source","same@1.0.0"]}),
+        json!({"hydragen":"=0.1.0", "name":"same","dependencies":["./source","././source","same@1.0.0"]}),
     );
-    write_json(&root.path().join("source"), json!({"name":"same"}));
+    write_json(
+        &root.path().join("source"),
+        json!({"hydragen":"=0.1.0", "name":"same"}),
+    );
     let failure = prepare_remove(root.path(), &requests(&["./source", "same"])).unwrap_err();
     let RemovalError::Ambiguous { matches } = &failure.errors[0].error else {
         panic!("{failure:?}")
@@ -214,10 +225,10 @@ fn current_name_is_not_reserved_and_source_questions_are_not_compiled_or_travers
     let root = tempfile::tempdir().unwrap();
     write_json(
         root.path(),
-        json!({"name":"same","dependencies":["./source"]}),
+        json!({"hydragen":"=0.1.0", "name":"same","dependencies":["./source"]}),
     );
     let source = json!({
-        "name":"same", "dependencies":["../unavailable"],
+        "hydragen":"=0.1.0", "name":"same", "dependencies":["../unavailable"],
         "questions":{"bad":{"type":"not-a-json-schema-type"}}
     });
     // Public validation/full loading must continue to compile source questions.
@@ -239,16 +250,16 @@ fn strict_identity_loader_stays_strict_but_removal_requires_only_safe_name_proje
     let root = tempfile::tempdir().unwrap();
     write_json(
         root.path(),
-        json!({"name":"app","dependencies":["./source"]}),
+        json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./source"]}),
     );
     let source = root.path().join("source");
     fs::create_dir(&source).unwrap();
     for text in [
-        r#"{"name":"valid","answers":{"./orphan":{}}}"#,
-        r#"{"name":"valid","dependencies":["pub@1.0.0","pub@2.0.0"]}"#,
-        r#"{"name":"valid","questions":{"bad":{"optional":"true"}}}"#,
+        r#"{"hydragen":"=0.1.0","name":"valid","answers":{"./orphan":{}}}"#,
+        r#"{"hydragen":"=0.1.0","name":"valid","dependencies":["pub@1.0.0","pub@2.0.0"]}"#,
+        r#"{"hydragen":"=0.1.0","name":"valid","questions":{"bad":{"optional":"true"}}}"#,
         r#"{"name":"valid","name":"valid"}"#,
-        r#"{"name":"INVALID"}"#,
+        r#"{"hydragen":"=0.1.0","name":"INVALID"}"#,
     ] {
         fs::write(source.join("layer.json"), text).unwrap();
         assert!(
@@ -281,9 +292,12 @@ fn nested_invocation_crosses_git_and_resolves_source_from_destination() {
     let root = tempfile::tempdir().unwrap();
     write_json(
         root.path(),
-        json!({"name":"app","dependencies":["./source"]}),
+        json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./source"]}),
     );
-    write_json(&root.path().join("source"), json!({"name":"rules"}));
+    write_json(
+        &root.path().join("source"),
+        json!({"hydragen":"=0.1.0", "name":"rules"}),
+    );
     let nested = root.path().join("nested/deeper");
     fs::create_dir_all(nested.join(".git")).unwrap();
     let plan = prepare_remove(&nested, &requests(&["rules"])).unwrap();
@@ -296,11 +310,18 @@ fn priority_no_fallback_and_observations_survive_failure() {
     let root = tempfile::tempdir().unwrap();
     write_json(
         root.path(),
-        json!({"name":"parent","dependencies":["./source"]}),
+        json!({"hydragen":"=0.1.0", "name":"parent","dependencies":["./source"]}),
     );
     let nested = root.path().join("nested");
-    write_json(&nested, json!({"name":"child","dependencies":["./source"]}));
-    fs::write(nested.join("layer.yaml"), "name: INVALID\n").unwrap();
+    write_json(
+        &nested,
+        json!({"hydragen":"=0.1.0", "name":"child","dependencies":["./source"]}),
+    );
+    fs::write(
+        nested.join("layer.yaml"),
+        "name: INVALID\nhydragen: =0.1.0\n",
+    )
+    .unwrap();
     let failure = prepare_remove(&nested, &requests(&["./source"])).unwrap_err();
     assert_eq!(failure.discoveries.len(), 1);
     assert!(failure.discoveries[0].has_duplicates());
@@ -320,12 +341,12 @@ fn source_symlink_is_readable_but_current_symlink_refused_and_permissions_preser
     let root = tempfile::tempdir().unwrap();
     write_json(
         root.path(),
-        json!({"name":"app","dependencies":["./source"]}),
+        json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./source"]}),
     );
     let source = root.path().join("source");
     fs::create_dir(&source).unwrap();
     let target = root.path().join("identity.json");
-    fs::write(&target, r#"{"name":"rules"}"#).unwrap();
+    fs::write(&target, r#"{"hydragen":"=0.1.0","name":"rules"}"#).unwrap();
     symlink(&target, source.join("layer.json")).unwrap();
     let plan = prepare_remove(root.path(), &requests(&["rules"])).unwrap();
     let path = root.path().join("layer.json");
@@ -335,7 +356,10 @@ fn source_symlink_is_readable_but_current_symlink_refused_and_permissions_preser
         fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o640
     );
-    assert_eq!(fs::read_to_string(&target).unwrap(), r#"{"name":"rules"}"#);
+    assert_eq!(
+        fs::read_to_string(&target).unwrap(),
+        r#"{"hydragen":"=0.1.0","name":"rules"}"#
+    );
     assert!(
         fs::symlink_metadata(source.join("layer.json"))
             .unwrap()
@@ -356,7 +380,7 @@ fn replacement_failure_keeps_plan_observations_and_reports_pre_update_state() {
     let root = tempfile::tempdir().unwrap();
     write_json(
         root.path(),
-        json!({"name":"app","dependencies":["./missing"]}),
+        json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./missing"]}),
     );
     let plan = prepare_remove(root.path(), &requests(&["./missing"])).unwrap();
     let path = root.path().join("layer.json");
@@ -379,7 +403,7 @@ fn unrelated_orphan_answers_are_preserved_and_repeated_removal_is_unknown() {
     let root = tempfile::tempdir().unwrap();
     write_json(
         root.path(),
-        json!({"name":"app","dependencies":["./missing"],"answers":{"./orphan":{}}}),
+        json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./missing"],"answers":{"./orphan":{}}}),
     );
     let plan = prepare_remove(root.path(), &requests(&["./missing"])).unwrap();
     assert_eq!(plan.retentions().len(), 1);
@@ -387,11 +411,11 @@ fn unrelated_orphan_answers_are_preserved_and_repeated_removal_is_unknown() {
     assert_eq!(
         serde_json::from_slice::<Value>(&fs::read(root.path().join("layer.json")).unwrap())
             .unwrap(),
-        json!({"name":"app","answers":{"./orphan":{}}})
+        json!({"hydragen":"=0.1.0", "name":"app","answers":{"./orphan":{}}})
     );
     write_json(
         root.path(),
-        json!({"name":"app","dependencies":["pub@1.0.0"],"answers":{"pub":{"old":false}}}),
+        json!({"hydragen":"=0.1.0", "name":"app","dependencies":["pub@1.0.0"],"answers":{"pub":{"old":false}}}),
     );
     let plan = prepare_remove(root.path(), &requests(&["pub"])).unwrap();
     apply_remove(&plan).unwrap();
@@ -406,28 +430,28 @@ fn canonical_removal_has_independent_native_output_expectations() {
     for (format, source, expected) in [
         (
             Format::Yaml,
-            "# discarded\ncustom: {keep: true}\ndependencies: ['./gone', '../stay']\nname: app",
-            "name: app\ndependencies:\n  - ../stay\ncustom:\n  keep: true\n",
+            "# discarded\nhydragen: =0.1.0\ncustom: {keep: true}\ndependencies: ['./gone', '../stay']\nname: app",
+            "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../stay\ncustom:\n  keep: true\n",
         ),
         (
             Format::Yml,
-            "{custom: {keep: true}, name: app, dependencies: ['./gone', '../stay']} # discarded",
-            "name: app\ndependencies:\n  - ../stay\ncustom:\n  keep: true\n",
+            "{custom: {keep: true}, name: app, hydragen: '=0.1.0', dependencies: ['./gone', '../stay']} # discarded",
+            "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../stay\ncustom:\n  keep: true\n",
         ),
         (
             Format::Json,
-            r#"{"custom":{"keep":true},"dependencies":["./gone","../stay"],"name":"app"}"#,
-            "{\n  \"name\": \"app\",\n  \"dependencies\": [\n    \"../stay\"\n  ],\n  \"custom\": {\n    \"keep\": true\n  }\n}\n",
+            r#"{"custom":{"keep":true},"dependencies":["./gone","../stay"],"name":"app","hydragen":"=0.1.0"}"#,
+            "{\n  \"name\": \"app\",\n  \"hydragen\": \"=0.1.0\",\n  \"dependencies\": [\n    \"../stay\"\n  ],\n  \"custom\": {\n    \"keep\": true\n  }\n}\n",
         ),
         (
             Format::Jsonc,
-            "{\"custom\":{\"keep\":true},\"dependencies\":[\"./gone\", \"../stay\" /* discarded */],\"name\":\"app\",}",
-            "{\n  \"name\": \"app\",\n  \"dependencies\": [\n    \"../stay\"\n  ],\n  \"custom\": {\n    \"keep\": true\n  }\n}\n",
+            "{\"custom\":{\"keep\":true},\"dependencies\":[\"./gone\", \"../stay\" /* discarded */],\"name\":\"app\",\"hydragen\":\"=0.1.0\",}",
+            "{\n  \"name\": \"app\",\n  \"hydragen\": \"=0.1.0\",\n  \"dependencies\": [\n    \"../stay\"\n  ],\n  \"custom\": {\n    \"keep\": true\n  }\n}\n",
         ),
         (
             Format::Toml,
-            "custom.keep=true\ndependencies=['./gone', '../stay'] # discarded\nname='app'",
-            "name = \"app\"\ndependencies = [\"../stay\"]\n\n[custom]\nkeep = true\n",
+            "custom.keep=true\ndependencies=['./gone', '../stay'] # discarded\nname='app'\nhydragen='=0.1.0'",
+            "name = \"app\"\nhydragen = \"=0.1.0\"\ndependencies = [\"../stay\"]\n\n[custom]\nkeep = true\n",
         ),
     ] {
         let root = tempfile::tempdir().unwrap();
@@ -447,7 +471,7 @@ fn own_invalid_question_definitions_are_preserved_without_advisory_audits() {
     write_json(
         root.path(),
         json!({
-            "name":"app","dependencies":["./missing"],
+            "hydragen":"=0.1.0", "name":"app","dependencies":["./missing"],
             "questions":{"invalid":{"type":"not-a-type"}}
         }),
     );
@@ -457,7 +481,7 @@ fn own_invalid_question_definitions_are_preserved_without_advisory_audits() {
     assert_eq!(
         serde_json::from_slice::<Value>(&fs::read(root.path().join("layer.json")).unwrap())
             .unwrap(),
-        json!({"name":"app","questions":{"invalid":{"type":"not-a-type"}}})
+        json!({"hydragen":"=0.1.0", "name":"app","questions":{"invalid":{"type":"not-a-type"}}})
     );
 }
 
@@ -466,23 +490,23 @@ fn selected_cleanup_limitations_and_invalid_survivors_roundtrip_in_every_format(
     for (format, text) in [
         (
             Format::Yaml,
-            "dependencies: ['./gone', 'bad']\nanswers: {'./gone': false, legacy: 7}\nquestions: {invalid: {type: not-a-type}}\n",
+            "hydragen: '=0.1.0'\ndependencies: ['./gone', 'bad']\nanswers: {'./gone': false, legacy: 7}\nquestions: {invalid: {type: not-a-type}}\n",
         ),
         (
             Format::Yml,
-            "dependencies: ['./gone', 'bad']\nanswers: {'./gone': false, legacy: 7}\nquestions: {invalid: {type: not-a-type}}\n",
+            "hydragen: '=0.1.0'\ndependencies: ['./gone', 'bad']\nanswers: {'./gone': false, legacy: 7}\nquestions: {invalid: {type: not-a-type}}\n",
         ),
         (
             Format::Toml,
-            "dependencies=['./gone','bad']\nanswers={'./gone'=false,legacy=7}\nquestions.invalid.type='not-a-type'\n",
+            "hydragen='=0.1.0'\ndependencies=['./gone','bad']\nanswers={'./gone'=false,legacy=7}\nquestions.invalid.type='not-a-type'\n",
         ),
         (
             Format::Json,
-            r#"{"dependencies":["./gone","bad"],"answers":{"./gone":false,"legacy":7},"questions":{"invalid":{"type":"not-a-type"}}}"#,
+            r#"{"hydragen":"=0.1.0","dependencies":["./gone","bad"],"answers":{"./gone":false,"legacy":7},"questions":{"invalid":{"type":"not-a-type"}}}"#,
         ),
         (
             Format::Jsonc,
-            r#"{"dependencies":["./gone","bad"],"answers":{"./gone":false,"legacy":7},"questions":{"invalid":{"type":"not-a-type"}},/* discard */}"#,
+            r#"{"hydragen":"=0.1.0","dependencies":["./gone","bad"],"answers":{"./gone":false,"legacy":7},"questions":{"invalid":{"type":"not-a-type"}},/* discard */}"#,
         ),
     ] {
         let root = tempfile::tempdir().unwrap();
@@ -514,6 +538,7 @@ fn selected_cleanup_limitations_and_invalid_survivors_roundtrip_in_every_format(
         assert_eq!(
             actual,
             json!({
+                "hydragen":"=0.1.0",
                 "dependencies":["bad"], "answers":{"./gone":false,"legacy":7},
                 "questions":{"invalid":{"type":"not-a-type"}}
             }),

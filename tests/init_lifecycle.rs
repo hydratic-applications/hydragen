@@ -190,6 +190,9 @@ fn convenience_initialization_defaults_to_yaml() {
     let directory = tempfile::tempdir().unwrap();
     let path = initialize(directory.path(), &metadata("example")).unwrap();
     assert_eq!(path.file_name().unwrap(), "layer.yaml");
-    assert_eq!(fs::read_to_string(path).unwrap(), "name: example\n");
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        "name: example\nhydragen: =0.1.0\n"
+    );
     assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
 }

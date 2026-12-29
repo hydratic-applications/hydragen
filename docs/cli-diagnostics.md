@@ -69,6 +69,22 @@ The rules below describe that implementation contract; its
 records runtime adoption and executed coverage. Existing native controls,
 statuses, operation policy and delivery guarantees remain unchanged.
 
+### Lists and layout
+
+Use a short inline inventory when it is part of a sentence or compact detail.
+Use vertical lists for independently scannable entries, counted groups, or
+per-item explanations; keep source-grouped failures as separate blocks.
+Do not flatten those groups or rely on terminal wrapping to give a long
+inventory useful structure.
+
+Application-owned inline lists use `a and b` and `a, b, and c`.
+Alternatives, such as possible values and spelling suggestions, use `a or b`
+and `a, b, or c`. Reuse `inline_list::Conjunction` for dynamic inventories,
+preserving quoting, escaping, order, and item emphasis. Keep syntax delimiters,
+priority chains, stored data, and opaque third-party text unchanged.
+See [CLI development guidance](../AGENTS.md#list-presentation) for the standing
+rule across commands and output types.
+
 ### Opening separation and syntax
 
 In an invocation with all three standard streams connected to terminals and CI
@@ -184,7 +200,7 @@ has no added opening gap. Wording, indentation and block order remain equivalent
 ```text
 ✕ Error: Invalid value 'yam' for '--format <FORMAT>'.
 
-  Possible values: yaml, yml, toml, json, jsonc
+  Possible values: yaml, yml, toml, json, or jsonc
 
   Tip: Did you mean 'yaml'?
 

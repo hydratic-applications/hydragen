@@ -247,6 +247,12 @@ design everything upfront.
      An explicit upgrade/version-change workflow is deferred; migration and
      compatibility handling remain open. See the
       [published-reference decision](changes/archive/2026-10-18-add-local-layer-dependencies/design.md#accept-exact-published-declarations-but-defer-published-addition).
+    - **Hydragen-version compatibility decision:** A layer's required
+      `hydragen` declaration describes supported CLI versions, with no
+     bypass and automatic init defaults. This is distinct from upgrading a
+     published layer dependency or migrating its contributions. See
+     [question 15](#15-layer-and-hydragen-version-compatibility) and the
+     [compatibility design](changes/establish-layer-compatibility/design.md).
 7. **Product boundaries and non-goals.** Which responsibilities should Hydragen
    explicitly leave to existing tools—for example package management, monorepo
    coordination, builds, or Git operations? These exclusions, called non-goals,
@@ -399,8 +405,10 @@ design everything upfront.
      The same stable summaries apply to email and URL candidates, using only
      structured sources that supplied the contact, not every source of the name.
      See the [contact presentation reconciliation](changes/archive/2026-11-30-extend-init-author-details/design.md#collect-only-unresolved-fields-using-the-selected-name-groups-records).
-   - **Initial add interaction decision:** Require source arguments and no guided
-     flow, in terminals and automation alike. Defer registry-backed search,
+    - **Historical initial add interaction decision:** Require source arguments
+      without a guided flow. The implemented direct-answer collection decision in
+      [question 14](#14-layer-questions-and-answers) adds eligible prompts for missing
+      answers while keeping source arguments explicit. Defer registry-backed search,
      autocomplete, existence checking, and available-version selection until
      registry support exists. See the
       [command boundary](changes/archive/2026-10-18-add-local-layer-dependencies/design.md#separate-adding-a-relationship-from-preparing-its-content).
@@ -529,6 +537,26 @@ design everything upfront.
       uses shared blue info styling for all no-change add results, while actual
       additions retain green success styling. Neutral feedback remains successful
       stdout output; plain text, grouping and operational behaviour are unchanged.
+      The **implemented answer-summary refinement** removes the separate counted
+      `Answers saved` block. Added results keep their dependency summary;
+      answer-only updates use one sentence naming only layers receiving new
+       answers, in request order, using “to” before the destination layer name.
+       Guided/unguided streams, persistence and
+      no-op/formatting distinctions remain unchanged.
+      See the [completion decision](changes/simplify-add-answer-summary/design.md#report-the-operations-result-not-a-second-answer-inventory)
+       and [answer-only decision](changes/simplify-add-answer-summary/design.md#make-answer-only-success-one-sentence-for-any-batch-size).
+      **Implemented list-presentation follow-up:** Choose
+      inline or vertical layout for readability before applying punctuation.
+      Short inline enumerations use `and` and an Oxford comma for three or more
+      items; alternatives retain `or`. Vertical result groups, source-grouped
+      failures, and native selector options remain vertical. Apply this as a
+      standing rule across current and future commands, superseding comma-only
+      answer and author/contact source summaries without changing their other
+      contracts. See the
+      [layout decision](changes/archive/2026-12-29-improve-cli-inline-lists/design.md#choose-the-layout-before-choosing-separators)
+      and [grammar decision](changes/archive/2026-12-29-improve-cli-inline-lists/design.md#use-english-conjunctions-and-oxford-commas).
+      The [verification record](changes/archive/2026-12-29-improve-cli-inline-lists/verification.md)
+      records the passing serial suite, terminal review, and lint/platform limits.
     - **Approved usage-error follow-up:** Root and subcommand parser failures use
       the shared compact red-cross error style in eligible terminals and meaningful
       plain output otherwise, under the existing colour controls. Explicit help
@@ -624,6 +652,8 @@ design everything upfront.
       [licensing decisions](changes/archive/2026-10-18-add-project-license/design.md#decisions).
       Broader license policy or enforcement for layer dependencies is not settled
       by this project-license choice.
+<a id="14-layer-questions-and-answers"></a>
+
 14. **Layer questions and answers.** What structure defines a layer's questions,
     and where and how does a consumer record its answers? When dependencies are
     applied, how are questions aggregated across direct and transitive dependencies,
@@ -694,3 +724,51 @@ design everything upfront.
       [answer-key design](changes/associate-answers-with-dependency-references/design.md)
       and [compatibility decision](changes/associate-answers-with-dependency-references/design.md#make-compatibility-explicit-rather-than-guessing-migration),
       with [verification evidence and limits](changes/associate-answers-with-dependency-references/verification.md).
+
+<a id="15-layer-and-hydragen-version-compatibility"></a>
+
+15. **Layer and Hydragen version compatibility.** How does a layer declare the
+    CLI versions it supports, and how does Hydragen preserve meaningful version
+    promises without obstructing initial development?
+    - **Implemented declaration:** Require `hydragen` on
+      every layer manifest; init generates it without another prompt or flag.
+      Development/prerelease builds default to an exact requirement; stable
+      builds default from the running release to the next major, exclusive.
+      Missing, invalid, or unmet requirements fail before questions or writes,
+      without force/ignore routes. Existing development layers need explicit
+      author review, not automatic repair. See the
+      [declaration and init decisions](changes/establish-layer-compatibility/design.md#require-one-support-declaration-rather-than-several-kinds-of-version)
+       and [enforcement decision](changes/establish-layer-compatibility/design.md#gate-interpretation-before-compiling-source-questions).
+       The user-selected key distinguishes supported CLI versions from
+       compatibility between layers; the former `compatibility` key is not an
+       alias. See the [naming decision](changes/establish-layer-compatibility/design.md#require-one-support-declaration-rather-than-several-kinds-of-version).
+    - **Agreed release policy:** Versions below final 1.0.0 carry no historical
+      preservation or migration obligation. Stable patch/minor releases preserve
+      supported contracts; reviewed breaking changes require a major. Build and
+      test the stable enforcement machinery now, activate preservation
+      automatically at 1.0, and establish the first nonempty stable baseline then.
+      See the [policy](changes/establish-layer-compatibility/design.md#separate-development-freedom-from-stable-promises)
+      and [harness design](changes/establish-layer-compatibility/design.md#build-the-stable-contract-harness-now-with-automatic-activation).
+    - **Implemented safeguards:** Use explicit exact/bounded comparison
+      syntax, early schema-backed checks, structured impact assessments, and
+      independently supplied committed historical expectations. Stable preservation
+      machinery and synthetic stable checks exist during development; publishing
+      integration remains separate. See the
+      [implementation design](changes/establish-layer-compatibility/design.md),
+      [versioning reference](../docs/versioning.md), and
+      [verification evidence](changes/establish-layer-compatibility/verification.md).
+
+16. **Release workflow and compatibility integration (pending).** How will
+    Hydragen build, tag, approve and publish releases, and establish authority,
+    distribution and retention for stable compatibility baselines?
+    - **Required future acceptance criterion:** Integrate the compatibility and
+      versioning evaluator into required checks and an appropriately restricted
+      publishing path. Supply independently trusted baseline context, establish
+      agreement between checked source, tag and artifact, and refuse publication
+      on failed or missing required evidence. Final readiness must test the
+      final-version artifact rather than bypass prerelease range checks.
+    - The current compatibility change supplies the evaluator and tests its stable
+      paths now. The publishing workflow is intentionally not selected or
+      implemented by that change. Do not mark this integration complete merely
+      because a local or PR check passes. See the
+      [future publishing handoff](changes/establish-layer-compatibility/design.md#provide-checks-now-and-an-explicit-future-publishing-handoff).

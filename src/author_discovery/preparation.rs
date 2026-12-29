@@ -284,6 +284,17 @@ impl Context {
             state.origin.clone(),
         ))
     }
+
+    #[cfg(all(test, unix))]
+    pub(super) fn completion_state_for_tests(&self) -> super::testing::CompletionState {
+        let state = self.lock();
+        super::testing::CompletionState {
+            completed_lanes: state.completed,
+            reserved_processes: state.processes,
+            closed: state.closed,
+            fatal: state.fatal.is_some(),
+        }
+    }
 }
 
 pub struct Preparation {
@@ -292,6 +303,10 @@ pub struct Preparation {
 
 impl Preparation {
     pub fn start(directory: &Path) -> io::Result<Self> {
+        Self::start_with_clock(directory, Arc::new(Instant::now))
+    }
+
+    pub(super) fn start_with_clock(directory: &Path, clock: Clock) -> io::Result<Self> {
         schema::ensure_ready().map_err(io::Error::other)?;
         let directory = directory.to_owned();
         let local: Lane = Box::new(move |context| {
@@ -301,7 +316,33 @@ impl Preparation {
             }
             Ok(())
         });
-        Self::start_lanes(Arc::new(Instant::now), [local, Box::new(github::collect)])
+        Self::start_lanes(clock, [local, Box::new(github::collect)])
+    }
+
+    #[cfg(all(test, unix))]
+    pub(super) fn ready_choices_for_tests(&self) -> io::Result<Vec<Choice>> {
+        let state = self.context.lock();
+        if let Some(error) = &state.fatal {
+            return Err(io::Error::other(error.clone()));
+        }
+        if state.closed {
+            return Err(io::Error::other("Author preparation is already closed"));
+        }
+        if state.completed != 2 {
+            return Err(io::Error::other("Author preparation is not ready"));
+        }
+        if state.processes != 0 {
+            return Err(io::Error::other("Author preparation still owns processes"));
+        }
+        let records = state.records.clone();
+        let origin = state.origin.clone();
+        drop(state);
+        Ok(contextual_choices(records, origin))
+    }
+
+    #[cfg(all(test, unix))]
+    pub(super) fn context_for_tests(&self) -> Context {
+        self.context.clone()
     }
 
     pub(super) fn start_lanes(clock: Clock, lanes: [Lane; 2]) -> io::Result<Self> {
@@ -392,6 +433,160 @@ mod tests {
             Arc::new(schema::validate_field),
         );
         (Preparation { context }, elapsed)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ready_inspection_rejects_pending_fatal_closed_and_busy_without_mutation() {
+        use crate::author_discovery::testing;
+
+        for case in ["pending", "fatal", "closed", "busy"] {
+            let (preparation, _) = controlled();
+            let context = &preparation.context;
+            context.publish("Operator", Source::AccountName).unwrap();
+            if case == "busy" {
+                assert!(context.reserve_process());
+            }
+            let fatal = schema::Error::Setup {
+                message: "injected readiness failure".into(),
+                detail: None,
+            };
+            if case != "pending" {
+                context.complete(if case == "fatal" {
+                    Err(fatal.clone())
+                } else {
+                    Ok(())
+                });
+                context.complete(Ok(()));
+            }
+            if case == "closed" {
+                context.close_for_tests();
+            }
+            let probe = testing::completion_probe(&preparation);
+            let before = probe.state();
+            let evidence = context.choices_for_tests();
+            let error = testing::ready_choices(&preparation).unwrap_err();
+            if case == "fatal" {
+                assert_eq!(
+                    error
+                        .get_ref()
+                        .and_then(|source| source.downcast_ref::<schema::Error>()),
+                    Some(&fatal)
+                );
+            } else {
+                assert_eq!(
+                    error.to_string(),
+                    match case {
+                        "pending" => "Author preparation is not ready",
+                        "closed" => "Author preparation is already closed",
+                        "busy" => "Author preparation still owns processes",
+                        _ => unreachable!(),
+                    }
+                );
+            }
+            assert_eq!(probe.state(), before, "{case}");
+            assert_eq!(context.choices_for_tests(), evidence, "{case}");
+            if case == "busy" {
+                assert_eq!(preparation.status(), Status::Ready);
+                context.release_process();
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ready_inspection_preserves_records_contacts_origin_and_the_actual_freeze() {
+        use crate::author_discovery::testing;
+
+        let (preparation, _) = controlled();
+        let context = &preparation.context;
+        context.publish("Operator", Source::AccountName).unwrap();
+        context
+            .publish_contacts(
+                "Team",
+                Source::GithubOrganization {
+                    host: "github.com".into(),
+                    login: "team".into(),
+                },
+                &[ContactInput {
+                    field: ContactField::Email,
+                    value: "team@example.invalid",
+                }],
+            )
+            .unwrap();
+        assert!(context.publish_origin(repository::Origin::for_tests("github.com", "team")));
+        context.complete(Ok(()));
+        context.complete(Ok(()));
+        let probe = testing::completion_probe(&preparation);
+        let before = probe.state();
+        let deadline = context.effective_deadline();
+        let first = testing::ready_choices(&preparation).unwrap();
+        assert_eq!(first[0].name, "Team");
+        assert!(first[0].eligible);
+        assert_eq!(first[0].summary, "GitHub organisation and GitHub remote");
+        assert_eq!(first[0].emails[0].value, "team@example.invalid");
+        assert_eq!(testing::ready_choices(&preparation).unwrap(), first);
+        assert_eq!(probe.state(), before);
+        assert_eq!(context.effective_deadline(), deadline);
+        assert!(context.lock().author_deadline.is_none());
+        assert!(
+            context
+                .publish("Still open", Source::AccountUsername)
+                .unwrap()
+        );
+        let latest = testing::ready_choices(&preparation).unwrap();
+        assert_eq!(latest.len(), first.len() + 1);
+        assert_eq!(preparation.close_and_snapshot().unwrap(), latest);
+        assert!(testing::ready_choices(&preparation).is_err());
+        assert!(probe.state().closed);
+        assert!(context.choices_for_tests().unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn completion_probe_survives_owner_drop_without_keeping_publication_open() {
+        use crate::author_discovery::testing;
+        use std::sync::mpsc;
+
+        let base = Instant::now();
+        let (started, source_started) = mpsc::channel();
+        let (release, source_release) = mpsc::channel();
+        let preparation = Preparation::start_lanes(
+            Arc::new(move || base),
+            [
+                Box::new(move |context| {
+                    assert!(context.reserve_process());
+                    started.send(()).unwrap();
+                    source_release.recv_timeout(Duration::from_secs(2)).unwrap();
+                    assert!(!context.publish("Late", Source::AccountName)?);
+                    context.release_process();
+                    Ok(())
+                }),
+                Box::new(|_| Ok(())),
+            ],
+        )
+        .unwrap();
+        let probe = testing::completion_probe(&preparation);
+        source_started.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(!probe.state().closed);
+        assert_eq!(probe.state().reserved_processes, 1);
+        drop(preparation);
+        assert!(probe.state().closed);
+        assert_eq!(probe.state().reserved_processes, 1);
+        release.send(()).unwrap();
+        let until = Instant::now() + Duration::from_secs(2);
+        while probe.state().completed_lanes != 2 && Instant::now() < until {
+            thread::yield_now();
+        }
+        assert_eq!(
+            probe.state(),
+            testing::CompletionState {
+                completed_lanes: 2,
+                reserved_processes: 0,
+                closed: true,
+                fatal: false,
+            }
+        );
     }
 
     #[test]

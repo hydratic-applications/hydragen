@@ -28,11 +28,11 @@ fn actual_question_and_schema_delivery_keeps_context_before_tips_and_related_row
             let rules = root.path().join("rules");
             fs::create_dir(&app).unwrap();
             fs::create_dir(&rules).unwrap();
-            let original = b"name: app\n";
+            let original = b"name: app\nhydragen: =0.1.0\n";
             fs::write(app.join("layer.yaml"), original).unwrap();
             fs::write(
                 rules.join("layer.json"),
-                json!({"name":"rules","questions":questions}).to_string(),
+                json!({"hydragen":"=0.1.0", "name":"rules","questions":questions}).to_string(),
             )
             .unwrap();
             let mut args = vec!["add", "../rules", "--non-interactive"];
@@ -94,7 +94,7 @@ fn label_like_hostile_source_data_stays_inert_and_ordinary_unicode_is_not_double
     let root = tempfile::tempdir().unwrap();
     let app = root.path().join("app");
     fs::create_dir(&app).unwrap();
-    let original = b"name: app\n";
+    let original = b"name: app\nhydragen: =0.1.0\n";
     fs::write(app.join("layer.yaml"), original).unwrap();
     let source = "../Tip: 配置\\literal\nCause:\x1b[2J\u{202e}";
     for width in [32, 80] {
@@ -122,16 +122,17 @@ fn label_like_hostile_source_data_stays_inert_and_ordinary_unicode_is_not_double
 }
 
 #[test]
-fn recorded_answer_result_heading_has_neutral_role_dim_count_and_normal_items() {
+fn added_dependency_with_recorded_answers_has_only_the_dependency_completion() {
     let root = tempfile::tempdir().unwrap();
     let app = root.path().join("app");
     let rules = root.path().join("rules");
     fs::create_dir(&app).unwrap();
     fs::create_dir(&rules).unwrap();
-    fs::write(app.join("layer.yaml"), "name: app\n").unwrap();
+    fs::write(app.join("layer.yaml"), "name: app\nhydragen: =0.1.0\n").unwrap();
     fs::write(
         rules.join("layer.json"),
-        json!({"name":"rules","questions":{"variant":{"type":"boolean"}}}).to_string(),
+        json!({"hydragen":"=0.1.0", "name":"rules","questions":{"variant":{"type":"boolean"}}})
+            .to_string(),
     )
     .unwrap();
     let output = run(
@@ -145,23 +146,14 @@ fn recorded_answer_result_heading_has_neutral_role_dim_count_and_normal_items() 
         Settings::default(),
     );
     assert_eq!(output.status.exit_code(), 0, "{}", output.plain());
-    let style = console::Style::new().force_styling(true);
+    assert_eq!(output.plain(), "\n✓ Added ../rules (rules) to app.\n");
+    assert!(!output.plain().contains("Answers saved"));
+    let style = console::Style::new().green().bold().force_styling(true);
     assert!(
-        output.raw.contains(&format!(
-            "{} {}",
-            diagnostic_style_support::authored_label("Answers saved"),
-            style.clone().dim().apply_to("(1)")
-        )),
+        output
+            .raw
+            .contains(&style.apply_to("../rules (rules)").to_string()),
         "{:?}",
         output.raw
-    );
-    let item = output
-        .raw
-        .lines()
-        .find(|line| console::strip_ansi_codes(line).trim() == "../rules (rules)")
-        .unwrap();
-    assert!(
-        !item.contains('\x1b'),
-        "result item acquired label style: {item:?}"
     );
 }

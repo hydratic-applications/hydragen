@@ -21,7 +21,11 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let app = root.path().join("app");
         fs::create_dir(&app).unwrap();
-        fs::write(app.join("layer.json"), r#"{"name":"app"}"#).unwrap();
+        fs::write(
+            app.join("layer.json"),
+            r#"{"name":"app","hydragen":"=0.1.0"}"#,
+        )
+        .unwrap();
         fs::set_permissions(app.join("layer.json"), fs::Permissions::from_mode(0o640)).unwrap();
         Self {
             root,
@@ -35,7 +39,7 @@ impl Fixture {
         fs::create_dir(&directory).unwrap();
         let path = directory.join("layer.json");
         let bytes = json!({
-            "name": name, "questions": questions,
+            "name": name, "hydragen":"=0.1.0", "questions": questions,
             // Direct collection must not traverse an unavailable transitive path.
             "dependencies": ["../not-a-transitive-questionnaire"]
         })
@@ -104,7 +108,7 @@ fn retained_dependency_identity_is_shared_by_intro_question_error_and_saved_resu
                 fs::create_dir(&source).unwrap();
                 let source_path = source.join("layer.json");
                 let source_bytes = json!({
-                    "name":"design-system",
+                    "hydragen":"=0.1.0", "name":"design-system",
                     "questions":{"mode":{"title":"Choose mode","type":"string","minLength":2}}
                 })
                 .to_string()
@@ -116,7 +120,8 @@ fn retained_dependency_identity_is_shared_by_intro_question_error_and_saved_resu
                 if existing {
                     fs::write(
                         fixture.path(),
-                        json!({"name":"app","dependencies":[retained]}).to_string(),
+                        json!({"hydragen":"=0.1.0", "name":"app","dependencies":[retained]})
+                            .to_string(),
                     )
                     .unwrap();
                 }
@@ -182,7 +187,7 @@ fn retained_dependency_identity_is_shared_by_intro_question_error_and_saved_resu
                 assert!(terminal.stdout.is_empty());
                 let stderr = plain(&terminal.stderr);
                 let result = if existing {
-                    format!("Saved answers for {dependency} in app.")
+                    format!("Saved answers for {dependency} to app.")
                 } else {
                     format!("Added {dependency} to app.")
                 };
@@ -399,7 +404,7 @@ fn eligible_terminal_answer_files_never_open_sessions_for_complete_or_rejected_i
         }),
     );
     let original =
-        br#"{"name":"app","dependencies":["../rules"],"answers":{"../rules":{"saved":false}}}"#;
+        br#"{"hydragen":"=0.1.0","name":"app","dependencies":["../rules"],"answers":{"../rules":{"saved":false}}}"#;
     let input = fixture.root.path().join("answers.json");
     for (label, contents, succeeds, cause) in [
         (
@@ -483,7 +488,7 @@ fn eligible_terminal_answer_files_never_open_sessions_for_complete_or_rejected_i
                 assert!(terminal.stderr.is_empty());
                 assert_eq!(
                     plain(&terminal.stdout),
-                    "\n✓ Saved answers for ../rules (rules) in app.\n"
+                    "\n✓ Saved answers for ../rules (rules) to app.\n"
                 );
                 assert_eq!(
                     fixture.stored()["answers"]["../rules"],
@@ -527,7 +532,7 @@ fn legacy_and_old_plus_new_keys_refuse_before_guided_opening_or_questions() {
                 "rules",
                 json!({"q":{"title":"Do not ask","type":"boolean"}}),
             );
-            let mut document = json!({"name":"app","dependencies":["../rules"],
+            let mut document = json!({"hydragen":"=0.1.0", "name":"app","dependencies":["../rules"],
                 "answers":{"rules":{"q":false}}});
             if both {
                 document["answers"]["../rules"] = json!({"q":true});
@@ -570,7 +575,7 @@ fn prompted_alias_readd_displays_and_persists_the_retained_reference_with_separa
             json!({"q/~":{"title":"Choose mode","type":"boolean"}}),
         );
         let retained = "../rules/./";
-        let document = json!({"name":"app","dependencies":[retained]});
+        let document = json!({"hydragen":"=0.1.0", "name":"app","dependencies":[retained]});
         let original = document.to_string().into_bytes();
         fs::write(fixture.path(), &original).unwrap();
         let before = fs::metadata(fixture.path()).unwrap();
@@ -739,7 +744,7 @@ fn native_controls_preserve_typed_values_retry_constraints_and_follow_frozen_req
     let stderr = plain(&terminal.stderr);
     assert!(!stderr.contains("Hydragen"));
     assert_eq!(
-        stderr.matches("Add ../b (b), ../a (a) to app").count(),
+        stderr.matches("Add ../b (b) and ../a (a) to app").count(),
         1,
         "{stderr}"
     );
@@ -1064,11 +1069,11 @@ fn guided_optional_skips_format_noncanonical_destination_then_repeat_without_wri
         );
         fs::write(
             fixture.path(),
-            "{ \"dependencies\": [\"../rules\"], \"name\": \"app\" }\r\n",
+            "{ \"dependencies\": [\"../rules\"], \"name\": \"app\", \"hydragen\": \"=0.1.0\" }\r\n",
         )
         .unwrap();
         let canonical =
-            b"{\n  \"name\": \"app\",\n  \"dependencies\": [\n    \"../rules\"\n  ]\n}\n";
+            b"{\n  \"name\": \"app\",\n  \"hydragen\": \"=0.1.0\",\n  \"dependencies\": [\n    \"../rules\"\n  ]\n}\n";
         for formatting in [true, false] {
             let original = fs::read(fixture.path()).unwrap();
             let before = fs::metadata(fixture.path()).unwrap();
@@ -1115,7 +1120,7 @@ fn guided_optional_skips_format_noncanonical_destination_then_repeat_without_wri
             assert_eq!(fs::read(fixture.path()).unwrap(), canonical);
             assert_eq!(
                 fixture.stored(),
-                json!({"name":"app","dependencies":["../rules"]}),
+                json!({"name":"app","hydragen":"=0.1.0","dependencies":["../rules"]}),
                 "Skipping must not persist an answer group or skip marker"
             );
             let after = fs::metadata(fixture.path()).unwrap();
@@ -1379,5 +1384,210 @@ fn actual_init_frames_retain_required_optional_skip_and_completion_parity() {
         } else {
             "init-cancel-styled"
         });
+    }
+}
+
+#[test]
+fn inline_grammar_and_vertical_groups_stay_distinct_at_review_widths() {
+    for columns in [40, 60, 80] {
+        for no_color in [false, true] {
+            for outcome in ["answers", "groups", "failures"] {
+                let mut fixture = Fixture::new();
+                let mut document = json!({"name":"app", "hydragen":"=0.1.0"});
+                for name in ["tooling", "rules", "ui"] {
+                    fixture.source(
+                        name,
+                        if outcome == "answers" {
+                            json!({"q":{"title":"Choose a value","enum":["yes"]}})
+                        } else {
+                            json!({})
+                        },
+                    );
+                }
+                if outcome == "answers" {
+                    document["dependencies"] = json!(["../tooling", "../rules", "../ui"]);
+                } else if outcome == "groups" {
+                    document["dependencies"] = json!(["../rules"]);
+                }
+                fs::write(fixture.path(), document.to_string()).unwrap();
+                let args = if outcome == "failures" {
+                    vec!["add", "../missing-one", "../missing-two"]
+                } else {
+                    vec!["add", "../tooling", "../rules", "../ui", "../tooling"]
+                };
+                let mut terminal = Session::spawn(
+                    &fixture.app,
+                    &args,
+                    Settings {
+                        columns: Some(columns),
+                        no_color,
+                        require_terminals: true,
+                        ..Default::default()
+                    },
+                );
+                if outcome == "answers" {
+                    let mut since = 0;
+                    for name in ["tooling", "rules", "ui"] {
+                        terminal.frame(since, "◆", &field(name, "q", Some("Choose a value")));
+                        since = terminal.send(b"\r");
+                    }
+                }
+                let status = terminal.finish();
+                assert_eq!(status.success(), outcome != "failures");
+                let stdout = plain(&terminal.stdout);
+                let stderr = plain(&terminal.stderr);
+                match outcome {
+                    "answers" => {
+                        assert!(stdout.is_empty());
+                        assert!(
+                            stderr.contains(
+                                "Add ../tooling (tooling), ../rules (rules), and ../ui (ui) to app"
+                            ),
+                            "{stderr}"
+                        );
+                        assert!(
+                            stderr.contains("Saved answers for ../tooling (tooling), ../rules (rules), and ../ui (ui) to app."),
+                            "{stderr}"
+                        );
+                        assert_eq!(
+                            fixture.stored()["answers"],
+                            json!({
+                                "../tooling":{"q":"yes"}, "../rules":{"q":"yes"}, "../ui":{"q":"yes"}
+                            })
+                        );
+                    }
+                    "groups" => {
+                        assert!(stderr.is_empty());
+                        assert!(
+                            stdout.contains("Added (2)\n  ../tooling (tooling)\n  ../ui (ui)"),
+                            "{stdout}"
+                        );
+                        assert!(
+                            stdout.contains("Already present (1)\n  ../rules (rules)"),
+                            "{stdout}"
+                        );
+                        assert!(!stdout.contains("tooling and ui"));
+                    }
+                    _ => {
+                        assert!(stdout.is_empty());
+                        assert!(
+                            stderr.contains("Dependency checks failed (2 errors)."),
+                            "{stderr}"
+                        );
+                        assert!(stderr.contains("../missing-one"), "{stderr}");
+                        assert!(stderr.contains("../missing-two"), "{stderr}");
+                        assert_eq!(
+                            stderr.matches("Could not resolve local directory").count(),
+                            2,
+                            "{stderr}"
+                        );
+                        assert!(
+                            stderr.find("../missing-one").unwrap()
+                                < stderr.find("../missing-two").unwrap()
+                        );
+                        assert_eq!(fixture.stored(), document);
+                    }
+                }
+                if no_color {
+                    assert_no_colour(&terminal.stderr);
+                    assert_no_colour(&terminal.stdout);
+                }
+                terminal.evidence(&format!("inline-list-{outcome}-{columns}-{no_color}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn guided_add_and_answer_only_completions_end_at_one_concise_outro() {
+    for narrow in [false, true] {
+        for no_color in [false, true] {
+            for kind in ["added", "answer-only", "batch-answer-only"] {
+                let mut fixture = Fixture::new();
+                let title = "Which button variant?";
+                let question = json!({
+                    "button_variant":{"title":title,"enum":["primary","secondary"]}
+                });
+                fixture.source("layer-a", question.clone());
+                let batch = kind == "batch-answer-only";
+                let mut document = json!({"name":"layer-b","hydragen":"=0.1.0"});
+                let mut args = vec!["add", "../layer-a"];
+                if kind != "added" {
+                    document["dependencies"] = json!(["../layer-a"]);
+                }
+                if batch {
+                    fixture.source("layer-c", question);
+                    document["dependencies"] = json!(["../layer-a", "../layer-c"]);
+                    args.extend(["../layer-c", "../layer-a/./"]);
+                }
+                fs::write(fixture.path(), document.to_string()).unwrap();
+                let original = fs::read(fixture.path()).unwrap();
+                let before = fs::metadata(fixture.path()).unwrap();
+                let mut terminal = Session::spawn(
+                    &fixture.app,
+                    &args,
+                    Settings {
+                        narrow,
+                        no_color,
+                        require_terminals: true,
+                        ..Default::default()
+                    },
+                );
+                terminal.frame(0, "◆", &field("layer-a", "button_variant", Some(title)));
+                fixture.unchanged(&original, &before);
+                let since = terminal.send(b"\r");
+                if batch {
+                    terminal.frame(since, "◆", &field("layer-c", "button_variant", Some(title)));
+                    fixture.unchanged(&original, &before);
+                    terminal.send(b"\r");
+                }
+                assert!(terminal.finish().success(), "{}", plain(&terminal.stderr));
+                assert!(terminal.stdout.is_empty());
+                let stderr = plain(&terminal.stderr);
+                let expected = match kind {
+                    "added" => "Added ../layer-a (layer-a) to layer-b.",
+                    "answer-only" => "Saved answers for ../layer-a (layer-a) to layer-b.",
+                    _ => {
+                        "Saved answers for ../layer-a (layer-a) and ../layer-c (layer-c) to layer-b."
+                    }
+                };
+                let (_, outro) = stderr.rsplit_once("\n└  ").expect("guided outro");
+                assert_eq!(
+                    outro.trim(),
+                    format!("{}{expected}", if no_color { "" } else { "✓ " }),
+                    "{stderr}"
+                );
+                assert_eq!(stderr.matches(expected).count(), 1, "{stderr}");
+                assert!(!stderr.contains("Answers saved"));
+                assert!(!stderr.contains("Already present"));
+                assert!(!stderr.contains("No changes needed"));
+                assert!(!outro.contains("primary"));
+                let stored = fixture.stored();
+                document["dependencies"] = if batch {
+                    json!(["../layer-a", "../layer-c"])
+                } else {
+                    json!(["../layer-a"])
+                };
+                document["answers"] = json!({"../layer-a":{"button_variant":"primary"}});
+                if batch {
+                    document["answers"]["../layer-c"] = json!({"button_variant":"primary"});
+                }
+                assert_eq!(stored, document);
+                assert_eq!(
+                    fs::metadata(fixture.path()).unwrap().permissions().mode(),
+                    before.permissions().mode()
+                );
+                fixture.sources_unchanged();
+                assert_eq!(fs::read_dir(&fixture.app).unwrap().count(), 1);
+                if no_color {
+                    assert_no_colour(&terminal.stderr);
+                }
+                terminal.evidence(&format!(
+                    "concise-{kind}-{}-{}",
+                    if narrow { 40 } else { 80 },
+                    if no_color { "plain" } else { "styled" }
+                ));
+            }
+        }
     }
 }

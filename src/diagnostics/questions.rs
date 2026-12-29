@@ -463,15 +463,15 @@ mod tests {
         std::fs::create_dir(&source).unwrap();
         std::fs::write(
             source.join("layer.json"),
-            r#"{"name":"rules","questions":{"q":{"type":"string"}}}"#,
+            r#"{"name":"rules","hydragen":"=0.1.0","questions":{"q":{"type":"string"}}}"#,
         )
         .unwrap();
         let stored = format!("./{source_name}");
         let alias = format!("{stored}/.");
         let document = if existing {
-            serde_json::json!({"name":"app","dependencies":[stored.clone()]})
+            serde_json::json!({"name":"app","hydragen":"=0.1.0","dependencies":[stored.clone()]})
         } else {
-            serde_json::json!({"name":"app"})
+            serde_json::json!({"name":"app","hydragen":"=0.1.0"})
         };
         let path = root.path().join("layer.json");
         let original = document.to_string();
@@ -581,12 +581,12 @@ mod tests {
         std::fs::create_dir(root.path().join("shared ui")).unwrap();
         std::fs::write(
             root.path().join("shared ui/layer.json"),
-            r#"{"name":"design-system"}"#,
+            r#"{"name":"design-system","hydragen":"=0.1.0"}"#,
         )
         .unwrap();
         std::fs::write(
             root.path().join("layer.json"),
-            r#"{"name":"app","dependencies":["./shared ui"]}"#,
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["./shared ui"]}"#,
         )
         .unwrap();
         let plan = prepare_add(root.path(), &["./shared ui/.".into()]).unwrap();

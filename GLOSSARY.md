@@ -13,8 +13,9 @@ other layers depend on them. Layers can form [dependency](#dependency) chains of
 any depth; there is no fixed maximum number of levels.
 
 Every layer has a [layer manifest](#layer-manifest) at its repository root,
-declaring its required name, optional author and description, and the other layers
-it depends on. Its filename is one of `layer.yaml`, `layer.yml`, `layer.toml`,
+declaring its required name and [compatibility](#layer-compatibility), optional
+author and description, and the other layers it depends on. Its filename
+is one of `layer.yaml`, `layer.yml`, `layer.toml`,
 `layer.json`, or `layer.jsonc`.
 
 ## Root layer
@@ -142,8 +143,9 @@ use the same format; the others use TOML, strict JSON, and JSON with comments
 (JSONC), respectively. New layer manifests default to `layer.yaml`. The
 [layer's](#layer) identifying name does not change the filename.
 
-It declares the [layer's](#layer) required name, optional author and description,
-and an optional ordered list of [dependency](#dependency) reference strings.
+It declares the [layer's](#layer) required name and
+[compatibility](#layer-compatibility), optional author and description, and an
+optional ordered list of [dependency](#dependency) reference strings.
 References identify [local dependencies](#local-dependency) by explicit path or
 [published dependencies](#published-dependency) by name and exact version.
 It can also declare the [layer's](#layer) own [questions](#layer-question) and
@@ -165,6 +167,20 @@ If multiple supported names are occupied, selection follows the fixed order
 `layer.yaml` > `layer.yml` > `layer.toml` > `layer.json` > `layer.jsonc`. Only the
 selected file supplies data; layer manifests are not merged, and a selected-file
 error does not cause fallback to another format.
+
+## Layer compatibility
+
+A [layer's](#layer) declared support for versions of the
+[Hydragen CLI](#hydragen-cli), expressed by the required `hydragen` string in
+its [layer manifest](#layer-manifest). It uses an exact `=VERSION` requirement or
+an inclusive-lower, exclusive-upper range `>=LOWER <UPPER`. Ranges exclude
+prereleases; exact matching follows SemVer precedence, ignoring build metadata.
+
+It is not the [layer's](#layer) own release version,
+[dependency](#dependency) version selection, or proof that [layers](#layer) compose
+correctly. Init generates a conservative declaration from the running
+[Hydragen CLI](#hydragen-cli) version;
+later compatible use does not revise it.
 
 ## Layer question
 

@@ -16,7 +16,7 @@ fn source(root: &Path) -> PathBuf {
     fs::create_dir(&path).unwrap();
     fs::write(
         path.join("layer.json"),
-        json!({"name":"@team/buttons","questions":{
+        json!({"hydragen":"=0.1.0", "name":"@team/buttons","questions":{
             "q/~":{"type":"object"},"optional":{"optional":true}
         }})
         .to_string(),
@@ -41,7 +41,7 @@ fn existing_alias_routes_use_retained_keys_and_keep_argument_attribution_in_ever
             let target = source(root.path());
             let app = root.path().join("app");
             fs::create_dir(&app).unwrap();
-            let mut document = json!({"name":"app","dependencies":[KEY],
+            let mut document = json!({"hydragen":"=0.1.0", "name":"app","dependencies":[KEY],
                 "answers":{KEY:{"stale":{"keep":false}}}});
             let path = app.join(format.filename());
             // TOML cannot represent null; use another arbitrary nested value there.
@@ -124,7 +124,7 @@ fn repeated_new_aliases_keep_first_spelling_and_strict_supplied_membership() {
     fs::create_dir(&app).unwrap();
     fs::write(
         app.join("layer.json"),
-        r#"{"name":"app","dependencies":["unrequested@1.0.0"]}"#,
+        r#"{"hydragen":"=0.1.0","name":"app","dependencies":["unrequested@1.0.0"]}"#,
     )
     .unwrap();
     let alias = target.to_str().unwrap().to_owned();
@@ -166,7 +166,7 @@ fn existing_alias_conflicts_use_escaped_retained_keys() {
     let path = app.join("layer.json");
     fs::write(
         &path,
-        json!({"name":"app","dependencies":[KEY],
+        json!({"hydragen":"=0.1.0", "name":"app","dependencies":[KEY],
         "answers":{KEY:{"q/~":value()}}})
         .to_string(),
     )
@@ -195,7 +195,7 @@ fn scoped_published_versionless_groups_survive_local_add_without_source_access_i
         let app = root.path().join("app");
         fs::create_dir(&app).unwrap();
         let published = "@scope/rules";
-        let document = json!({"name":"app","dependencies":["@scope/rules@2.0.0-beta.1+build.7"],
+        let document = json!({"hydragen":"=0.1.0", "name":"app","dependencies":["@scope/rules@2.0.0-beta.1+build.7"],
             "answers":{published:{"stale/id~":{"nested":{"../unassociated":false}}}}});
         let path = app.join(format.filename());
         fs::write(&path, encode_document(&document, format).unwrap()).unwrap();

@@ -1,0 +1,26 @@
+{
+  "id": "improve-cli-inline-lists",
+  "impact": "development",
+  "rationale": "Apply a standing English inline-list rule across the current 0.1.0 CLI: conjunctions and Oxford commas change human-readable wording in introductions, answer-only results, diagnostic inventories, and author/contact source summaries. Alternatives use or. Existing vertical layouts, input acceptance, persisted values, canonical formatting, write safety, stream selection, exit statuses, and outcome classification are unchanged. Exact-text consumers see intentional development wording changes; no migration, version bump, or support-policy change is introduced.",
+  "contracts": [
+    "Human-readable inline CLI enumerations and alternative-choice inventories",
+    "Author and contact source-family annotations retain grouping, attribution, order, and native vertical selectors",
+    "Vertical counted dependency outcomes and independent source-grouped errors remain unchanged",
+    "Unchanged CLI input, answer persistence, streams, exit statuses, formatting-only and canonical no-op behaviour"
+  ],
+  "evidence": [
+    "src/inline_list.rs: cardinalities_and_conjunctions_use_oxford_commas",
+    "src/inline_list.rs: rendered_items_are_unchanged_and_only_separators_are_styled",
+    "src/presentation.rs: add_introductions_use_verified_deduplicated_requests_not_paths_or_unrequested_layers",
+    "src/presentation.rs: answer_only_completion_names_only_receiving_layers_in_deduplicated_request_order",
+    "src/presentation.rs: answer_list_punctuation_has_status_colour_without_name_emphasis",
+    "src/presentation.rs: multiple_mixed_and_internal_empty_add_results_keep_wording_and_group_layout",
+    "src/diagnostics.rs: duplicate_filename_inventory_uses_oxford_comma_without_changing_priority_syntax",
+    "src/usage_errors.rs: inline_diagnostic_lists_distinguish_joint_requirements_and_alternatives",
+    "tests/add.rs: inline_answer_lists_use_conjunctions_and_oxford_commas_for_inline_and_file_input",
+    "tests/interactive_questions.rs: inline_grammar_and_vertical_groups_stay_distinct_at_review_widths",
+    "tests/interactive_init.rs: contextual_organisation_rows_and_contacts_stay_stable_at_review_widths",
+    "AGENTS.md: List presentation",
+    "docs/cli-diagnostics.md: Lists and layout"
+  ]
+}

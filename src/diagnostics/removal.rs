@@ -235,9 +235,8 @@ fn with_removal_action(mut model: Diagnostic, requests: &[String]) -> Diagnostic
     // punctuation and case are authored by its adapter, never parsed here.
     let mut action = Text::prose("Could not remove ");
     for (index, request) in requests.iter().enumerate() {
-        if index != 0 {
-            action = action.then_prose(", ");
-        }
+        action = action
+            .then_prose(hydragen::inline_list::Conjunction::And.separator(index, requests.len()));
         action = action
             .then_prose("'")
             .then_literal(display(request).to_string())
@@ -408,6 +407,9 @@ fn selection(problem: &RemovalFailure, context: &AddFailure, single: bool) -> Di
             model
         }
         RemovalError::UnavailableIdentity { cause } => {
+            let compatibility_failure = matches!(cause,
+                DependencyError::LayerManifest(source)
+                    if matches!(source.as_ref(), hydragen::LayerManifestError::Compatibility { .. }));
             let cause = super::add_verification::adapt(
                 cause,
                 &problem.origin,
@@ -422,10 +424,21 @@ fn selection(problem: &RemovalFailure, context: &AddFailure, single: bool) -> Di
                 model.details.source(origin_label(&problem.origin));
             }
             model.details.extend(cause.details);
-            model.correction = Some(copy_entry_tip(
+            let exact_recovery = copy_entry_tip(
                 context,
                 "Restore the reported source so its layer name can be read, or remove by copying an entry from ",
-            ));
+            );
+            model.correction = Some(if compatibility_failure {
+                match cause.correction {
+                    Some(correction) => correction.then_prose(" ").then(copy_entry_tip(
+                        context,
+                        "Alternatively, remove by copying an entry from ",
+                    )),
+                    None => exact_recovery,
+                }
+            } else {
+                exact_recovery
+            });
             model
         }
     }
@@ -447,11 +460,13 @@ mod tests {
             let nested = layer_root.join("nested");
             std::fs::create_dir(&nested).unwrap();
             let content = match format {
-                hydragen::LayerManifestFormat::Toml => "name = 'INVALID NAME'\n",
-                hydragen::LayerManifestFormat::Json | hydragen::LayerManifestFormat::Jsonc => {
-                    "{\"name\":\"INVALID NAME\"}\n"
+                hydragen::LayerManifestFormat::Toml => {
+                    "name = 'INVALID NAME'\nhydragen = '=0.1.0'\n"
                 }
-                _ => "name: INVALID NAME\n",
+                hydragen::LayerManifestFormat::Json | hydragen::LayerManifestFormat::Jsonc => {
+                    "{\"name\":\"INVALID NAME\",\"hydragen\":\"=0.1.0\"}\n"
+                }
+                _ => "name: INVALID NAME\nhydragen: '=0.1.0'\n",
             };
             std::fs::write(layer_root.join(format.filename()), content).unwrap();
             let failure =
@@ -533,6 +548,58 @@ mod tests {
     }
 
     #[test]
+    fn unavailable_compatibility_identity_retains_internal_recovery_and_exact_selection_alternative()
+     {
+        let error = failure(vec![RemovalFailure {
+            origin: SourceOrigin::Existing {
+                index: 0,
+                reference: "../shared layer".into(),
+            },
+            error: RemovalError::UnavailableIdentity {
+                cause: DependencyError::LayerManifest(std::sync::Arc::new(
+                    hydragen::LayerManifestError::Compatibility {
+                        path: "/work/shared layer/layer.yaml".into(),
+                        name: None,
+                        source: hydragen::compatibility::Error::Schema(schema::Error::Setup {
+                            message: "setup unavailable".into(),
+                            detail: None,
+                        }),
+                    },
+                )),
+            },
+        }]);
+        let model = diagnostic(&error);
+        let body = model.body();
+        assert!(body.starts_with("Could not remove 'requested': Cannot identify a direct dependency: Internal layer manifest schema error."));
+        assert!(body.contains("changing valid input will not resolve it"));
+        assert!(body.contains("Alternatively, remove by copying an entry from dependencies"));
+        assert!(!body.contains("Restore the reported source"));
+        assert!(!body.contains("invalid input"));
+        assert_eq!(body.matches("No files were changed.").count(), 1);
+    }
+
+    #[test]
+    fn removal_request_inventory_uses_authored_grammar_without_splitting_literals() {
+        let model = with_removal_action(
+            Diagnostic::new(Text::prose("The selected path cannot be read.")),
+            &["first layer".into(), "second\nlayer".into(), "third".into()],
+        );
+        assert_eq!(
+            model.summary.to_string(),
+            r"Could not remove 'first layer', 'second\nlayer', and 'third': The selected path cannot be read."
+        );
+        let output = model.render_at_width(
+            crate::presentation::Presentation {
+                decorated: false,
+                basic: false,
+            },
+            40,
+        );
+        assert!(output.contains("'first layer'"));
+        assert!(output.contains(r"'second\nlayer'"));
+    }
+
+    #[test]
     fn candidate_failure_is_task_first_and_keeps_preparation_state() {
         let error = failure(vec![RemovalFailure {
             origin: SourceOrigin::Current,
@@ -566,7 +633,7 @@ mod tests {
         let path = root.path().join("layer.json");
         std::fs::write(
             &path,
-            r#"{"name":"app","dependencies":["./absent",42],"answers":{"./absent":{"q":"private"}}}"#,
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["./absent",42],"answers":{"./absent":{"q":"private"}}}"#,
         )
         .unwrap();
         let plan = hydragen::removal::prepare_remove(root.path(), &["./absent".into()]).unwrap();
@@ -612,7 +679,7 @@ mod tests {
         declarations.push(serde_json::json!(false));
         std::fs::write(
             root.path().join("layer.json"),
-            serde_json::json!({"name":"app","dependencies":declarations,"answers":groups})
+            serde_json::json!({"name":"app","hydragen":"=0.1.0","dependencies":declarations,"answers":groups})
                 .to_string(),
         )
         .unwrap();

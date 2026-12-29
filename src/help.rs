@@ -34,10 +34,10 @@ const INIT: &[Block] = &[
     Example("hydragen init --format json"),
     Heading("Input:"),
     Prose(
-        "No input flags: guided prompts only when stdin, stdout and stderr are terminals and CI is disabled.",
+        "No input flags: guided prompts only when stdin, stdout, and stderr are terminals and CI is disabled.",
     ),
     Prose(
-        "Any input flag: flag-only input; no follow-up questions. Input flags are --name, --author, --author-email, --author-url, --description and --format.",
+        "Any input flag: flag-only input; no follow-up questions. Input flags are --name, --author, --author-email, --author-url, --description, and --format.",
     ),
     Prose(
         "Name uses a safe suggestion from the current directory name: HT001 becomes ht001, My_Project becomes my-project, and café becomes cafe. Guided input lets you edit it; flag-only input uses the same suggestion.",
@@ -46,7 +46,7 @@ const INIT: &[Block] = &[
         "Without a suggestion, guided input requires Name; flag-only input requires --name. Author and description are optional and omitted when not supplied.",
     ),
     Prose(
-        "Names use lowercase ASCII letters, digits, dots, underscores and hyphens, optionally as @scope/name (214 characters maximum). Unscoped names and scopes cannot start with a dot or underscore.",
+        "Names use lowercase ASCII letters, digits, dots, underscores, and hyphens, optionally as @scope/name (214 characters maximum). Unscoped names and scopes cannot start with a dot or underscore.",
     ),
     Prose(
         "Explicit names are validated unchanged, never rewritten. Suggestions do not rename directories.",
@@ -60,10 +60,10 @@ const INIT: &[Block] = &[
         "--author-email and --author-url require --author. Equal shorthand and flag contacts are accepted once; differing values are errors. Omitted contacts stay absent in flag-only input.",
     ),
     Prose(
-        "Guided Author offers project-declared authors first; other suggestions can come from Git, local accounts and optional GitHub lookups, with grouped source hints. Choose a name, Enter another author, or Skip. With no suggestions or after Enter another author, use an empty optional input; empty text and Skip omit author.",
+        "Guided Author offers project-declared authors first; other suggestions can come from Git, local accounts, and optional GitHub lookups, with grouped source hints. Choose a name, Enter another author, or Skip. With no suggestions or after Enter another author, use an empty optional input; empty text and Skip omit author.",
     ),
     Prose(
-        "Guided init asks unresolved Author email, then Author URL. Each offers associated suggestions, custom entry and Skip, or empty optional text when none exist. Custom authors have no inferred contacts; skipping Author skips both contacts. Shorthand bypasses only supplied contact steps.",
+        "Guided init asks unresolved Author email, then Author URL. Each offers associated suggestions, custom entry, and Skip, or empty optional text when none exist. Custom authors have no inferred contacts; skipping Author skips both contacts. Shorthand bypasses only supplied contact steps.",
     ),
     Prose(
         "Optional GitHub requests use only existing gh authentication, never login or extra permissions. Offline use and use without gh are supported. Flag-only input performs no author discovery.",
@@ -74,6 +74,10 @@ const INIT: &[Block] = &[
     Heading("Format:"),
     Prose(
         "Format defaults to yaml (layer.yaml). --format selects only the newly created layer manifest, not read-time priority.",
+    ),
+    Heading("Compatibility:"),
+    Prose(
+        "Init generates the 'hydragen' declaration of supported CLI versions from this executable's version, without another question or flag. See docs/layer-compatibility.md for deliberate support changes.",
     ),
 ];
 
@@ -89,7 +93,7 @@ const ADD: &[Block] = &[
     Example("hydragen add ../ui \\\n    --answers \\\n    '{\"../ui\":{\"variant\":\"primary\"}}'"),
     Heading("Sources:"),
     Prose(
-        "Supply explicit local paths: ./, ../ or absolute paths. Local references have no version and are stored unchanged.",
+        "Supply explicit local paths: ./, ../, or absolute paths. Local references have no version and are stored unchanged.",
     ),
     Prose(
         "Add searches upward for the nearest layer manifest, through the filesystem root without stopping at Git boundaries.",
@@ -105,10 +109,10 @@ const ADD: &[Block] = &[
         "Verifies the complete batch and existing direct dependencies before one update. Repeated sources are harmless.",
     ),
     Prose(
-        "Records dependencies and supplied answers together; does not copy files from added layers, fetch content, render files or change Git.",
+        "Records dependencies and supplied answers together; does not copy files from added layers, fetch content, render files, or change Git.",
     ),
     Prose(
-        "Reuses valid saved answers. Without --answers, missing answers use native guided prompts only when stdin, stdout and stderr are terminals, CI is disabled and --non-interactive is absent.",
+        "Reuses valid saved answers. Without --answers, missing answers use native guided prompts only when stdin, stdout, and stderr are terminals, CI is disabled, and --non-interactive is absent.",
     ),
     Prose(
         "Questions are required by default; source questions can declare optional: true. Required answers cannot be empty strings. Empty optional text or a native Skip choice omits that answer; unanswered optionals may be offered on explicit re-add.",
@@ -118,7 +122,7 @@ const ADD: &[Block] = &[
         "--answers VALUE accepts an inline strict-JSON object or a file containing the same map from answer keys for explicitly requested sources to question/value maps, without an answers wrapper.",
     ),
     Prose(
-        "Local keys use the exact stored dependency path. Re-adding by another path keeps the stored key; new aliases use the first supplied path. Published keys use versionless names. Prompts still show declared layer names.",
+        "Local keys use the exact stored dependency path. Re-adding by another path keeps the stored key; new aliases use the first supplied path. Published keys use versionless names. Prompts show retained references with declared local names.",
     ),
     Prose(
         "Saved groups must match dependency declarations. Convert legacy local-name keys manually in saved and supplied maps; add does not migrate or fall back to names.",
@@ -719,7 +723,7 @@ mod tests {
                 let (before_commands, _) = help.split_once("\nCommands:").unwrap();
                 assert!(prose(before_commands).ends_with(ROOT_HINT));
                 assert!(prose(&help).starts_with(
-                    "A development system for shared code, configuration and project files."
+                    "A development system for shared code, configuration, and project files."
                 ));
                 for child in root.get_subcommands() {
                     let help = render(child, variant).to_string();

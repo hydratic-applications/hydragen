@@ -224,7 +224,7 @@ fn parser_failures_across_root_init_and_add_retain_clap_context() {
 #[test]
 fn family_contract_accepts_approved_blocks_and_rejects_the_previous_mixed_templates() {
     let add = "Error: Add requires at least one source.\n\n  Usage: hydragen add [OPTIONS] <SOURCE>...\n  Example: hydragen add ../shared-config\n\n  For more information, try 'hydragen add --help'.\n";
-    let init = "Error: Invalid value 'yam' for '--format <FORMAT>'.\n\n  Possible values: yaml, yml, toml, json, jsonc\n\n  Tip: Did you mean 'yaml'?\n\n  Usage: hydragen init [OPTIONS]\n  Example: hydragen init --format yaml\n\n  For more information, try 'hydragen init --help'.\n";
+    let init = "Error: Invalid value 'yam' for '--format <FORMAT>'.\n\n  Possible values: yaml, yml, toml, json, or jsonc\n\n  Tip: Did you mean 'yaml'?\n\n  Usage: hydragen init [OPTIONS]\n  Example: hydragen init --format yaml\n\n  For more information, try 'hydragen init --help'.\n";
     assert_body(add, Some(Scope::Add));
     assert_body(init, Some(Scope::Init));
     for invalid in [
@@ -237,15 +237,15 @@ fn family_contract_accepts_approved_blocks_and_rejects_the_previous_mixed_templa
         init.replace("Tip:", "tip:"),
         init.replacen("Error: Invalid", "Error: invalid", 1),
         init.replace(
-            "  Possible values: yaml, yml, toml, json, jsonc\n\n  Tip: Did you mean 'yaml'?",
-            "  Tip: Did you mean 'yaml'?\n\n  Possible values: yaml, yml, toml, json, jsonc",
+            "  Possible values: yaml, yml, toml, json, or jsonc\n\n  Tip: Did you mean 'yaml'?",
+            "  Tip: Did you mean 'yaml'?\n\n  Possible values: yaml, yml, toml, json, or jsonc",
         ),
         init.replace(
-            "Possible values: yaml, yml, toml, json, jsonc",
+            "Possible values: yaml, yml, toml, json, or jsonc",
             "[possible values: yaml, yml, toml, json, jsonc]",
         ),
         init.replace(
-            "Possible values: yaml, yml, toml, json, jsonc",
+            "Possible values: yaml, yml, toml, json, or jsonc",
             "Possible values:",
         ),
         init.replace("'hydragen init --help'", "'hydragen --help'"),
@@ -350,7 +350,11 @@ fn command_words_and_option_separators_still_reach_unchanged_operational_values(
     for command_word in ["init", "add", "remove", "help"] {
         let target = app.join(command_word);
         fs::create_dir(&target).unwrap();
-        fs::write(target.join("layer.yaml"), format!("name: {command_word}\n")).unwrap();
+        fs::write(
+            target.join("layer.yaml"),
+            format!("name: {command_word}\nhydragen: =0.1.0\n"),
+        )
+        .unwrap();
     }
     let output = run(
         &app,
@@ -479,7 +483,7 @@ fn parsing_and_explicit_help_bypass_selected_and_dangling_symlinks() {
     let directory = root.path().join("app");
     fs::create_dir(&directory).unwrap();
     let target = root.path().join("target");
-    fs::write(&target, "name: target\n").unwrap();
+    fs::write(&target, "name: target\nhydragen: =0.1.0\n").unwrap();
     for filename in FILENAMES {
         symlink(
             if filename == "layer.yaml" {
@@ -631,11 +635,15 @@ fn valid_control_containing_path_passes_parser_and_is_stored_byte_for_byte() {
     let root = tempfile::tempdir().unwrap();
     let app = root.path().join("app");
     fs::create_dir(&app).unwrap();
-    fs::write(app.join("layer.json"), r#"{"name":"app"}"#).unwrap();
+    fs::write(
+        app.join("layer.json"),
+        r#"{"name":"app","hydragen":"=0.1.0"}"#,
+    )
+    .unwrap();
     let reference = "../配置\\literal\u{1b}[2J\r\n\t\u{85}\u{202e}\u{2028}";
     let target = app.join(reference);
     fs::create_dir(&target).unwrap();
-    fs::write(target.join("layer.yaml"), "name: rules\n").unwrap();
+    fs::write(target.join("layer.yaml"), "name: rules\nhydragen: =0.1.0\n").unwrap();
     let mut command = command(&app);
     command.args([OsStr::new("add"), OsStr::new(reference)]);
     let output = capture(command);

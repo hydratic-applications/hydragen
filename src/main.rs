@@ -27,7 +27,7 @@ use name_suggestion::NameSuggestion;
     color = clap::ColorChoice::Never,
     styles = clap::builder::Styles::plain(),
     max_term_width = 100,
-    about = "A development system for shared code, configuration and project files.",
+    about = "A development system for shared code, configuration, and project files.",
     disable_help_subcommand = true,
     help_template = help::usage_template(),
     before_help = help::ROOT_HINT,
@@ -344,7 +344,7 @@ fn run_in_with(
                 let author = prepare_author(
                     mode,
                     directory,
-                    hydragen::layer_manifest::schema::ensure_ready,
+                    hydragen::compatibility::ensure_ready,
                     start,
                 )?;
                 // Keep the theme through selection, writing, and the guided outro;
@@ -1375,7 +1375,7 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let path = root.path().join("layer.json");
             std::fs::write(&path,
-                r#"{"name":"app","dependencies":["./absent",false],"answers":{"./absent":{"secret":"private"}}}"#,
+                r#"{"name":"app","hydragen":"=0.1.0","dependencies":["./absent",false],"answers":{"./absent":{"secret":"private"}}}"#,
             ).unwrap();
             let plan =
                 hydragen::removal::prepare_remove(root.path(), &["./absent".into()]).unwrap();
@@ -1444,7 +1444,7 @@ mod tests {
         let path = root.path().join("layer.json");
         std::fs::write(
             &path,
-            r#"{"name":"app","dependencies":["./absent",false],"answers":{"./absent":{}}}"#,
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["./absent",false],"answers":{"./absent":{}}}"#,
         )
         .unwrap();
         let plan = hydragen::removal::prepare_remove(root.path(), &["./absent".into()]).unwrap();
@@ -1503,7 +1503,7 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let path = root.path().join("layer.yaml");
             std::fs::write(&path,
-                "name: app\ndependencies: [../absent]\nanswers:\n  ../absent:\n    obsolete: false\n"
+                "name: app\nhydragen: =0.1.0\ndependencies: [../absent]\nanswers:\n  ../absent:\n    obsolete: false\n"
             ).unwrap();
             let error = run_remove(
                 root.path(),
@@ -1527,7 +1527,10 @@ mod tests {
             assert!(message.contains("'layer.yaml' was already updated"));
             assert!(!message.contains("No files were changed"));
             assert!(!message.contains("cancel"));
-            assert_eq!(std::fs::read_to_string(path).unwrap(), "name: app\n");
+            assert_eq!(
+                std::fs::read_to_string(path).unwrap(),
+                "name: app\nhydragen: =0.1.0\n"
+            );
             assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
         }
     }
@@ -1537,7 +1540,11 @@ mod tests {
         for fail_prefix in [false, true] {
             let root = tempfile::tempdir().unwrap();
             let path = root.path().join("layer.yaml");
-            std::fs::write(&path, "name: app\ndependencies: [../absent]\n").unwrap();
+            std::fs::write(
+                &path,
+                "name: app\nhydragen: =0.1.0\ndependencies: [../absent]\n",
+            )
+            .unwrap();
             let invocation = presentation::InvocationOutput::new(true);
             let presentation = presentation::Presentation {
                 decorated: false,
@@ -1574,7 +1581,10 @@ mod tests {
                 fallback.is_empty(),
                 "later diagnostics must not repeat the gap"
             );
-            assert_eq!(std::fs::read_to_string(path).unwrap(), "name: app\n");
+            assert_eq!(
+                std::fs::read_to_string(path).unwrap(),
+                "name: app\nhydragen: =0.1.0\n"
+            );
         }
     }
 
@@ -1622,7 +1632,11 @@ mod tests {
         ] {
             let root = tempfile::tempdir().unwrap();
             // A failure exercises dispatch without writing completion to test stdout.
-            std::fs::write(root.path().join("layer.yaml"), "name: app\n").unwrap();
+            std::fs::write(
+                root.path().join("layer.yaml"),
+                "name: app\nhydragen: =0.1.0\n",
+            )
+            .unwrap();
             let cli = Cli::try_parse_from(arguments).unwrap();
             let error = run_in(
                 cli,
@@ -1652,7 +1666,7 @@ mod tests {
             assert_eq!(body.matches("No files were changed.").count(), 1);
             assert_eq!(
                 std::fs::read_to_string(root.path().join("layer.yaml")).unwrap(),
-                "name: app\n"
+                "name: app\nhydragen: =0.1.0\n"
             );
         }
     }
@@ -1666,12 +1680,18 @@ mod tests {
                 let dependency = root.path().join("rules");
                 std::fs::create_dir(&app).unwrap();
                 std::fs::create_dir(&dependency).unwrap();
-                std::fs::write(dependency.join("layer.yaml"), "name: rules\n").unwrap();
+                std::fs::write(
+                    dependency.join("layer.yaml"),
+                    "name: rules\nhydragen: '=0.1.0'\n",
+                )
+                .unwrap();
                 let path = app.join("layer.yaml");
                 let original = match kind {
-                    "noop" => "name: app\ndependencies:\n  - ../rules\n",
-                    "formatted" => "name: app\ndependencies: [../rules] # normalize\n",
-                    _ => "name: app\n",
+                    "noop" => "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../rules\n",
+                    "formatted" => {
+                        "name: app\nhydragen: '=0.1.0'\ndependencies: [../rules] # normalize\n"
+                    }
+                    _ => "name: app\nhydragen: '=0.1.0'\n",
                 };
                 std::fs::write(&path, original).unwrap();
                 let invocation = presentation::InvocationOutput::new(true);
@@ -1717,12 +1737,12 @@ mod tests {
                     assert_eq!(loaded.document["dependencies"][0], "../rules");
                     assert_eq!(
                         std::fs::read_to_string(&path).unwrap(),
-                        "name: app\ndependencies:\n  - ../rules\n"
+                        "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../rules\n"
                     );
                 }
                 assert_eq!(
                     std::fs::read_to_string(dependency.join("layer.yaml")).unwrap(),
-                    "name: rules\n"
+                    "name: rules\nhydragen: '=0.1.0'\n"
                 );
                 assert_eq!(std::fs::read_dir(&app).unwrap().count(), 1);
             }
@@ -1740,10 +1760,10 @@ mod tests {
                 std::fs::create_dir(&rules).unwrap();
                 std::fs::write(
                     rules.join("layer.json"),
-                    r#"{"name":"rules","questions":{"q":{"type":"boolean"}}}"#,
+                    r#"{"name":"rules","hydragen":"=0.1.0","questions":{"q":{"type":"boolean"}}}"#,
                 )
                 .unwrap();
-                let mut document = serde_json::json!({"name":"app"});
+                let mut document = serde_json::json!({"name":"app","hydragen":"=0.1.0"});
                 if kind != "combined" {
                     document["dependencies"] = serde_json::json!(["../rules"]);
                 }
@@ -1752,7 +1772,7 @@ mod tests {
                 }
                 let path = app.join("layer.json");
                 let original = if kind == "noop" {
-                    "{\n  \"name\": \"app\",\n  \"dependencies\": [\n    \"../rules\"\n  ],\n  \"answers\": {\n    \"../rules\": {\n      \"q\": false\n    }\n  }\n}\n".to_owned()
+                    "{\n  \"name\": \"app\",\n  \"hydragen\": \"=0.1.0\",\n  \"dependencies\": [\n    \"../rules\"\n  ],\n  \"answers\": {\n    \"../rules\": {\n      \"q\": false\n    }\n  }\n}\n".to_owned()
                 } else {
                     document.to_string()
                 };
@@ -1805,7 +1825,7 @@ mod tests {
                 );
                 assert_eq!(
                     std::fs::read_to_string(rules.join("layer.json")).unwrap(),
-                    r#"{"name":"rules","questions":{"q":{"type":"boolean"}}}"#
+                    r#"{"name":"rules","hydragen":"=0.1.0","questions":{"q":{"type":"boolean"}}}"#
                 );
                 assert_eq!(std::fs::read_dir(&app).unwrap().count(), 1);
             }
@@ -1820,10 +1840,14 @@ mod tests {
         let rules = root.path().join("rules");
         std::fs::create_dir(&app).unwrap();
         std::fs::create_dir(&rules).unwrap();
-        std::fs::write(app.join("layer.json"), r#"{"name":"app"}"#).unwrap();
+        std::fs::write(
+            app.join("layer.json"),
+            r#"{"name":"app","hydragen":"=0.1.0"}"#,
+        )
+        .unwrap();
         std::fs::write(
             rules.join("layer.json"),
-            r#"{"name":"rules","questions":{"q":{"type":"boolean"}}}"#,
+            r#"{"name":"rules","hydragen":"=0.1.0","questions":{"q":{"type":"boolean"}}}"#,
         )
         .unwrap();
         let plan = hydragen::dependencies::prepare_add(&app, &["../rules".into()]).unwrap();
@@ -1865,7 +1889,7 @@ mod tests {
                     }
                     assert_eq!(
                         std::fs::read_to_string(app.join("layer.json")).unwrap(),
-                        r#"{"name":"app"}"#
+                        r#"{"name":"app","hydragen":"=0.1.0"}"#
                     );
                     assert_eq!(std::fs::read_dir(&app).unwrap().count(), 1);
                 }
@@ -1917,7 +1941,7 @@ mod tests {
         }
         std::fs::write(
             app.join("layer.json"),
-            r#"{"name":"app","dependencies":["../rules"],"answers":{"../rules":{"q":false}}}"#,
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../rules"],"answers":{"../rules":{"q":false}}}"#,
         )
         .unwrap();
         let plan = hydragen::dependencies::prepare_add(&app, &["../rules".into()]).unwrap();
@@ -1936,12 +1960,12 @@ mod tests {
 
     #[test]
     fn guided_add_completion_uses_only_the_outro_and_preserves_returned_io_failures() {
-        let message = "Saved answers for rules in app.\n";
+        let message = "Saved answers for ../rules (rules) to app.\n";
         let mut stdout = Vec::new();
         let mut deliveries = 0;
         deliver_add_completion(message, true, &mut stdout, |actual| {
             deliveries += 1;
-            assert_eq!(actual, "Saved answers for rules in app.");
+            assert_eq!(actual, "Saved answers for ../rules (rules) to app.");
             Ok(())
         })
         .unwrap();
@@ -2027,7 +2051,7 @@ mod tests {
         let target = root.path().join("layer-b");
         std::fs::create_dir_all(&nested).unwrap();
         std::fs::create_dir(&target).unwrap();
-        std::fs::write(app.join("layer.yaml"), "name: app\n").unwrap();
+        std::fs::write(app.join("layer.yaml"), "name: app\nhydragen: '=0.1.0'\n").unwrap();
         let mut output = Vec::new();
         let error = run_add(
             &nested,
@@ -2069,7 +2093,7 @@ mod tests {
         assert!(output.is_empty());
         assert_eq!(
             std::fs::read_to_string(app.join("layer.yaml")).unwrap(),
-            "name: app\n"
+            "name: app\nhydragen: '=0.1.0'\n"
         );
         assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
     }
@@ -2094,7 +2118,7 @@ mod tests {
             }
             let prose = help.split_whitespace().collect::<Vec<_>>().join(" ");
             for phrase in [
-                "./, ../ or absolute paths",
+                "./, ../, or absolute paths",
                 "NOT the invocation directory",
                 "without stopping at Git boundaries",
                 "no version",
@@ -2199,15 +2223,15 @@ mod tests {
                             "Set the layer name",
                             "current directory name",
                             "Any input flag: flag-only input; no follow-up questions.",
-                            "Input flags are --name, --author, --author-email, --author-url, --description and --format.",
-                            "stdin, stdout and stderr are terminals and CI is disabled.",
+                            "Input flags are --name, --author, --author-email, --author-url, --description, and --format.",
+                            "stdin, stdout, and stderr are terminals and CI is disabled.",
                             "Author and description are optional and omitted when not supplied.",
-                            "Names use lowercase ASCII letters, digits, dots, underscores and hyphens, optionally as @scope/name (214 characters maximum).",
+                            "Names use lowercase ASCII letters, digits, dots, underscores, and hyphens, optionally as @scope/name (214 characters maximum).",
                             "Unscoped names and scopes cannot start with a dot or underscore.",
                             "Without a suggestion, guided input requires Name; flag-only input requires --name.",
                             "Explicit names are validated unchanged, never rewritten.",
                             "Suggestions do not rename directories.",
-                            "Guided Author offers project-declared authors first; other suggestions can come from Git, local accounts and optional GitHub lookups, with grouped source hints.",
+                            "Guided Author offers project-declared authors first; other suggestions can come from Git, local accounts, and optional GitHub lookups, with grouped source hints.",
                             "Choose a name, Enter another author, or Skip.",
                             "With no suggestions or after Enter another author, use an empty optional input; empty text and Skip omit author.",
                             "Optional GitHub requests use only existing gh authentication, never login or extra permissions.",
@@ -2222,6 +2246,8 @@ mod tests {
                             "Included contacts may become public when the layer manifest is shared, including locally private Git email.",
                             "Format defaults to yaml (layer.yaml).",
                             "--format selects only the newly created layer manifest, not read-time priority.",
+                            "Init generates the 'hydragen' declaration of supported CLI versions from this executable's version, without another question or flag.",
+                            "See docs/layer-compatibility.md for deliberate support changes.",
                             "--non-interactive always disables prompts.",
                         ] {
                             assert!(prose.contains(phrase), "{phrase}: {help}");

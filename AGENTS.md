@@ -156,6 +156,37 @@ progress with manageable scope: excessively small increments can slow progress a
 create review and testing fatigue, while oversized increments can become
 overwhelming.
 
+### Compatibility review
+
+Follow [the versioning policy](docs/versioning.md) for every implementation
+increment. Identify affected public contracts, the old and new consumer experience,
+impact, and concrete test/evidence references, including uncertainty. Relevant
+OpenSpec designs must include a `Compatibility Impact` section. Changes to
+implementation, maintained schemas, compatibility/check machinery, or support
+policy require a new schema-valid record under `changes/versioning/`; evidence
+references are data, not commands to execute. Pure documentation changes need no
+executable assessment unless they alter support policy.
+
+Pre-1.0 development has no historical preservation or migration obligation.
+Current correctness and safety still need tests. From final 1.0.0, patch/minor
+releases preserve supported contracts and breaking changes require a deliberate,
+reviewed major. Build and test stable safeguards during development; activation
+at 1.0 is automatic, not a future manual task.
+
+If impact is uncertain or a protected expectation fails, surface the conflict
+and stop for a decision. Do not unilaterally bump a major, weaken expectations,
+delete historical cases, or narrow compatibility declarations to hide a
+regression. Historical test corrections require explicit reviewed evidence and a
+baseline correction decision. Stable expectations come from independently
+supplied immutable committed bytes, not candidate edits or dirty baseline files;
+same-major baselines retain accumulated cases and their expectations.
+
+The evaluator and ordinary CI checks are not a publishing barrier. Future release
+automation must integrate required checks, trusted baseline context, exact
+source/tag/artifact identity, and a restricted publishing path that refuses missing
+or failed evidence. Keep that release-workflow obligation pending until the
+publishing integration itself is implemented and reviewed.
+
 ## Schemas and implementation assets
 
 ### Operation-specific validation policy
@@ -216,6 +247,41 @@ schema-backed API. Keep presentation and input interpretation
 native path interpretation, filesystem resolution, cross-layer relationship
 checks, repository-location checks, and safe file creation/replacement separate
 from content validity.
+
+Every layer manifest requires `hydragen`, using schema-owned exact/bounded
+syntax and shared version definitions. Interpret ordered bounds and SemVer
+precedence separately from lexical validity, with no second acceptance grammar
+or machine-integer component limit. Prepare bundled schema and build-version
+machinery before operational work. After decoding, check root/`hydragen` and
+running-version support before remaining content interpretation or source-question
+compilation. Content-only validation is not operational eligibility. Missing,
+invalid or unmet declarations fail without questions, staging, formatting, repair,
+fallback, warning-only continuation, or a force/ignore route.
+
+The former `compatibility` root key is not an alias or migration source. A valid
+former-key value cannot satisfy missing or invalid `hydragen`. With valid
+`hydragen`, preserve any `compatibility` extra and nested literal keys as
+uninterpreted data under the existing extra-field and canonical-formatting rules.
+
+Init generates `hydragen` from the executable: exact `=VERSION` for major-zero
+or prerelease builds; `>=MAJOR.MINOR.PATCH <NEXT_MAJOR.0.0` for final releases from
+1.0, without endpoint build metadata. Add no input flag, prompt, runtime-version
+override, or extra routine status. Keep `Metadata` as descriptive name/author/
+description input, not a caller-supplied compatibility default. Build a complete
+validated init document around it. A loaded layer manifest retains its actual
+declaration in both the complete document and explicit compatibility field;
+validation never fills it. Guarded init and verified add planning/execution own
+write-policy enforcement; raw `replacement::replace_layer_manifest` is only I/O
+for prepared bytes, whose caller owns those checks.
+
+Check every local layer within add's existing direct verification scope, including
+repeats and answer-only/formatting-only updates, without transitive traversal or
+published-source fetching. Later compatible use preserves declaration text
+unchanged. Broader support or a raised minimum is an intentional author edit with
+review/testing, not formatting. Report missing, malformed, empty/reversed, unmet,
+and internal setup failures distinctly through shared diagnostics; mismatch means
+no declared support, not proven malfunction. See
+[layer compatibility](docs/layer-compatibility.md) for recovery and old-binary limits.
 
 For source-defined layer questions, the maintained schema owns the question and
 answer containers, identifiers, alias structure, and question-root boolean
@@ -294,17 +360,18 @@ assets, require equality in tests, or use them as build or test inputs.
 ### Layer manifest field order
 
 Guide canonical output and maintained general-usage examples with the preferred
-order `$schema`, `name`, `author`, `description`, `dependencies`, `questions`,
-`answers`, skipping absent
-fields. Keep optional fields optional: init emits only name and supplied author
-and description, following that logical order within native syntax groups; it
-does not generate `$schema` or dependencies.
+order `$schema`, `name`, `author`, `description`, `hydragen`, `dependencies`,
+`questions`, `answers`, then lexical extras, skipping absent fields. Keep identifying
+metadata together before compatibility. Keep optional fields optional: init emits
+only name, generated compatibility, and supplied author and description, following
+that logical order within native syntax groups; it does not generate `$schema`,
+dependencies, questions, or answers.
 Init generates an object author with name, email, url in that order, omitting
 unsupplied contacts. TOML uses the native document pretty serializer: value
 assignments before child table sections at every object/table level. Preferred
 or lexical ordering applies within each group, not across native value/table
-boundaries. Object authors may use an author table; keep description and
-dependencies at the root rather than accidentally within that table.
+boundaries. Object authors may use an author table; keep description, `hydragen`,
+and dependencies at the root rather than accidentally within that table.
 Reading still accepts inline tables and dotted keys. Do not impose nested order
 as a validity rule.
 Accept any otherwise valid field order without ordering warnings or schema order
@@ -329,6 +396,30 @@ comments. Existing comments are accepted as input, not a reason to refuse an
 otherwise representable update.
 
 ## CLI development
+
+### List presentation
+
+Choose the layout before punctuation for every current and future command.
+Use inline lists for short, simple items in a sentence or compact annotation.
+Use newline/vertical lists when readers need to scan or compare individual items,
+see counted outcome groups, or read long entries or per-item explanations.
+Preserve native vertical selectors, help sections, counted dependency groups,
+and source-grouped failures. Natural terminal wrapping is not a substitute for
+deliberate vertical structure. No universal item-count cutoff is prescribed.
+
+For application-owned inline enumerations, use `a and b` for two items and
+`a, b, and c` for three or more (the Oxford comma). Alternatives use `or`:
+`a or b` or `a, b, or c`. Apply the same rule in sentences, labelled inventories,
+and parenthesised source annotations, in styled and plain output. Use the shared
+`inline_list::Conjunction` formatter for dynamic lists; select the conjunction
+from the message's meaning, never by parsing rendered English. Preserve item
+order, existing deduplication, quoting, escaping, and emphasis; conjunctions and
+commas are not part of name-only bold emphasis. One item stays unchanged and
+callers omit empty sections. Do not apply English joining to syntax, paths,
+priority chains, machine-oriented output, persisted data, or opaque third-party
+diagnostic text.
+
+### General CLI review
 
 Follow the [DX value](FOUNDATIONS.md#guiding-values): beauty, enjoyment,
 functionality, and ease of use are equally important CLI design goals. Review
@@ -400,8 +491,8 @@ operation sentence through native cliclack logging: init uses `Initialise a laye
 add uses `Add <requested dependency labels> to <destination name>` from the
 verified, deduplicated plan, in request order, never unrequested dependencies.
 Use the retained reference first, with the local declared name in parentheses,
-through the shared add/remove label composer. Batch labels are comma-separated.
-This describes intent, not completed work.
+through the shared add/remove label composer. Batch labels follow the shared
+inline-list grammar. This describes intent, not completed work.
 One-shot actions use compact feedback without an extra introduction; preserve
 explicit help/version. Keep terminal presentation outside
 the layer manifest and filesystem logic, and use supported cliclack theme hooks
@@ -608,8 +699,9 @@ Derive summaries from accepted typed sources, not
 English hint parsing: combine project files as `project metadata`, Git environment
 and configuration as `Git`, account and username fallbacks as `local account`, and
 keep `GitHub` profile and `GitHub organisation` evidence separate. Deduplicate
-display families in first-source order and join with comma-space, without a final
-`and`. Append `GitHub remote` after the corroborated Author group's existing
+display families in first-source order and join with the shared inline-list
+grammar, including `and` and the Oxford comma. Append `GitHub remote` after the
+corroborated Author group's existing
 families, with the normal Enterprise-host suffix; its internal hint identifies
 `origin`, never the raw remote URL, repository path, credentials or configuration
 path. This context marker supplies no contact and must never appear in email/URL
@@ -970,10 +1062,18 @@ Only byte-identical canonical all-repeat success reports no changes needed.
 Formatting-only updates use green success and explicitly report that the layer
 manifest was formatted, without claiming a new dependency or answer. Keep this
 typed actual outcome separate from semantic dependency/answer counts.
-Answer-only updates must report recorded answers, not a no-op. Guided completion uses the cliclack
-session on stderr without a duplicate stdout result. Keep per-group first-appearance
-order, shared plain/styled status rules, and stderr warnings/errors. Present
-failures through the diagnostic reference's direct-single or ordered-source-group
+When references are added, keep the dependency result without an additional
+answer-saving summary, even if answers are saved for an already-present
+dependency. Answer-only updates use
+`Saved answers for <dependency labels> to <destination>.`
+with only layers receiving new answers, once each in request order, joined with
+the shared inline-list grammar; omit reference outcome lists. Use green success
+and bold names where eligible. Never append a counted `Answers saved` block or
+list answer payloads.
+Apply this wording to guided and unguided execution alike. Guided completion uses
+the cliclack session on stderr without a duplicate stdout result. Keep per-group
+first-appearance order, shared plain/styled status rules, and stderr warnings/errors.
+Present failures through the diagnostic reference's direct-single or ordered-source-group
 structure, preserving actionable path context and deduplicated warnings before
 dependent failures.
 
@@ -1000,6 +1100,11 @@ UTF-8, decode/edit-resource, schema machinery and filesystem failures remain
 blocking. Missing/empty dependencies make explicit requests unknown. Preserve
 unrelated invalid metadata, questions and answer shapes unchanged,
 not fabricated valid metadata or a blanket refusal.
+The required `hydragen` declaration is an operational prerequisite, not unrelated
+metadata: check current-layer eligibility immediately after decoding, before
+interpreting dependencies or answer associations. Exact selection does not bypass
+this gate. Keep raw observation content-only and use the shared compatibility
+check rather than introducing another acceptance policy.
 
 Compare each unchanged argument with exact stored string entries first. Select
 all occurrences of an identical raw string, including an invalid reference
@@ -1017,8 +1122,10 @@ without warnings. Never inspect unselected sources solely for display.
 Only arguments without exact matches need declared-name lookup. Classify
 published names offline, and establish every direct local identity through shared
 guarded read-only decoding and a schema-valid name projection from an object root,
-resolving stored paths from the selected layer manifest's directory. Unrelated
-source structural/association findings do not invalidate that identity or
+resolving stored paths from the selected layer manifest's directory. Required
+source-name projection also needs that source's compatibility eligibility;
+optional display enrichment may silently omit an ineligible source's name.
+Unrelated source structural/association findings do not invalidate that identity or
 automatically trigger warnings. Do not add warning-only source reads. Even a
 published-name request is uncertain while any declaration is unclassified or
 local identity is unknown. Identical references form one group; distinct
@@ -1053,7 +1160,8 @@ Re-add cannot restore deleted answers; no backup fields or reset workflow are ad
 
 Reuse shared native canonical serialization, guarded decoding and the add/remove
 replacement lifecycle above. Construct the complete expected value from the
-immutable original and frozen deletion/retention plan. Recheck operation
+immutable original and frozen deletion/retention plan. Recheck original and
+candidate compatibility eligibility as well as operation
 prerequisites and authoritative classification/ownership facts, then prove exact
 decoded equality to that expected value, allowing only planned deletions and
 specified empty-container cleanup. Whole validity, finding counts or shifted location strings are not a

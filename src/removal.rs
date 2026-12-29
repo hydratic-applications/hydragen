@@ -263,6 +263,8 @@ fn is_setup(error: &DependencyError) -> bool {
         || matches!(error, DependencyError::LayerManifest(error)
         if matches!(error.as_ref(), LayerManifestError::Metadata {
             source: MetadataError::Schema(schema::Error::Setup { .. }), ..
+        } | LayerManifestError::Compatibility {
+            source: crate::compatibility::Error::Schema(schema::Error::Setup { .. }), ..
         }))
 }
 
@@ -296,6 +298,7 @@ impl IdentityCache {
             } else {
                 layer_manifest::observe(&discovery).map_err(Arc::new)?
             };
+            layer_manifest::check_observed_compatibility(&observed).map_err(Arc::new)?;
             projected_name(&observed).map_err(Arc::new)
         });
         result
@@ -381,6 +384,14 @@ fn prepare_with(
             error: RemovalError::Prerequisite(error),
         }],
     };
+    crate::compatibility::ensure_ready().map_err(|source| {
+        prerequisite(
+            None,
+            Vec::new(),
+            SourceOrigin::Current,
+            DependencyError::Schema(source),
+        )
+    })?;
     let discovery = dependencies::discover_current(invocation)
         .map_err(|error| prerequisite(None, Vec::new(), SourceOrigin::Current, error))?;
     let directory = discovery.directory.clone();
@@ -398,9 +409,11 @@ fn prepare_with(
         if metadata.file_type().is_symlink() {
             return Err(DependencyError::CurrentSymlink { path: path.clone() });
         }
-        schema::ensure_ready().map_err(DependencyError::Schema)?;
-        layer_manifest::observe(&discovery)
-            .map_err(|error| DependencyError::LayerManifest(Arc::new(error)))
+        let current = layer_manifest::observe(&discovery)
+            .map_err(|error| DependencyError::LayerManifest(Arc::new(error)))?;
+        layer_manifest::check_observed_compatibility(&current)
+            .map_err(|error| DependencyError::LayerManifest(Arc::new(error)))?;
+        Ok(current)
     })()
     .map_err(|error| {
         prerequisite(
@@ -742,6 +755,13 @@ fn plan_answers(
 pub(crate) fn expected_document(
     plan: &RemovePlan,
 ) -> Result<serde_json::Value, layer_manifest::edit::EditError> {
+    layer_manifest::check_observed_compatibility(&plan.current).map_err(|source| {
+        layer_manifest::edit::EditError::InvalidCandidate {
+            path: plan.current.path.clone(),
+            format: plan.current.format,
+            source,
+        }
+    })?;
     let refusal = || layer_manifest::edit::EditError::UnintendedChange {
         path: plan.current.path.clone(),
         format: plan.current.format,
@@ -905,6 +925,7 @@ mod tests {
             root.path().join("layer.json"),
             json!({
                 "name": "app",
+                "hydragen": "=0.1.0",
                 "dependencies": ["../missing", "./invalid", r"C:\foreign", "@team/ui@1.2.3"],
                 "answers": {"../missing": {"legacy": null}}
             })
@@ -939,10 +960,10 @@ mod tests {
         let source = root.path().join("source");
         fs::create_dir(&source).unwrap();
         let source_path = source.join("layer.json");
-        fs::write(&source_path, r#"{"name":"rules"}"#).unwrap();
+        fs::write(&source_path, r#"{"name":"rules","hydragen":"=0.1.0"}"#).unwrap();
         fs::write(
             root.path().join("layer.json"),
-            r#"{"name":"app","dependencies":["./source"]}"#,
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["./source"]}"#,
         )
         .unwrap();
         let mut cache = IdentityCache::default();
@@ -979,10 +1000,10 @@ mod tests {
         let source = root.path().join("source");
         fs::create_dir(&source).unwrap();
         let source_path = source.join("layer.json");
-        fs::write(&source_path, r#"{"name":"rules"}"#).unwrap();
+        fs::write(&source_path, r#"{"name":"rules","hydragen":"=0.1.0"}"#).unwrap();
         fs::write(
             root.path().join("layer.json"),
-            r#"{"name":"app","dependencies":["./source"]}"#,
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["./source"]}"#,
         )
         .unwrap();
         let mut plan = prepare_with(root.path(), &requests(&["./source"]), |_, _, _, _| {
@@ -1013,7 +1034,8 @@ mod tests {
         fs::write(
             root.path().join("layer.json"),
             json!({
-                "name": "app", "dependencies": ["./first", "./second", "pub@1.0.0"]
+                "name": "app", "hydragen": "=0.1.0",
+                "dependencies": ["./first", "./second", "pub@1.0.0"]
             })
             .to_string(),
         )
@@ -1051,7 +1073,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         fs::write(
             root.path().join("layer.json"),
-            r#"{"name":"app","dependencies":["./source"]}"#,
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["./source"]}"#,
         )
         .unwrap();
         let failure = prepare_with(root.path(), &requests(&["name"]), |_, _, _, _| {
@@ -1077,7 +1099,7 @@ mod tests {
     fn unrepresentable_candidate_is_refused_before_staging_or_replacement() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("layer.toml");
-        let original = "name = 'app'\ndependencies = ['./missing']\n";
+        let original = "name = 'app'\nhydragen = '=0.1.0'\ndependencies = ['./missing']\n";
         fs::write(&path, original).unwrap();
         let mut plan = prepare_remove(root.path(), &requests(&["./missing"])).unwrap();
         // Simulate an unrepresentable intended value at the preparation boundary.
@@ -1095,7 +1117,7 @@ mod tests {
         fs::write(
             root.path().join("layer.json"),
             json!({
-                "name":"app", "dependencies":["./a","./b"]
+                "name":"app", "hydragen":"=0.1.0", "dependencies":["./a","./b"]
             })
             .to_string(),
         )

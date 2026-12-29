@@ -150,8 +150,8 @@ are validated unchanged, not converted like directory-derived suggestions.
 Supply any of `--name`, `--author`, `--author-email`, `--author-url`,
 `--description`, or `--format` to run without questions. Omitted name uses the same
 transformed directory-name suggestion as guided setup; if none is available,
-supply a valid `--name`. Unsupplied metadata stays absent, and format defaults to
-YAML. This route performs no author or contact discovery. `--author` accepts a
+supply a valid `--name`. Unsupplied author and description stay absent, and format
+defaults to YAML. This route performs no author or contact discovery. `--author` accepts a
 name or npm shorthand; contact flags require `--author`. If a contact flag and
 shorthand supply the same field, their values must agree.
 
@@ -166,14 +166,21 @@ hydragen init --name shared-agent-rules \
   --description "Coding-agent instructions shared across our projects."
 ```
 
-This creates `layer.yaml`:
+With this checkout's development version (0.1.0), this creates `layer.yaml`:
 
 ```yaml
 name: shared-agent-rules
 author:
   name: Example team
 description: Coding-agent instructions shared across our projects.
+hydragen: =0.1.0
 ```
+
+Init generates `hydragen` automatically, with no extra prompt or flag:
+exact for 0.x or prerelease builds, or from the running final stable release to
+the next major, exclusive. This is a conservative support declaration, not a
+discovered oldest working version. See [layer compatibility](docs/layer-compatibility.md)
+for syntax and maintenance.
 
 To choose another format in a fresh directory, use `--format` with `yaml`, `yml`,
 `toml`, `json`, or `jsonc`. For example, `hydragen init --format toml` creates
@@ -205,11 +212,12 @@ directories, each already initialised as a layer. From `my-project`, run:
 hydragen add ../shared-agent-rules ../shared-config
 ```
 
-For a layer manifest initially containing only `name: my-project`, the resulting
-`layer.yaml` is:
+For a layer manifest initially containing `name: my-project` and
+`hydragen: =0.1.0`, the resulting `layer.yaml` is:
 
 ```yaml
 name: my-project
+hydragen: =0.1.0
 dependencies:
   - ../shared-agent-rules
   - ../shared-config
@@ -227,7 +235,8 @@ manifest's directory, not your current directory.** Running the example from
 `my-project/src` therefore still selects the two siblings of `my-project`.
 
 Before any update, add validates the current layer, all existing direct local
-dependencies, and the whole requested batch. Each target directory must have its
+dependencies, and the whole requested batch, including each layer's declared
+support for the running CLI. Each target directory must have its
 own valid layer manifest; its parents and dependency chain are not searched.
 Dependency names must be unique and cannot equal the current layer's name. Broken
 existing dependencies or any batch error prevent all additions.
@@ -244,10 +253,16 @@ their retained reference and local name, such as
 `Added`, `Already present`, saved-answer results and guided question context.
 An alias re-add shows the existing stored path, not the new argument spelling.
 `Already present` means declared
-before this invocation. Repeated sources with complete valid saved answers
-produce a no-change result when the file is already canonically formatted; saving
-missing answers for an existing dependency is a real update. Add always requires
-explicit source arguments and never uses the network or changes Git.
+before this invocation. Repeated sources with complete valid saved answers and
+an already-canonical layer manifest produce a no-change result without rewriting
+the file; saving missing answers for an existing dependency is a real update.
+When references are added, the dependency result is sufficient; it does not
+append a separate answer-saving summary. An answer-only update names only the
+dependencies receiving new values, for example
+`Saved answers for ../shared-buttons (shared-buttons) to my-project.`
+Inline labels use `and` and an Oxford comma; counted outcome groups remain
+vertical. Add always requires explicit source arguments and never uses the
+network or changes Git.
 
 ### Answer a dependency's questions
 
@@ -256,6 +271,7 @@ A source layer can declare supported choices in its layer manifest. For example,
 
 ```yaml
 name: shared-buttons
+hydragen: =0.1.0
 questions:
   button_variant:
     prompt: Which button variant should this project use?
@@ -269,11 +285,12 @@ It reuses valid saved answers and asks only about explicitly requested direct
 layers, not their dependencies. Questions with finite choices use a selector;
 simple types use text or confirmation, and complex values use strict JSON input.
 
-For a consumer initially containing only `name: my-project`, choosing `secondary`
-records both the reference and answer:
+For a consumer initially containing its name and `hydragen: =0.1.0`, choosing
+`secondary` records both the reference and answer:
 
 ```yaml
 name: my-project
+hydragen: =0.1.0
 dependencies:
   - ../shared-buttons
 answers:
@@ -383,7 +400,10 @@ is ambiguous, use exact stored references instead. Identical references form one
 selection; different references sharing a name remain ambiguous. Any unsafe or
 unknown selection rejects the whole batch without changing declarations, answers
 or formatting. Unrelated metadata or question problems do not block a safely
-proven removal. Success does not certify remaining configuration.
+proven removal. The current layer still needs a valid `hydragen` declaration
+supporting this CLI; removal never inserts or repairs it. Required source-name
+lookup also checks declared support, while an exact-reference removal does not
+depend on source eligibility. Success does not certify remaining configuration.
 Repeated selections within one invocation are removed once.
 
 Results identify the unchanged entry from `dependencies`, whichever selector
@@ -426,8 +446,8 @@ colour. `--non-interactive` disables questions, not otherwise eligible styling.
 
 ## The layer manifest
 
-The layer manifest lives at the layer's repository root. It requires a `name` and
-can include optional `author`, `description`, an ordered `dependencies` list,
+The layer manifest lives at the layer's repository root. It requires `name` and
+`hydragen`, and can include optional `author`, `description`, an ordered `dependencies` list,
 `questions` defining its own inputs, and `answers` grouped by declaration-derived
 answer key. Every saved group must match a direct dependency declaration, and
 declarations must derive unique keys; these checks need no source or network access.
@@ -435,10 +455,20 @@ An omitted or empty dependency list means the layer has no dependencies; omitted
 or empty question/answer maps define no questions or recorded answers.
 
 For easy scanning, the preferred field order is `$schema` (an optional editor or
-validator schema reference), `name`, `author`, `description`, `dependencies`,
-`questions`, then `answers`, skipping absent optional fields. This guides output
-and examples, not validity: any otherwise valid field order is accepted without
-ordering warnings.
+validator schema reference), `name`, `author`, `description`, `hydragen`,
+`dependencies`, `questions`, `answers`, then lexical extra keys, skipping absent
+fields. This guides canonical output and examples, not validity: any otherwise
+valid field order is accepted without ordering warnings. Successful writes format
+the whole destination; TOML's value/table grouping governs physical placement.
+
+`hydragen` declares supported **Hydragen CLI versions**, not the layer's own
+version or its dependency versions. Missing, invalid, or unmet declarations fail
+before questions or writes, without automatic repair or a force/ignore route.
+Use a declared supported CLI release, or review and test the layer before editing
+its requirement. Compatible CLI updates do not change the field automatically.
+Existing development layers need explicit author review; older binaries may ignore
+the field and cannot be retroactively protected. See
+[layer compatibility](docs/layer-compatibility.md) for the focused reference.
 
 **Layer names must be lowercase.** Use lowercase ASCII letters, digits, `.`, `_`,
 and `-`, optionally as `@scope/name`, with at most 214 characters in the complete
@@ -458,8 +488,7 @@ contacts and contacts supplied to init use offline syntax checks, not ownership
 or reachability checks. A URL must include a scheme, such as `https:` or `mailto:`.
 Description remains a non-blank string. Omit unsupplied author and description
 instead of empty strings or `null`; answer values follow their question schemas.
-Older Hydragen binaries that support only string authors cannot read the new
-object form.
+Older Hydragen binaries that support only string authors cannot read the object form.
 
 Supported formats are **YAML** (`layer.yaml` or `layer.yml`), **TOML**
 (`layer.toml`), **JSON** (`layer.json`), and **JSON with comments** (`layer.jsonc`).
@@ -493,7 +522,9 @@ it; a separate explicit upgrade/version-change workflow has not been chosen.
 
 There is no CLI read or validate command yet. For detailed content rules, see the
 [layer manifest schema](schemas/layer-manifest.schema.json) and
-[dependency declaration specification](openspec/specs/layer-manifest/spec.md).
+[compatibility specification](openspec/changes/establish-layer-compatibility/specs/layer-compatibility/spec.md);
+the [dependency declaration specification](openspec/specs/layer-manifest/spec.md)
+covers reference rules.
 
 ## Existing files and failures
 
@@ -566,6 +597,12 @@ cargo test --locked
 
 Product requirements and design decisions live in [OpenSpec](openspec/); those
 documents are not build or runtime inputs.
+
+Before final 1.0.0, Hydragen has no obligation to preserve or migrate historical
+development behaviour. From 1.0.0, stable patch/minor releases preserve supported
+contracts; deliberate breaking changes require a reviewed major. See
+[versioning and compatibility checks](docs/versioning.md) for contributor
+assessments, local checks, and the separately pending publishing integration.
 
 CI separates **Testing** from coverage. Testing reports **Run tests on stable
 Rust** and **Run tests on minimum supported Rust** independently on Linux, using

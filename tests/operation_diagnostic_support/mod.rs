@@ -325,12 +325,16 @@ impl Case {
                     case.facts.push("Initialisation creates a new layer manifest; it won’t overwrite an existing one.".into());
                 }
                 "toml-answer-representation" => {
-                    fs::write(case.app.join("layer.toml"), "name = 'app'\n").unwrap();
+                    fs::write(
+                        case.app.join("layer.toml"),
+                        "name = 'app'\nhydragen = \"=0.1.0\"\n",
+                    )
+                    .unwrap();
                     let rules = case.root.path().join("rules");
                     fs::create_dir(&rules).unwrap();
                     fs::write(
                         rules.join("layer.json"),
-                        r#"{"name":"rules","questions":{"q":true}}"#,
+                        r#"{"name":"rules","hydragen":"=0.1.0","questions":{"q":true}}"#,
                     )
                     .unwrap();
                     case.arguments =
@@ -359,7 +363,7 @@ impl Case {
                 #[cfg(unix)]
                 "init-open-permission" | "replacement-create-permission" => {
                     if label == "replacement-create-permission" {
-                        case.add_fixture("name: app\n");
+                        case.add_fixture("name: app\nhydragen: =0.1.0\n");
                         case.summary = format!(
                             "Could not create a sibling staging file at '{}'.",
                             case.layer_path(&case.app)
@@ -446,9 +450,9 @@ impl Case {
                     } else {
                         let noop = label == "add-noop-completion";
                         case.add_fixture(if noop {
-                            "name: app\ndependencies:\n  - ../rules\n"
+                            "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../rules\n"
                         } else {
-                            "name: app\n"
+                            "name: app\nhydragen: =0.1.0\n"
                         });
                         case.state = if noop { State::Noop } else { State::Updated };
                         case.summary = if noop {
@@ -478,7 +482,11 @@ impl Case {
     fn add_fixture(&mut self, source: &str) {
         fs::write(self.app.join("layer.yaml"), source).unwrap();
         fs::create_dir(self.root.path().join("rules")).unwrap();
-        fs::write(self.root.path().join("rules/layer.yaml"), "name: rules\n").unwrap();
+        fs::write(
+            self.root.path().join("rules/layer.yaml"),
+            "name: rules\nhydragen: =0.1.0\n",
+        )
+        .unwrap();
         self.arguments = strings(&["add", "../rules"]);
     }
 
@@ -536,7 +544,7 @@ impl Case {
             assert!(text.find("Warning:").unwrap() < error, "{text}");
             assert!(prose_support::contains(
                 text,
-                "layer.yaml, layer.yml, layer.toml, layer.json, layer.jsonc.",
+                "layer.yaml, layer.yml, layer.toml, layer.json, and layer.jsonc.",
                 &literals
             ));
             assert!(prose_support::contains(

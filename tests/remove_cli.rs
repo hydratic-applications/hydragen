@@ -75,12 +75,12 @@ fn all_five_formats_batch_cleanup_preserves_every_other_file_and_readd_has_no_ol
         fs::write(source.join("content.txt"), "shared content\n").unwrap();
         fs::write(
             source.join("layer.json"),
-            r#"{"name":"rules","questions":{"q":{"type":"string"}}}"#,
+            r#"{"hydragen":"=0.1.0","name":"rules","questions":{"q":{"type":"string"}}}"#,
         )
         .unwrap();
-        fs::write(other.join("layer.yaml"), "name: other\n").unwrap();
+        fs::write(other.join("layer.yaml"), "name: other\nhydragen: =0.1.0\n").unwrap();
         let document = json!({
-            "name":"app",
+            "hydragen":"=0.1.0", "name":"app",
             "author":{"name":"Team","extra":false},
             "dependencies":["../source","../other","@team/pub@1.2.3"],
             "answers":{"../source":{"q":"old","obsolete":{"nested":[false,0]}},
@@ -117,7 +117,7 @@ fn all_five_formats_batch_cleanup_preserves_every_other_file_and_readd_has_no_ol
                     r#"{"../source":{"q":"new"}}"#,
                 ],
             ),
-            "Added ../source (rules) to app.\n\nAnswers saved (1)\n  ../source (rules)\n",
+            "Added ../source (rules) to app.\n",
         );
         let readded = hydragen::discover(&app).unwrap().load().unwrap();
         assert_eq!(readded.document["answers"]["../source"], json!({"q":"new"}));
@@ -136,7 +136,7 @@ fn all_five_formats_batch_cleanup_preserves_every_other_file_and_readd_has_no_ol
 fn mixed_unknown_batch_and_repeated_later_removal_leave_original_bytes_unformatted() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("layer.yaml");
-    let original = "# preserve on failure\nname: app\ndependencies: [rules@1.0.0, other@2.0.0]\n";
+    let original = "# preserve on failure\nhydragen: =0.1.0\nname: app\ndependencies: [rules@1.0.0, other@2.0.0]\n";
     fs::write(&path, original).unwrap();
     let output = run(root.path(), &["remove", "rules", "unknown", "other@3.0.0"]);
     assert_eq!(output.status.code(), Some(1));
@@ -171,7 +171,7 @@ fn exact_selection_ignores_missing_sources_and_escapes_hostile_reference_feedbac
     let path = root.path().join("layer.json");
     fs::write(
         &path,
-        json!({"name":"app","dependencies":[hostile,"../absent"],
+        json!({"hydragen":"=0.1.0", "name":"app","dependencies":[hostile,"../absent"],
         "answers":{hostile:{"obsolete":null}}})
         .to_string(),
     )
@@ -184,7 +184,7 @@ fn exact_selection_ignores_missing_sources_and_escapes_hostile_reference_feedbac
     let saved = hydragen::discover(root.path()).unwrap().load().unwrap();
     assert_eq!(
         saved.document,
-        json!({"name":"app","dependencies":["../absent"]})
+        json!({"hydragen":"=0.1.0", "name":"app","dependencies":["../absent"]})
     );
     success(
         &run(root.path(), &["remove", "../absent"]),
@@ -207,7 +207,8 @@ fn unavailable_name_lookup_reports_actual_causes_and_exact_recovery_not_add_advi
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("layer.json");
     let original =
-        json!({"name":"app","dependencies":["./absent","./file","pub@1.0.0"]}).to_string();
+        json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./absent","./file","pub@1.0.0"]})
+            .to_string();
     fs::write(&path, &original).unwrap();
     fs::write(root.path().join("file"), "not a directory").unwrap();
     let output = run(root.path(), &["remove", "pub"]);
@@ -247,11 +248,15 @@ fn observed_duplicate_warnings_precede_errors_once_per_directory() {
     fs::create_dir(root.path().join("source")).unwrap();
     fs::write(
         root.path().join("layer.yaml"),
-        "name: app\ndependencies: [./source, ./source/.]\n",
+        "name: app\nhydragen: =0.1.0\ndependencies: [./source, ./source/.]\n",
     )
     .unwrap();
     fs::write(root.path().join("layer.json"), "{}").unwrap();
-    fs::write(root.path().join("source/layer.yaml"), "name: shared\n").unwrap();
+    fs::write(
+        root.path().join("source/layer.yaml"),
+        "name: shared\nhydragen: =0.1.0\n",
+    )
+    .unwrap();
     fs::write(root.path().join("source/layer.json"), "{}").unwrap();
     let output = run(root.path(), &["remove", "shared"]);
     let error = text(&output.stderr);

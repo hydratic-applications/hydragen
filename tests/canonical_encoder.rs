@@ -21,14 +21,14 @@ fn encode(document: &Value, format: F) -> String {
 #[test]
 fn yaml_layer_answers_use_visibly_nested_native_blocks() {
     let document = json!({
-        "name":"app",
+        "hydragen":"=0.1.0", "name":"app",
         "dependencies":["../layer-a"],
         "answers":{"../layer-a":{"button_variant":"primary"}}
     });
     for format in [F::Yaml, F::Yml] {
         assert_eq!(
             encode(&document, format),
-            "name: app\ndependencies:\n  - ../layer-a\nanswers:\n  ../layer-a:\n    button_variant: primary\n"
+            "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../layer-a\nanswers:\n  ../layer-a:\n    button_variant: primary\n"
         );
     }
 }
@@ -36,7 +36,7 @@ fn yaml_layer_answers_use_visibly_nested_native_blocks() {
 #[test]
 fn root_author_order_is_special_but_nested_author_named_objects_are_lexical() {
     let document = json!({
-        "name":"app",
+        "hydragen":"=0.1.0", "name":"app",
         "author":{
             "name":"Alex", "email":"a@example.invalid", "url":"urn:example:author",
             "zeta":false, "alpha":0
@@ -45,15 +45,15 @@ fn root_author_order_is_special_but_nested_author_named_objects_are_lexical() {
     });
     assert_eq!(
         encode(&document, F::Json),
-        "{\n  \"name\": \"app\",\n  \"author\": {\n    \"name\": \"Alex\",\n    \"email\": \"a@example.invalid\",\n    \"url\": \"urn:example:author\",\n    \"alpha\": 0,\n    \"zeta\": false\n  },\n  \"extra\": {\n    \"a\": 2,\n    \"author\": {\n      \"email\": false,\n      \"name\": true,\n      \"url\": 0\n    },\n    \"z\": 1\n  }\n}\n"
+        "{\n  \"name\": \"app\",\n  \"author\": {\n    \"name\": \"Alex\",\n    \"email\": \"a@example.invalid\",\n    \"url\": \"urn:example:author\",\n    \"alpha\": 0,\n    \"zeta\": false\n  },\n  \"hydragen\": \"=0.1.0\",\n  \"extra\": {\n    \"a\": 2,\n    \"author\": {\n      \"email\": false,\n      \"name\": true,\n      \"url\": 0\n    },\n    \"z\": 1\n  }\n}\n"
     );
     assert_eq!(
         encode(&document, F::Yaml),
-        "name: app\nauthor:\n  name: Alex\n  email: a@example.invalid\n  url: urn:example:author\n  alpha: 0\n  zeta: false\nextra:\n  a: 2\n  author:\n    email: false\n    name: true\n    url: 0\n  z: 1\n"
+        "name: app\nauthor:\n  name: Alex\n  email: a@example.invalid\n  url: urn:example:author\n  alpha: 0\n  zeta: false\nhydragen: =0.1.0\nextra:\n  a: 2\n  author:\n    email: false\n    name: true\n    url: 0\n  z: 1\n"
     );
     assert_eq!(
         encode(&document, F::Toml),
-        "name = \"app\"\n\n[author]\nname = \"Alex\"\nemail = \"a@example.invalid\"\nurl = \"urn:example:author\"\nalpha = 0\nzeta = false\n\n[extra]\na = 2\nz = 1\n\n[extra.author]\nemail = false\nname = true\nurl = 0\n"
+        "name = \"app\"\nhydragen = \"=0.1.0\"\n\n[author]\nname = \"Alex\"\nemail = \"a@example.invalid\"\nurl = \"urn:example:author\"\nalpha = 0\nzeta = false\n\n[extra]\na = 2\nz = 1\n\n[extra.author]\nemail = false\nname = true\nurl = 0\n"
     );
 }
 
@@ -61,6 +61,7 @@ fn root_author_order_is_special_but_nested_author_named_objects_are_lexical() {
 fn source_schema_aliases_literal_keys_and_array_order_are_data_not_normalization_targets() {
     let document = json!({
         "$schema":"https://example.invalid/no-fetch",
+        "hydragen":"=0.1.0",
         "name":"app",
         "dependencies":["source@1.0.0"],
         "questions":{
@@ -97,7 +98,7 @@ fn native_scalar_escaping_preserves_falsy_empty_multiline_special_keys_and_contr
     values[controls] = json!("control key");
     for format in [F::Yaml, F::Yml, F::Json, F::Jsonc] {
         encode(
-            &json!({"name":"app","dependencies":["source@1.0.0"],"answers":{"source":{"value":values}}}),
+            &json!({"hydragen":"=0.1.0", "name":"app","dependencies":["source@1.0.0"],"answers":{"source":{"value":values}}}),
             format,
         );
     }
@@ -106,14 +107,14 @@ fn native_scalar_escaping_preserves_falsy_empty_multiline_special_keys_and_contr
 #[test]
 fn toml_native_tables_keep_description_dependencies_and_extra_scalars_at_root() {
     let document = json!({
-        "name":"app", "author":{"url":"urn:example:author","name":"Alex","email":"a@example.invalid"},
+        "hydragen":"=0.1.0", "name":"app", "author":{"url":"urn:example:author","name":"Alex","email":"a@example.invalid"},
         "description":"root description", "dependencies":["../z","../a"],
         "questions":{}, "answers":{"../z":{"empty":{},"mixed":[false,1,"",{},[1.5,true]]}},
         "extra":true, "items":[{"nested":{}},{"nested":{"flag":false}}]
     });
     let text = encode(&document, F::Toml);
     assert!(text.starts_with(
-        "name = \"app\"\ndescription = \"root description\"\ndependencies = [\n    \"../z\",\n    \"../a\",\n]\nextra = true\n\n[author]\nname = \"Alex\"\nemail = \"a@example.invalid\"\nurl = \"urn:example:author\"\n"
+        "name = \"app\"\ndescription = \"root description\"\nhydragen = \"=0.1.0\"\ndependencies = [\n    \"../z\",\n    \"../a\",\n]\nextra = true\n\n[author]\nname = \"Alex\"\nemail = \"a@example.invalid\"\nurl = \"urn:example:author\"\n"
     ), "{text}");
     assert!(text.contains("[questions]\n"));
     assert!(text.contains("[answers.\"../z\".empty]\n"));
@@ -134,7 +135,7 @@ fn toml_standard_pretty_handles_empty_singleton_mixed_nested_and_object_arrays()
         json!({"multiline":"a\nb\n","control":"a\0\u{85}\u{2028}b","crlf":"a\r\nb"}),
     ] {
         encode(
-            &json!({"name":"app","dependencies":["source@1.0.0"],"answers":{"source":{"value":value}}}),
+            &json!({"hydragen":"=0.1.0", "name":"app","dependencies":["source@1.0.0"],"answers":{"source":{"value":value}}}),
             F::Toml,
         );
     }
@@ -158,7 +159,10 @@ fn numeric_boundaries_preserve_exact_json_number_representations() {
     }
     for format in F::ALL {
         for number in &numbers {
-            let text = encode(&json!({"name":"app","extra":number}), format);
+            let text = encode(
+                &json!({"hydragen":"=0.1.0", "name":"app","extra":number}),
+                format,
+            );
             let decoded = parse_source(Path::new(format.filename()), format, text).unwrap();
             assert_eq!(&decoded.document["extra"], number, "{format}: {number}");
             // Number equality alone does not distinguish the sign of zero.
@@ -173,10 +177,16 @@ fn numeric_boundaries_preserve_exact_json_number_representations() {
         }
     }
     for format in [F::Yaml, F::Yml, F::Json, F::Jsonc] {
-        encode(&json!({"name":"app","extra":u64::MAX}), format);
+        encode(
+            &json!({"hydragen":"=0.1.0", "name":"app","extra":u64::MAX}),
+            format,
+        );
     }
     assert!(matches!(
-        encode_document(&json!({"name":"app","extra":u64::MAX}), F::Toml),
+        encode_document(
+            &json!({"hydragen":"=0.1.0", "name":"app","extra":u64::MAX}),
+            F::Toml
+        ),
         Err(EncodeError::Serialization {
             format: F::Toml,
             ..
@@ -188,7 +198,10 @@ fn numeric_boundaries_preserve_exact_json_number_representations() {
 fn unsupported_toml_values_fail_without_coercion_or_partial_candidates() {
     for value in [Value::Null, json!({"nested":[null]}), json!(u64::MAX)] {
         assert!(matches!(
-            encode_document(&json!({"name":"app","extra":value}), F::Toml),
+            encode_document(
+                &json!({"hydragen":"=0.1.0", "name":"app","extra":value}),
+                F::Toml
+            ),
             Err(EncodeError::Serialization {
                 format: F::Toml,
                 ..
@@ -200,10 +213,10 @@ fn unsupported_toml_values_fail_without_coercion_or_partial_candidates() {
 #[test]
 fn complete_validation_precedes_serialization_and_compiles_authored_questions() {
     for document in [
-        json!({"name":"Invalid-Name","extra":null}),
-        json!({"name":"app","dependencies":["bare-name"]}),
-        json!({"name":"app","author":{"name":"Alex","email":"invalid"}}),
-        json!({"name":"app","questions":{"q":{"type":"not-a-json-schema-type"}}}),
+        json!({"hydragen":"=0.1.0", "name":"Invalid-Name","extra":null}),
+        json!({"hydragen":"=0.1.0", "name":"app","dependencies":["bare-name"]}),
+        json!({"hydragen":"=0.1.0", "name":"app","author":{"name":"Alex","email":"invalid"}}),
+        json!({"hydragen":"=0.1.0", "name":"app","questions":{"q":{"type":"not-a-json-schema-type"}}}),
     ] {
         for format in F::ALL {
             assert!(matches!(

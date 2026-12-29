@@ -2,7 +2,7 @@
 
 pub const URL: &str = "https://github.com/hydratic-applications/hydragen#readme";
 pub const INTRODUCTION: &str =
-    "A development system for shared code, configuration and project files.";
+    "A development system for shared code, configuration, and project files.";
 pub const HINT: &str = "Run hydragen <COMMAND> --help for command-specific options and arguments.";
 
 pub fn words(text: &str) -> String {
@@ -88,7 +88,7 @@ pub fn assert_help(text: &str, target: &str, width: u16) {
                 "Creates a layer manifest, the file identifying the layer, in the current directory.",
                 "It will not overwrite an existing layer manifest or create a separate project directory.",
                 "Any input flag: flag-only input; no follow-up questions.",
-                "Input flags are --name, --author, --author-email, --author-url, --description and --format.",
+                "Input flags are --name, --author, --author-email, --author-url, --description, and --format.",
                 "HT001 becomes ht001, My_Project becomes my-project, and café becomes cafe.",
                 "Without a suggestion, guided input requires Name; flag-only input requires --name.",
                 "Author and description are optional and omitted when not supplied.",
@@ -130,13 +130,13 @@ pub fn assert_help(text: &str, target: &str, width: u16) {
                 "Records which other layers the current layer depends on in its layer manifest.",
                 "The current layer is identified by the nearest layer manifest in this directory or its parents.",
                 "Supply one or several local layer directories as sources.",
-                "Supply explicit local paths: ./, ../ or absolute paths.",
+                "Supply explicit local paths: ./, ../, or absolute paths.",
                 "Local references have no version and are stored unchanged.",
                 "through the filesystem root without stopping at Git boundaries.",
                 "Relative arguments resolve from that layer manifest's directory, NOT the invocation directory.",
                 "Adding published references (name@version) is not supported yet.",
                 "Bare names are not local paths.",
-                "does not copy files from added layers, fetch content, render files or change Git.",
+                "does not copy files from added layers, fetch content, render files, or change Git.",
                 "Questions are required by default; source questions can declare optional: true.",
                 "Required answers cannot be empty strings.",
                 "map from answer keys for explicitly requested sources to question/value maps, without an answers wrapper.",

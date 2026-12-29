@@ -62,9 +62,9 @@ fn collisions_retain_both_original_declarations_even_without_answers() {
         ["rules@1.0.0", "rules@2.0.0-beta.1+build.7"],
         ["@team/rules@1.0.0", "@team/rules@1.0.0+other"],
     ] {
-        let AssociationError::Collision { key, first, second } =
-            association(json!({"name":"consumer", "dependencies": references}))
-        else {
+        let AssociationError::Collision { key, first, second } = association(
+            json!({"hydragen":"=0.1.0", "name":"consumer", "dependencies": references}),
+        ) else {
             panic!("expected collision")
         };
         assert_eq!(key, AnswerKey::from_reference(references[0]).unwrap());
@@ -78,7 +78,7 @@ fn collisions_retain_both_original_declarations_even_without_answers() {
 #[test]
 fn orphan_groups_include_escaped_pointer_and_declaration_order_keys() {
     let error = association(json!({
-        "name":"consumer", "dependencies":["z@1.0.0", "../ui"],
+        "hydragen":"=0.1.0", "name":"consumer", "dependencies":["z@1.0.0", "../ui"],
         "answers":{"../old~ui":{}}
     }));
     let AssociationError::Orphan {
@@ -99,9 +99,9 @@ fn orphan_groups_include_escaped_pointer_and_declaration_order_keys() {
         ["z", "../ui"]
     );
     for document in [
-        json!({"name":"consumer", "answers":{"legacy":{}}}),
-        json!({"name":"consumer", "dependencies":[], "answers":{"legacy":{}}}),
-        json!({"name":"consumer", "dependencies":["../ui"], "answers":{"../ui":{}, "legacy":{}}}),
+        json!({"hydragen":"=0.1.0", "name":"consumer", "answers":{"legacy":{}}}),
+        json!({"hydragen":"=0.1.0", "name":"consumer", "dependencies":[], "answers":{"legacy":{}}}),
+        json!({"hydragen":"=0.1.0", "name":"consumer", "dependencies":["../ui"], "answers":{"../ui":{}, "legacy":{}}}),
     ] {
         assert!(matches!(
             association(document),
@@ -113,7 +113,7 @@ fn orphan_groups_include_escaped_pointer_and_declaration_order_keys() {
 #[test]
 fn complete_validation_is_offline_and_does_not_interpret_nested_answer_data() {
     let document = json!({
-        "name":"consumer",
+        "hydragen":"=0.1.0", "name":"consumer",
         "dependencies":["../missing-source", "@team/ui@1.2.3", "../unused"],
         "answers":{
             "../missing-source":{"stale/id~":{"answers":{"orphan":null}}, "false":false},
@@ -124,9 +124,12 @@ fn complete_validation_is_offline_and_does_not_interpret_nested_answer_data() {
     schema::validate(&document).unwrap();
     validate_document(&document).unwrap();
     assert_eq!(document, original);
-    schema::validate(&json!({"name":"consumer", "answers":{}})).unwrap();
+    schema::validate(&json!({"hydragen":"=0.1.0", "name":"consumer", "answers":{}})).unwrap();
     // Exact spelling, not filesystem identity, controls this offline check.
-    schema::validate(&json!({"name":"consumer", "dependencies":["../ui", ".././ui"]})).unwrap();
+    schema::validate(
+        &json!({"hydragen":"=0.1.0", "name":"consumer", "dependencies":["../ui", ".././ui"]}),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -135,17 +138,19 @@ fn field_and_standalone_maps_are_structural_but_complete_candidates_are_not() {
     schema::validate_value("answers", &answers).unwrap();
     schema::validate_definition("answers", &answers).unwrap();
     assert!(matches!(
-        schema::validate(&json!({"name":"consumer", "answers":answers})),
+        schema::validate(&json!({"hydragen":"=0.1.0", "name":"consumer", "answers":answers})),
         Err(Error::Association(_))
     ));
-    let document = json!({"name":"consumer", "answers":{"legacy":{}}});
+    let document = json!({"hydragen":"=0.1.0", "name":"consumer", "answers":{"legacy":{}}});
     assert!(matches!(
         validate_document(&document),
         Err(MetadataError::Schema(Error::Association(_)))
     ));
     for format in LayerManifestFormat::ALL {
         let source = match format {
-            LayerManifestFormat::Toml => "name = \"consumer\"\n[answers.legacy]\n".to_owned(),
+            LayerManifestFormat::Toml => {
+                "name = \"consumer\"\nhydragen = '=0.1.0'\n[answers.legacy]\n".to_owned()
+            }
             _ => document.to_string(),
         };
         assert!(matches!(
@@ -162,11 +167,13 @@ fn field_and_standalone_maps_are_structural_but_complete_candidates_are_not() {
 #[test]
 fn association_does_not_replace_question_compilation_or_structural_errors() {
     assert!(matches!(
-        schema::validate(&json!({"name":"consumer", "answers":{"../ui":null}})),
+        schema::validate(
+            &json!({"hydragen":"=0.1.0", "name":"consumer", "answers":{"../ui":null}})
+        ),
         Err(Error::Content(_))
     ));
     let Error::Content(violation) = schema::validate(&json!({
-        "name":"consumer", "questions":{"x":{"type":42}}
+        "hydragen":"=0.1.0", "name":"consumer", "questions":{"x":{"type":42}}
     }))
     .unwrap_err() else {
         panic!("expected source question failure")

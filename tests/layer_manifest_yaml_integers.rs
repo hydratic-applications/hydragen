@@ -62,36 +62,54 @@ fn read(format: Format, text: &str) -> Result<Value, LayerManifestError> {
 
 fn positions(scalar: &str) -> [(&'static str, bool, String); 9] {
     [
-        ("/name", false, format!("name: {scalar}")),
-        ("/author", false, format!("name: root\nauthor: {scalar}")),
+        (
+            "/name",
+            false,
+            format!("hydragen: '=0.1.0'\nname: {scalar}"),
+        ),
+        (
+            "/author",
+            false,
+            format!("hydragen: '=0.1.0'\nname: root\nauthor: {scalar}"),
+        ),
         (
             "/description",
             false,
-            format!("name: root\ndescription: {scalar}"),
+            format!("hydragen: '=0.1.0'\nname: root\ndescription: {scalar}"),
         ),
-        ("/extra", false, format!("name: root\nextra: {scalar}")),
+        (
+            "/extra",
+            false,
+            format!("hydragen: '=0.1.0'\nname: root\nextra: {scalar}"),
+        ),
         (
             "/extra/nested",
             false,
-            format!("name: root\nextra: {{nested: {scalar}}}"),
+            format!("hydragen: '=0.1.0'\nname: root\nextra: {{nested: {scalar}}}"),
         ),
         (
             "/extra/nested/0",
             false,
-            format!("name: root\nextra: {{nested: [{scalar}]}}"),
+            format!("hydragen: '=0.1.0'\nname: root\nextra: {{nested: [{scalar}]}}"),
         ),
         // Explicit-key notation avoids YAML's 1,024-character simple-key limit,
         // so the large-number cases exercise numeric classification, not syntax.
-        ("", true, format!("name: root\n? {scalar}\n: value")),
+        (
+            "",
+            true,
+            format!("hydragen: '=0.1.0'\nname: root\n? {scalar}\n: value"),
+        ),
         (
             "/extra",
             true,
-            format!("name: root\nextra:\n  ? {scalar}\n  : value"),
+            format!("hydragen: '=0.1.0'\nname: root\nextra:\n  ? {scalar}\n  : value"),
         ),
         (
             "/extra/nested/0",
             true,
-            format!("name: root\nextra:\n  nested:\n  - ? {scalar}\n    : value"),
+            format!(
+                "hydragen: '=0.1.0'\nname: root\nextra:\n  nested:\n  - ? {scalar}\n    : value"
+            ),
         ),
     ]
 }
@@ -344,9 +362,12 @@ fn yaml_integer_looking_writer_strings_round_trip_in_optional_metadata_fields() 
                 let output = String::from_utf8(bytes).unwrap();
                 assert_eq!(
                     output,
-                    format!("name: root\nauthor: \"{value}\"\ndescription: \"{value}\"\n")
+                    format!(
+                        "name: root\nauthor: \"{value}\"\ndescription: \"{value}\"\nhydragen: =0.1.0\n"
+                    )
                 );
-                let expected = serde_json::to_value(&metadata).unwrap();
+                let mut expected = serde_json::to_value(&metadata).unwrap();
+                expected["hydragen"] = json!("=0.1.0");
                 assert_eq!(read(format, &output).unwrap(), expected);
                 assert_eq!(serde_saphyr::from_str::<Value>(&output).unwrap(), expected);
             }
@@ -364,13 +385,20 @@ fn yaml_integer_guard_accepts_arbitrarily_padded_in_range_values() {
             format!("0O{}1", "0_".repeat(2048)),
             format!("+0B{}1", "0".repeat(4096)),
         ] {
-            let document =
-                read(format, &format!("name: x\nextra: &n {scalar}\ncopy: [*n]")).unwrap();
+            let document = read(
+                format,
+                &format!("hydragen: '=0.1.0'\nname: x\nextra: &n {scalar}\ncopy: [*n]"),
+            )
+            .unwrap();
             assert_eq!(document["extra"], 1);
             assert_eq!(document["copy"][0], 1);
         }
         let scalar = format!("-0B{}1", "0_".repeat(2048));
-        let document = read(format, &format!("name: x\nextra: &n {scalar}\ncopy: [*n]")).unwrap();
+        let document = read(
+            format,
+            &format!("hydragen: '=0.1.0'\nname: x\nextra: &n {scalar}\ncopy: [*n]"),
+        )
+        .unwrap();
         assert_eq!(document["extra"], -1);
         assert_eq!(document["copy"][0], -1);
     }
@@ -415,7 +443,7 @@ fn yaml_integer_guard_preserves_ordinary_numeric_looking_strings() {
         }
         // Scalar content inside comments and block strings is not tokenized or
         // reinterpreted by the integer guard.
-        let text = "# 0x10000000000000000\nname: |-\n  0x10000000000000000\nextra: >-\n  0o2000000000000000000000\n";
+        let text = "# 0x10000000000000000\nhydragen: '=0.1.0'\nname: |-\n  0x10000000000000000\nextra: >-\n  0o2000000000000000000000\n";
         let document = read(format, text).unwrap();
         assert_eq!(document["name"], "0x10000000000000000");
         assert_eq!(document["extra"], "0o2000000000000000000000");
@@ -445,14 +473,21 @@ fn yaml_integer_explicit_numeric_tags_apply_even_to_quoted_scalars() {
             }
             for scalar in overflowing_integers() {
                 for (pointer, key, text) in positions(&format!("{tag} '{scalar}'")) {
-                    assert!(read(format, &text).is_err(), "{format} {pointer} key={key}");
+                    assert!(
+                        matches!(read(format, &text), Err(LayerManifestError::Decode { .. })),
+                        "{format} {pointer} key={key}"
+                    );
                 }
             }
         }
         // An explicit float tag selects a different supported numeric type;
         // integer-looking content must not accidentally invoke integer bounds.
         for scalar in ["18446744073709551616", "'18446744073709551616'"] {
-            let document = read(format, &format!("name: x\nextra: !!float {scalar}")).unwrap();
+            let document = read(
+                format,
+                &format!("hydragen: '=0.1.0'\nname: x\nextra: !!float {scalar}"),
+            )
+            .unwrap();
             assert_eq!(
                 document["extra"].as_f64(),
                 Some(18_446_744_073_709_551_616.0)
@@ -472,27 +507,37 @@ fn yaml_integer_guard_uses_resolved_tag_uris_not_handle_spelling() {
         ] {
             let document = read(
                 format,
-                &format!("{prefix}name: root\nauthor: !s!tr {scalar}"),
+                &format!("{prefix}hydragen: '=0.1.0'\nname: root\nauthor: !s!tr {scalar}"),
             )
             .unwrap();
             assert_eq!(document["author"], scalar);
-            assert!(read(format, &format!("{prefix}name: x\nextra: !i!nt '{scalar}'")).is_err());
+            assert!(matches!(
+                read(
+                    format,
+                    &format!("{prefix}hydragen: '=0.1.0'\nname: x\nextra: !i!nt '{scalar}'")
+                ),
+                Err(LayerManifestError::Decode { .. })
+            ));
         }
         let document = read(
             format,
-            &format!("{prefix}name: root\nauthor: !s!tr 0x10000000000000000"),
+            &format!("{prefix}hydragen: '=0.1.0'\nname: root\nauthor: !s!tr 0x10000000000000000"),
         )
         .unwrap();
         assert_eq!(document["author"], "0x10000000000000000");
-        let document = read(format, &format!("{prefix}name: x\nextra: !i!nt '42'")).unwrap();
+        let document = read(
+            format,
+            &format!("{prefix}hydragen: '=0.1.0'\nname: x\nextra: !i!nt '42'"),
+        )
+        .unwrap();
         assert_eq!(document["extra"], 42);
-        assert!(
+        assert!(matches!(
             read(
                 format,
-                &format!("{prefix}name: x\nextra: !i!nt '0x10000000000000000'")
-            )
-            .is_err()
-        );
+                &format!("{prefix}hydragen: '=0.1.0'\nname: x\nextra: !i!nt '0x10000000000000000'")
+            ),
+            Err(LayerManifestError::Decode { .. })
+        ));
     }
 }
 
@@ -501,21 +546,26 @@ fn yaml_integer_aliases_retain_the_original_anchor_type_and_bounds() {
     for format in YAML_FORMATS {
         for (_, scalar) in INTEGER_SPELLINGS {
             for text in [
-                format!("extra: &number {scalar}\nname: *number"),
-                format!("name: x\nnumber: &number {scalar}\nextra: [*number]"),
-                format!("name: x\nnumber: &number {scalar}\nextra:\n  ? *number\n  : value"),
+                format!("hydragen: '=0.1.0'\nextra: &number {scalar}\nname: *number"),
+                format!("hydragen: '=0.1.0'\nname: x\nnumber: &number {scalar}\nextra: [*number]"),
+                format!(
+                    "hydragen: '=0.1.0'\nname: x\nnumber: &number {scalar}\nextra:\n  ? *number\n  : value"
+                ),
             ] {
-                assert!(read(format, &text).is_err());
+                assert!(matches!(
+                    read(format, &text),
+                    Err(LayerManifestError::Decode { .. })
+                ));
             }
             for spelling in [format!("'{scalar}'"), format!("!!str {scalar}")] {
-                let document = read(format, &format!("name: root\nextra: &text {spelling}\nauthor: *text\ndescription: *text\nother: [*text]")).unwrap();
+                let document = read(format, &format!("hydragen: '=0.1.0'\nname: root\nextra: &text {spelling}\nauthor: *text\ndescription: *text\nother: [*text]")).unwrap();
                 for field in ["author", "description"] {
                     assert_eq!(document[field], scalar);
                 }
                 assert_eq!(document["other"][0], scalar);
                 let document = read(
                     format,
-                    &format!("name: x\ntext: &text {spelling}\nextra:\n  ? *text\n  : value"),
+                    &format!("hydragen: '=0.1.0'\nname: x\ntext: &text {spelling}\nextra:\n  ? *text\n  : value"),
                 )
                 .unwrap();
                 assert_eq!(document["extra"][scalar], "value");
@@ -523,16 +573,25 @@ fn yaml_integer_aliases_retain_the_original_anchor_type_and_bounds() {
         }
         let document = read(
             format,
-            "name: x\nnumber: &n 18446744073709551615\nextra: [*n]",
+            "hydragen: '=0.1.0'\nname: x\nnumber: &n 18446744073709551615\nextra: [*n]",
         )
         .unwrap();
         assert_eq!(document["extra"][0], json!(u64::MAX));
-        assert!(read(format, "name: x\nextra: &cycle [*cycle]").is_err());
+        assert!(matches!(
+            read(
+                format,
+                "hydragen: '=0.1.0'\nname: x\nextra: &cycle [*cycle]"
+            ),
+            Err(LayerManifestError::Decode { .. })
+        ));
         let excessive_aliases = format!(
-            "name: x\ntext: &text quoted\nextra: [{}]",
+            "hydragen: '=0.1.0'\nname: x\ntext: &text quoted\nextra: [{}]",
             vec!["*text"; 101].join(", ")
         );
-        assert!(read(format, &excessive_aliases).is_err());
-        assert!(read(format, "name: x\na: &a [0]\nb: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]\nc: [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]\nd: [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]").is_ok());
+        assert!(matches!(
+            read(format, &excessive_aliases),
+            Err(LayerManifestError::Decode { .. })
+        ));
+        assert!(read(format, "hydragen: '=0.1.0'\nname: x\na: &a [0]\nb: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]\nc: [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]\nd: [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]").is_ok());
     }
 }
