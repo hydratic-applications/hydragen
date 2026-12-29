@@ -234,10 +234,16 @@ write-policy enforcement; raw `replacement::replace_layer_manifest` is only I/O
 for prepared bytes, whose caller owns those checks.
 
 Check every local layer within add's existing direct verification scope, including
-repeats and answer-only/formatting-only updates, without transitive traversal or
-published-source fetching. Later compatible use preserves declaration text
-unchanged. Broader support or a raised minimum is an intentional author edit with
-review/testing, not formatting. Report missing, malformed, empty/reversed, unmet,
+repeats and answer-only/formatting-only updates. For genuinely new local
+relationships only, additionally check the source's existing local graph for a
+path back to the destination, using schema-backed classification/loading and
+each edge's own declaring-directory base. Do not audit pre-existing downstream
+cycles, scan unrelated existing destination branches, collect transitive answers,
+or fetch published sources. Revisited identities terminate normally; an incomplete
+local check fails distinctly without claiming a cycle. Later compatible use
+preserves declaration text unchanged. Broader support or a raised minimum is an
+intentional author edit with review/testing, not formatting. Report missing,
+malformed, empty/reversed, unmet,
 and internal setup failures distinctly through shared diagnostics; mismatch means
 no declared support, not proven malfunction. See
 [layer compatibility](docs/layer-compatibility.md) for recovery and old-binary limits.
@@ -855,7 +861,10 @@ registry. Do not expand literal home or environment-variable syntax.
 
 Reuse structured read-only verification for the current layer, all existing direct
 local dependencies, and each supplied target. A target must have its own valid
-layer manifest: do not search its ancestors or traverse its dependency chain.
+layer manifest: do not search its ancestors. Only genuinely new local
+relationships additionally traverse local dependency chains to check whether the
+proposed edge would close a cycle; re-adds and answer-only/formatting-only updates
+retain direct checks without a chain audit.
 Existing published declarations receive offline syntax/name checks only, not an
 existence claim. Reserve the current layer's name and require unique names across
 local and published declarations. Reject existing duplicates, conflicting sources,

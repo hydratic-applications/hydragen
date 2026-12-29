@@ -9,6 +9,15 @@ use std::time::SystemTime;
 use hydragen::LayerManifestFormat;
 
 pub const CASES: &[&str] = &[
+    "self-dot",
+    "self-nested",
+    "self-existing",
+    #[cfg(unix)]
+    "self-alias",
+    "cycle-two",
+    "cycle-long",
+    "graph-incomplete",
+    "graph-file",
     "missing-manifest",
     "missing-directory",
     "not-directory",
@@ -117,6 +126,111 @@ impl Case {
         };
         case.layer("rules", "rules");
         match label {
+            "self-dot" | "self-nested" | "self-existing" | "self-alias" => {
+                case.arguments[1] = ".".into();
+                case.facts.push("A layer cannot be added to itself.".into());
+                if label == "self-existing" {
+                    case.current("name: app\nhydragen: =0.1.0\ndependencies: [.]\n");
+                    case.arguments[1] = "../rules".into();
+                    case.facts.extend(strings(&[
+                        "Existing dependency '.'",
+                        "Remove this self-dependency from the current layer manifest.",
+                    ]));
+                } else {
+                    case.absent.push("Tip:".into());
+                }
+                if label == "self-nested" {
+                    case.nested();
+                }
+                #[cfg(unix)]
+                if label == "self-alias" {
+                    std::os::unix::fs::symlink(&case.app, case.root.path().join("alias")).unwrap();
+                    case.arguments[1] = "../alias".into();
+                    case.facts.push("Source '../alias'".into());
+                }
+                if label == "self-dot" {
+                    case.exact = Some(
+                        "Error: A layer cannot be added to itself.\n\n  No files were changed.\n"
+                            .into(),
+                    );
+                }
+                case.absent.extend(strings(&[
+                    "already in use",
+                    "Conflicting source:",
+                    "unique name",
+                    "rename",
+                ]));
+            }
+            "cycle-two" | "cycle-long" | "graph-incomplete" | "graph-file" => {
+                let rules = case.root.path().join("rules/layer.yaml");
+                let reference = if label == "cycle-two" {
+                    "../app"
+                } else {
+                    "../other"
+                };
+                fs::write(&rules, format!("name: rules\nhydragen: =0.1.0\ndependencies: [{reference}]\nquestions:\n  required: {{type: string}}\n")).unwrap();
+                if matches!(label, "cycle-long" | "graph-file") {
+                    case.layer("other", "other");
+                    fs::write(
+                        case.root.path().join("other/layer.yaml"),
+                        if label == "graph-file" {
+                            "name: other\nhydragen: =0.1.0\ndependencies: [./not-directory]\n"
+                        } else {
+                            "name: other\nhydragen: =0.1.0\ndependencies: [../app]\n"
+                        },
+                    )
+                    .unwrap();
+                }
+                if label == "graph-file" {
+                    let base = case.root.path().join("other").canonicalize().unwrap();
+                    let target = base.join("./not-directory");
+                    fs::write(&target, "not a layer directory").unwrap();
+                    case.facts.extend(strings(&[
+                        "Could not complete the local dependency check for adding rules to app.",
+                        "Source '../rules'",
+                        "Correct this dependency declaration",
+                        "existing directory containing its own valid layer manifest, not a file.",
+                    ]));
+                    case.facts.push(format!(
+                        "Dependency 1 './not-directory' declared in '{}'.",
+                        base.display()
+                    ));
+                    case.facts.push(format!(
+                        "Local dependency '{}' is not a directory.",
+                        target.display()
+                    ));
+                    case.absent.extend(strings(&[
+                        "Run this command from",
+                        "hydragen init",
+                        "../rules/layer",
+                        "would create a circular dependency",
+                    ]));
+                } else if label == "graph-incomplete" {
+                    case.facts.extend(strings(&[
+                        "Could not complete the local dependency check for adding rules to app.",
+                        "Dependency 1 '../other' declared in",
+                        "Could not resolve local directory",
+                    ]));
+                    case.absent
+                        .push("would create a circular dependency".into());
+                } else {
+                    case.facts
+                        .push("Adding rules to app would create a circular dependency.".into());
+                    case.facts.push(
+                        if label == "cycle-two" {
+                            "Cycle: app -> rules -> app"
+                        } else {
+                            "Cycle: app -> rules -> other -> app"
+                        }
+                        .into(),
+                    );
+                }
+                case.absent.extend(strings(&[
+                    "Add rules to app",
+                    "required ·",
+                    "Missing required answer",
+                ]));
+            }
             "missing-manifest" | "nested-relative" | "nested-absolute" => {
                 fs::create_dir(case.root.path().join("layer-b")).unwrap();
                 case.arguments[1] = "../layer-b".into();
@@ -675,14 +789,7 @@ impl Case {
             // prerequisite, syntax-only and absolute-only failures do not.
             case.base = true;
             if let Some(exact) = &mut case.exact {
-                *exact = exact.replacen(
-                    "\n\n  Tip:",
-                    &format!(
-                        "\n\n  Paths are relative to '{}'.\n  Tip:",
-                        case.app.canonicalize().unwrap().display()
-                    ),
-                    1,
-                );
+                *exact = with_declaring_base(exact, &case.app.canonicalize().unwrap());
             }
         }
         #[cfg(unix)]
@@ -875,4 +982,41 @@ impl Case {
 
 fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).into()).collect()
+}
+
+fn with_declaring_base(exact: &str, base: &Path) -> String {
+    let (headline, supporting) = exact
+        .split_once("\n\n")
+        .expect("approved direct transcript has supporting content");
+    // Context shares the useful-details block with recovery, if present. With
+    // no recovery, keep the operation-state footer in its own block.
+    let separator = if supporting == "  No files were changed.\n" {
+        "\n\n"
+    } else {
+        "\n"
+    };
+    format!(
+        "{headline}\n\n  Paths are relative to '{}'.{separator}{supporting}",
+        base.display()
+    )
+}
+
+#[test]
+fn declaring_base_transcripts_preserve_no_tip_errors_and_recovery_blocks() {
+    let base = Path::new(r"\\?\C:\layers\app");
+    let context = format!("  Paths are relative to '{}'.", base.display());
+    let no_tip = "Error: A layer cannot be added to itself.\n\n  No files were changed.\n";
+    assert_eq!(
+        with_declaring_base(no_tip, base),
+        format!(
+            "Error: A layer cannot be added to itself.\n\n{context}\n\n  No files were changed.\n"
+        )
+    );
+    let recovery = "Error: No layer manifest found in '../layer-b'.\n\n  Tip: Choose an existing layer directory, or run 'hydragen init'\n  in '../layer-b' to initialise it as a layer.\n\n  No files were changed.\n";
+    assert_eq!(
+        with_declaring_base(recovery, base),
+        format!(
+            "Error: No layer manifest found in '../layer-b'.\n\n{context}\n  Tip: Choose an existing layer directory, or run 'hydragen init'\n  in '../layer-b' to initialise it as a layer.\n\n  No files were changed.\n"
+        )
+    );
 }

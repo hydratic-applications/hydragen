@@ -1,0 +1,13 @@
+{
+  "id": "fix-windows-self-add-transcript",
+  "impact": "none",
+  "rationale": "Correct the diagnostic test fixture's expected Windows base-context insertion after the user-requested removal of the self-add tip. The previous fixture searched for a Tip anchor that no longer exists. Preserve exact problem/context/state output for no-tip errors and existing recovery blocks; add a platform-independent expected-transcript regression using an extended Windows path. Production diagnostics, validation, paths, streams, exit status and file state are unchanged. No historical corpus expectation or supported contract is weakened.",
+  "contracts": [
+    "Exact diagnostic fixture expectations include conservative Windows declaring-base context even when an error has no recovery tip"
+  ],
+  "evidence": [
+    "tests/add_diagnostic_support/mod.rs",
+    "tests/add_diagnostics.rs",
+    "tests/interactive_add.rs"
+  ]
+}

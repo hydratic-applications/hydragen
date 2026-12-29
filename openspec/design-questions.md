@@ -51,7 +51,28 @@ design everything upfront.
      with other dependent operations and the future validate command. This does
      not limit validate's eventual scope or require chain traversal in add. See
       [direct verification](changes/archive/2026-10-18-add-local-layer-dependencies/design.md#verify-direct-relationships-through-reusable-read-only-operations).
-   - **Terminology decision:** Use “layer manifest” in full throughout Hydragen's
+    - **Implemented self-dependency diagnostic refinement:** A local path resolving to
+      the current layer directory has a known self-dependency cause, distinct from
+      a different local directory or published declaration sharing its name.
+      Report that cause concisely without weakening name uniqueness or inferring
+      published identity. See the
+      [identity decision](changes/clarify-local-self-dependency-error/design.md#classify-confirmed-local-identity-with-a-dedicated-typed-failure)
+      and [focused diagnostic](changes/clarify-local-self-dependency-error/design.md#keep-the-single-source-error-focused).
+    - **Implemented incremental cycle checking:** Reject genuinely new local
+      relationships that close a proven path back to the destination, including
+      `layer-a -> layer-b -> layer-a` and
+      `layer-x -> layer-y -> layer-z -> layer-x`. This deliberately extends
+      direct-only verification for new relationships, not re-adds or a general
+      graph audit. Research finds
+      that npm permits package cycles, while Hydragen's inheritance model has no
+      agreed partial-result semantics. The user selected checking genuinely new
+      local edges for a path back to the destination, not auditing pre-existing
+      downstream cycles. The user selected blocking incomplete local checks with
+      a distinct error, not a cycle claim; reviewed finite work budgets and
+      deterministic evidence selection are recorded in the design;
+      see the [research and scope decision](changes/clarify-local-self-dependency-error/cycle-research.md)
+      and [incremental checking design](changes/clarify-local-self-dependency-error/design.md#reject-cycles-introduced-by-a-new-edge-not-pre-existing-downstream-cycles).
+    - **Terminology decision:** Use “layer manifest” in full throughout Hydragen's
      documentation, CLI, code, and tests to distinguish it from other tools'
      manifests. File contents and behavior do not change. See the
      [terminology decision](changes/use-layer-manifest-terminology/design.md).

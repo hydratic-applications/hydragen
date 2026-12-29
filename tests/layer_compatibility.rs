@@ -546,7 +546,7 @@ fn repeats_recheck_current_and_existing_direct_source_support_before_noop_or_que
 }
 
 #[test]
-fn compatibility_checks_do_not_expand_direct_verification_into_transitive_traversal() {
+fn new_edges_check_transitive_compatibility_but_existing_edges_keep_direct_scope() {
     let root = tempfile::tempdir().unwrap();
     let app = root.path().join("app");
     write(&app, &json!({"name":"app","hydragen":"=0.1.0"}), F::Json);
@@ -565,9 +565,22 @@ fn compatibility_checks_do_not_expand_direct_verification_into_transitive_traver
         }),
         F::Yaml,
     );
+    let failure = prepare_add(&app, &["../direct".into()]).unwrap_err();
+    let DependencyError::LocalCheckIncomplete { cause, .. } = &failure.errors[0].error else {
+        panic!("new relationship requires a completed local check");
+    };
+    assert!(
+        matches!(cause.as_ref(), DependencyError::LayerManifest(error)
+        if matches!(error.as_ref(), LayerManifestError::Compatibility { .. }))
+    );
+    write(
+        &app,
+        &json!({"name":"app","hydragen":"=0.1.0","dependencies":["../direct"]}),
+        F::Json,
+    );
     let plan = prepare_add(&app, &["../direct".into()]).unwrap();
     assert_eq!(plan.discoveries().len(), 2);
-    assert_eq!(plan.added()[0].name, "direct");
+    assert_eq!(plan.already_present()[0].name, "direct");
     assert!(prepare_questions(&plan).unwrap().missing().is_empty());
     let failure = prepare_add(&app, &["../transitive".into()]).unwrap_err();
     let DependencyError::LayerManifest(error) = &failure.errors[0].error else {
