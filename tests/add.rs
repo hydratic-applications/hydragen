@@ -680,14 +680,9 @@ fn independent_failures_are_grouped_in_source_order_with_base_and_no_partial_upd
             "Source 'shared@1.2.0'",
         ],
     );
-    // The diagnostic compares the CLI's actual current directory with its base.
-    // Unix getcwd resolves temporary-directory aliases such as /var -> /private/var.
-    // Windows canonical paths can carry an extended prefix unlike current_dir.
-    assert_eq!(
-        error.contains("Paths are relative"),
-        cfg!(windows) && fixture.app != fixture.app.canonicalize().unwrap(),
-        "{error}"
-    );
+    // The child starts at the canonical fixture root. Ordinary and verbatim
+    // Windows disk prefixes now share that same display context.
+    assert!(!error.contains("Paths are relative"), "{error}");
     assert!(
         !error.contains(&invalid.display().to_string()),
         "known selection should use supplied spelling: {error}"

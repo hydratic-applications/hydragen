@@ -155,3 +155,14 @@ After the prefix correction, macOS targeted checks passed **485 tests** with one
 existing ignored test, plus **4** path tests on Rust 1.89.0. All **3** Python
 source-filter compatibility tests passed after the relocation. Windows-specific
 execution and full report/threshold validation remain GitHub-runner work.
+
+At `f9ce092`, GitHub passed stable Linux, minimum-Rust Linux, report generation,
+total coverage and changed-line coverage. Windows passed the new prefix tests
+and the earlier failing path-context targets, leaving two stale test expectations:
+one still expected the redundant root note, and the shared add-diagnostic fixture
+used POSIX spelling for resolved sibling paths. Align those assertions with the
+reviewed display fix, remove the obsolete Windows-prefix fixture workaround, and
+leave supplied/stored reference assertions unchanged. Local affected add targets
+passed **44 tests**, the **3** add-diagnostic tests passed on minimum Rust, and
+formatting passed after removing that obsolete workaround. Fresh CI remains
+required for the final test-only increment.

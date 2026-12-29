@@ -558,7 +558,7 @@ impl Case {
                         .push("Conflicting source: Existing dependency '../stored'".into());
                     case.facts.push(format!(
                         "Existing source path: {}",
-                        Path::new("../stored").display()
+                        Path::new("..").join("stored").display()
                     ));
                 }
                 if label == "nested-conflict-previous-base" {
@@ -574,7 +574,7 @@ impl Case {
                 ]));
                 case.facts.push(format!(
                     "Requested source path: {}",
-                    Path::new("../rules").display()
+                    Path::new("..").join("rules").display()
                 ));
                 case.absent.extend(strings(&[
                     "hydragen upgrade",
@@ -676,11 +676,11 @@ impl Case {
                 ]));
                 case.facts.push(format!(
                     "Existing source path: {}",
-                    Path::new("../stored").display()
+                    Path::new("..").join("stored").display()
                 ));
                 case.facts.push(format!(
                     "Declared source path: {}",
-                    Path::new("../rules").display()
+                    Path::new("..").join("rules").display()
                 ));
                 case.absent.extend(strings(&[
                     "Choose a source",
@@ -701,7 +701,7 @@ impl Case {
                 case.facts.push("Current layer path: .".into());
                 case.facts.push(format!(
                     "Requested source path: {}",
-                    Path::new("../self").display()
+                    Path::new("..").join("self").display()
                 ));
             }
             "mixed-existing-and-arguments" => {
@@ -748,29 +748,6 @@ impl Case {
         }
         // Selected source spelling is retained; errors must never change any
         // readable fixture bytes, inode or mtime, or leave a staging sibling.
-        if cfg!(windows)
-            && case.app.canonicalize().unwrap() != case.invocation
-            && !matches!(
-                label,
-                "invalid-reference"
-                    | "published-add"
-                    | "unsupported-host-path"
-                    | "current-decode"
-                    | "current-nonregular"
-                    | "existing-published-syntax"
-                    | "existing-duplicates"
-                    | "existing-self-conflict"
-                    | "nested-absolute"
-            )
-        {
-            // An extended Windows canonical prefix is a different spelling
-            // from the invocation. Local-reference families retain base context;
-            // prerequisite, syntax-only and absolute-only failures do not.
-            case.base = true;
-            if let Some(exact) = &mut case.exact {
-                *exact = with_declaring_base(exact, &case.app.canonicalize().unwrap());
-            }
-        }
         #[cfg(unix)]
         if let Some(path) = &case.unreadable {
             match super::permission_support::deny_read(path)? {
