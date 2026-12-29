@@ -1,0 +1,27 @@
+{
+  "id": "clarify-local-self-dependency-error",
+  "impact": "development",
+  "rationale": "The current 0.1.0 intentionally distinguishes confirmed local self-dependencies from name conflicts and checks genuinely new local relationships for a return path to the destination. New relationships that formerly passed direct-only verification can now fail for proven cycles or incomplete local reachability checks, including finite graph-work exhaustion. Existing downstream cycles alone do not trigger the new refusal; re-adds, answer-only and formatting-only updates retain direct checks without transitive traversal. This changes development behaviour and typed library errors, not layer manifest syntax or persisted data. No version bump, migration, historical baseline correction, or publishing workflow is introduced.",
+  "contracts": [
+    "Read-only dependency verification: dedicated self-dependency, proposed-edge cycle and incomplete-check errors with local identity and inner-edge evidence",
+    "New local additions: bounded invocation-wide graph work, fresh per-source reachability, no transitive prompts or published-source retrieval",
+    "CLI automation: pre-write refusal on stderr with nonzero status, no prompts or writes on failed verification, original source attribution and one truthful no-change state",
+    "Layer manifest content and persisted answers/reference spelling remain unchanged; direct verification continues for existing relationships and repeats"
+  ],
+  "evidence": [
+    "src/dependencies.rs",
+    "src/diagnostics/add_verification.rs",
+    "tests/dependencies.rs",
+    "tests/add_diagnostic_support/mod.rs",
+    "tests/add_diagnostics.rs",
+    "tests/interactive_operation_diagnostics.rs",
+    "tests/layer_compatibility.rs",
+    "tests/add.rs",
+    "tests/interactive_questions.rs",
+    "tests/compatibility/corpus.json",
+    "tests/compatibility/test_checks.py",
+    "tests/questions.rs",
+    "docs/cli-diagnostics.md",
+    "README.md"
+  ]
+}

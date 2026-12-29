@@ -12,6 +12,7 @@ const LABELS: &[&str] = &[
     "Answer group:",
     "Available answer keys:",
     "Layer manifest:",
+    "Supported Hydragen versions:",
     "Layer root:",
     "Retained answer group:",
     "Additional cleanup limitations:",
@@ -29,6 +30,9 @@ const LABELS: &[&str] = &[
     "Duplicate answer key:",
     "Declaration:",
     "Cause:",
+    "Cycle:",
+    "Selected layer manifest:",
+    "Dependency",
     "Input flag:",
     "Completion output failed:",
     "Staging-file cleanup failed:",
@@ -171,7 +175,7 @@ pub fn assert_compact_roles(raw: &str, decorated: bool) {
                     || (**label == "Source"
                         && (rest.starts_with(" layer '") || rest.starts_with(" answer key '")))
                     || (**label == "Current layer" && rest.is_empty())
-                    || (**label == "Matching declaration"
+                    || (matches!(**label, "Matching declaration" | "Dependency")
                         && rest.starts_with(' ')
                         && rest
                             .trim_start()
@@ -188,7 +192,7 @@ pub fn assert_compact_roles(raw: &str, decorated: bool) {
                 let mut residual = content
                     .strip_prefix(&expected)
                     .unwrap_or_else(|| panic!("authored role missing anchored style: {line:?}"));
-                if *role == "Matching declaration" {
+                if matches!(*role, "Matching declaration" | "Dependency") {
                     let after_role = body.strip_prefix(*role).unwrap().trim_start();
                     let number = after_role.split_once(':').unwrap().0;
                     assert!(!number.is_empty() && number.bytes().all(|ch| ch.is_ascii_digit()));

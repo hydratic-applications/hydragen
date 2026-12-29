@@ -363,7 +363,8 @@ mod tests {
     #[test]
     fn inspector_question_compiler_setup_is_fatal_not_an_advisory_definition_finding() {
         let mut budget = InspectionBudget::default();
-        let document = json!({"name":"app","questions":{"q":{"type":"string"}}});
+        let document =
+            json!({"name":"app","hydragen":"=0.1.0","questions":{"q":{"type":"string"}}});
         let mut inspected = 0;
         let failure = budget
             .inspect_with(

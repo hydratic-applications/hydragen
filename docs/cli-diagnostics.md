@@ -40,8 +40,10 @@ Answer members are deleted only with proven all-selected ownership; uncertain
 data remains unchanged. Warn only for a demonstrated selected-cleanup limitation,
 not retention alone. Only the compact headline uses the status colour,
 including single-result name emphasis. Compact result section labels (`Added`,
-`Already present`, `Removed` and recorded-answer headings) use help's neutral
-bold-cyan style, with their existing dim counts. Items remain normal foreground.
+`Already present`, and `Removed`) use help's neutral bold-cyan style, with their
+existing dim counts. Items remain normal foreground. Answer-only updates use one
+compact success headline naming affected dependency labels and the destination;
+they do not append counted answer-saving sections.
 
 Style does not change a message's established channel or an operation's status.
 No-op add still uses stdout and exits zero. Plain output keeps the wording and
@@ -239,9 +241,9 @@ Here selection established that `layer-z` is not a dependency, and the selected
 file is `layer.yaml`:
 
 ```text
-✕ Error: Could not remove layer-z: it is not a dependency of this layer.
+✕ Error: Could not remove 'layer-z': it is not a dependency of this layer.
 
-  Tip: Check the layer name, or copy its entry from dependencies in 'layer.yaml'.
+  Tip: Check the name, or copy an entry from dependencies in 'layer.yaml'.
 
   No files were changed.
 ```
@@ -250,6 +252,68 @@ Use the actual selected filename for other formats. This example is a logical
 body, not a fixed-width layout: the renderer wraps prose and hangs Tip
 continuations beneath `Check`, preserving literal entries. An unavailable source
 identity is uncertain, not evidence for this unknown-selection cause.
+
+### A local layer cannot add itself
+
+For `hydragen add .` from the current layer directory, use:
+
+```text
+✕ Error: A layer cannot be added to itself.
+
+  No files were changed.
+```
+
+Use this cause only when the resolved local directory is the current layer,
+not merely when names match. Omit conflicting-source rows, duplicate identity
+paths, and the generic uniqueness rule. A non-`.` alias retains its source label;
+an existing self-dependency retains its declaration label and the correction
+`Remove this self-dependency from the current layer manifest.` Nested invocations
+keep relevant declaring-directory context.
+Attempted self-adds have no tip: the problem already explains why the action is
+not possible. The existing-declaration tip remains useful because it identifies
+stored configuration the developer needs to correct.
+
+### A new relationship would create a circular dependency
+
+If `layer-y` already depends on `layer-z`, and `layer-z` depends on `layer-x`,
+adding `layer-y` to `layer-x` should explain the proposed relationship and one
+proven chain:
+
+```text
+✕ Error: Adding layer-y to layer-x would create a circular dependency.
+
+  Cycle: layer-x -> layer-y -> layer-z -> layer-x
+  Source '../layer-y'
+  Tip: Choose a source that does not already depend on the destination layer.
+
+  No files were changed.
+```
+
+Use existing shared composition and ordered source groups for multiple failures,
+with one overall no-change state. Preserve edge/file context where needed to
+locate the relationship or distinguish repeated names. A pre-existing downstream
+cycle that does not return to the destination is not this error.
+
+If a missing, invalid, unreadable, or CLI-incompatible transitive local source
+prevents completing the check, say the dependency check could not complete and
+identify the proposed relationship, the affected edge/file, and actual cause.
+Do not label missing evidence as a circular dependency. Finite traversal work
+limits have the same incomplete-check meaning, not a claim that a deeper chain
+is invalid. A proven return path found on another branch takes precedence over
+incomplete evidence for the same proposed relationship.
+
+The local graph-work limits are 4,096 distinct directory admissions and 32,768
+processed stored-reference occurrences per invocation. Roots and previously
+loaded direct directories count on their first graph admission. Published and
+repeated references, including work replayed for another requested source, count
+as processed references. Exactly reaching a limit is allowed; attempting more
+charged work makes the check incomplete. These counters do not promise a
+wall-clock timeout or impose a maximum valid dependency-chain depth.
+
+Transitive paths resolve from each declaring layer manifest directory; do not
+reuse the outer source argument to fabricate a transitive file location.
+Published references remain intentional offline boundaries, not evidence of
+local identity or a reason to fetch from a registry.
 
 ## Operational prerequisites and paths
 

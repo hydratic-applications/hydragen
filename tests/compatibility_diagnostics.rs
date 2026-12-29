@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 mod diagnostic_assert_support;
 mod diagnostic_body_support;
 #[cfg(unix)]
+mod diagnostic_style_support;
+#[cfg(unix)]
 #[allow(dead_code)]
 mod question_pty_support;
 
@@ -557,14 +559,14 @@ fn unsupported_questionless_and_fully_answered_repeats_refuse_before_noop_or_for
                 });
                 if fully_answered {
                     source["questions"] = json!({"q":{"type":"boolean"}});
-                    destination["answers"] = json!({"rules":{"q":false}});
+                    destination["answers"] = json!({"../rules":{"q":false}});
                 }
                 fixture.source("rules", LayerManifestFormat::Json, &source);
 
                 // These inputs need neither dependencies nor answers inserted.
                 // Only the noncanonical variant would need a formatting update.
                 let answers = if fully_answered {
-                    ",\n  \"answers\": {\n    \"rules\": {\n      \"q\": false\n    }\n  }"
+                    ",\n  \"answers\": {\n    \"../rules\": {\n      \"q\": false\n    }\n  }"
                 } else {
                     ""
                 };
@@ -638,7 +640,7 @@ fn compatible_formatting_keeps_requirement_spelling_and_direct_only_scope_then_b
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         output.stdout,
-        b"No changes needed: rules is already a dependency of app.\n"
+        b"No changes needed: ../rules (rules) is already a dependency of app.\n"
     );
     assert!(output.stderr.is_empty());
     assert_eq!(snapshot(fixture.root.path()), before);
@@ -828,6 +830,12 @@ fn eligible_split_stream_terminals_refuse_mismatch_without_prompts_in_styled_and
                     text.contains("Supported Hydragen versions: =99.0.0"),
                     "{text}"
                 );
+                let selected = if current {
+                    PathBuf::from("layer.json")
+                } else {
+                    Path::new("../rules").join("layer.json")
+                };
+                assert!(text.contains(&selected.display().to_string()), "{text}");
                 assert_eq!(text.matches("No files were changed.").count(), 1, "{text}");
                 for absent in [
                     "Must not ask",
@@ -848,10 +856,7 @@ fn eligible_split_stream_terminals_refuse_mismatch_without_prompts_in_styled_and
                 if !no_color {
                     assert!(raw.lines().nth(1).unwrap().contains("\x1b[31m"), "{raw}");
                 }
-                assert!(
-                    raw.lines().skip(2).all(|line| !line.contains('\x1b')),
-                    "supporting details must remain neutral: {raw}"
-                );
+                diagnostic_style_support::assert_compact_roles(&raw, !no_color);
                 diagnostic_body_support::assert_compact(&text);
                 assert_eq!(snapshot(fixture.root.path()), before);
                 session.evidence(&format!(

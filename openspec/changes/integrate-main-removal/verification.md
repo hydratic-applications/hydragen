@@ -1,0 +1,86 @@
+# Verification
+
+## Integration scope
+
+The branch began at `9c327cc`. The first base, `c7c1599`, introduced required
+layer compatibility, compact answer-only summaries and grammatical inline lists.
+A local merge checkpoint, `b18f562`, reconciled those conflicts and explicitly
+recorded runtime verification as pending. It was not pushed alone.
+
+The fetched base then advanced to
+`0e030262ea849dad1a18b18c26f199b37fa3d863`, adding local self-add and bounded
+new-edge cycle checks. The final validation target is the combined tree after
+that second merge, not the first checkpoint.
+
+## Source review
+
+Independent review approved the shared compatibility boundary, operation-specific
+removal proof, typed compatibility diagnostics, retained-reference labels,
+compact answer summaries and shared inline grammar.
+
+The new-edge graph integration preserves incoming identity, budgets and failure
+facts while retaining the branch's effective declaration/answer-key capture.
+Removal does not acquire graph traversal. A graph-budget fixture now uses two
+distinct stored spellings for one directory so it remains valid under strict
+answer-key uniqueness; explicit duplicate-key rejection coverage remains.
+
+The current development corpus's answer-persistence case supplies and expects
+`./shared` rather than the former declared-name key `shared`. Policy review
+approved exactly those two current-case changes under the 0.x policy. All other
+case identity, support, payload and non-mutation assertions remain unchanged;
+historical committed baseline evidence and evaluator logic are not rewritten.
+
+## Execution status
+
+All source and test lanes were frozen and independently reviewed before runtime
+verification. Resource admission initially waited for macOS memory pressure; the
+reported two-hour delay was queue time, not compiler or test execution.
+
+The first compilation found a test-only type-inference error, corrected with an
+explicit `Option<String>`. Subsequent compilation passed every target. Clippy
+then exposed larger nested error payloads; localized boxes preserve concrete
+source chains and state while reducing their storage. These corrections preceded
+the fresh combined gate reported below. Intermediate lint or compilation results
+were not counted as passing full test suites.
+
+The fresh gate `merge-removal-gates-2r32z38e` passed:
+
+- Stable compilation of every test target.
+- All-target stable Clippy with warnings denied.
+- Formatting.
+- Stable: **1,230 passed, 0 failed, 1 existing ignored**, 48 targets.
+- Rust 1.89.0: **1,230 passed, 0 failed, 1 existing ignored**, 48 targets.
+- Pinned Python compatibility-helper safeguards: **39 passed**.
+
+The PR-mode corpus check initially stopped on the current development
+`add-local-incomplete-refusal` case: its required headline fragment ends with the
+former period, while the reviewed logical action/cause headline uses a colon.
+Explicit policy review approved replacing that period with the exact colon,
+retaining every other field. This is the third specifically reviewed adjustment
+to the current 0.x corpus, not an immutable historical-baseline correction.
+
+After that data-only correction, `merge-removal-compat-gates-ciqh28_k` passed
+all **39 helper safeguards** again and the **PR-mode candidate corpus and
+assessment check**, using the same explicit immutable comparison base.
+Evaluator/helper code, support ranges and historical expectations are unchanged.
+Rust source did not change after the passing 1,230-test runs, so those results
+remain the combined-source evidence rather than a claim of a new Rust execution.
+
+Raw/plain terminal transcripts are retained under
+`merge-removal-gates-2r32z38e/terminal/{stable,msrv}`. Review covered narrow cycle
+output, incomplete nested-edge attribution and compact guided answer-only
+completion. Logical headline wrapping, literal path overflow, neutral supporting
+fields, graph arrow syntax, shared labels and natural conjunctions remain
+distinct and readable.
+
+## Delivery and limits
+
+The combined verification gates pass. Commit and push after final evidence review,
+preserving both histories without rebasing or force-pushing. Local CLI installation
+and user fixture updates are outside this request.
+
+Version remains `0.1.0`; no release-readiness claim is made by this development
+merge. Execution was on Apple Silicon macOS, using serial tests, one Cargo build
+job, stable Rust and Rust 1.89.0. Python 3.14 used an isolated environment with
+`jsonschema==4.25.1`. Linux/Windows and default-parallel execution were not run.
+The compatibility evaluator is a repository check, not a publishing gate.

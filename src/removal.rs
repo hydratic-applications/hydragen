@@ -850,7 +850,7 @@ pub(crate) fn expected_document(
 
 #[derive(Debug)]
 pub enum RemoveApplicationError {
-    Preparation(layer_manifest::edit::EditError),
+    Preparation(Box<layer_manifest::edit::EditError>),
     Replacement(crate::replacement::ReplaceLayerManifestError),
 }
 
@@ -865,7 +865,7 @@ impl fmt::Display for RemoveApplicationError {
 impl std::error::Error for RemoveApplicationError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Preparation(error) => Some(error),
+            Self::Preparation(error) => Some(error.as_ref()),
             Self::Replacement(error) => Some(error),
         }
     }
@@ -883,7 +883,8 @@ fn apply_remove_with(
     plan: &RemovePlan,
     prepare: impl FnOnce(&RemovePlan) -> Result<String, layer_manifest::edit::EditError>,
 ) -> Result<RemovalOutcome<'_>, RemoveApplicationError> {
-    let candidate = prepare(plan).map_err(RemoveApplicationError::Preparation)?;
+    let candidate =
+        prepare(plan).map_err(|error| RemoveApplicationError::Preparation(Box::new(error)))?;
     crate::replacement::replace_layer_manifest(&plan.current.path, candidate.as_bytes())
         .map_err(RemoveApplicationError::Replacement)?;
     Ok(RemovalOutcome { plan })
@@ -913,6 +914,30 @@ mod core_tests;
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn boxed_preparation_preserves_concrete_error_source_identity() {
+        use std::error::Error;
+
+        let source = Box::new(layer_manifest::edit::EditError::InvalidCandidate {
+            path: "layer.json".into(),
+            format: layer_manifest::LayerManifestFormat::Json,
+            source: LayerManifestError::Missing {
+                directory: "missing".into(),
+            },
+        });
+        let pointer = source.as_ref() as *const layer_manifest::edit::EditError;
+        let expected = source.to_string();
+        let error = RemoveApplicationError::Preparation(source);
+        assert_eq!(error.to_string(), expected);
+        let concrete = error
+            .source()
+            .unwrap()
+            .downcast_ref::<layer_manifest::edit::EditError>()
+            .expect("preparation exposes EditError, not its Box");
+        assert!(std::ptr::eq(concrete, pointer));
+        assert!(concrete.source().unwrap().is::<LayerManifestError>());
+    }
 
     fn requests(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).into()).collect()

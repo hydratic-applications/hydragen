@@ -14,6 +14,8 @@ would leave operational eligibility and test fixtures inconsistent.
   and inline separators, rather than flattening completed diagnostic strings.
 - Reconcile current documentation and regression fixtures without changing
   immutable compatibility evidence or installing a local executable.
+- Incorporate the newer base's self-add and bounded new-edge cycle checks without
+  extending them to removal or re-adds.
 
 ## Capabilities
 

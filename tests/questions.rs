@@ -26,13 +26,22 @@ fn frozen_sources_keep_request_and_lexical_question_order_and_ignore_unrequested
     write(
         root.path(),
         "unrequested",
-        json!({"hydragen":"=0.1.0", "name":"unrequested","questions":{"ignored":false}}),
+        json!({"hydragen":"=0.1.0", "name":"unrequested",
+            "dependencies":["../unavailable"],"questions":{"ignored":false}}),
     );
     let b = write(
         root.path(),
         "b",
-        json!({"hydragen":"=0.1.0", "name":"b","dependencies":["../unavailable"],"questions":{
+        json!({"hydragen":"=0.1.0", "name":"b","dependencies":["../transitive"],"questions":{
         "zebra":{"choices":["old"]},"alpha":true}}),
+    );
+    // New-edge verification loads this layer, but its required unanswered
+    // question must not become part of direct-source answer collection.
+    let transitive = write(
+        root.path(),
+        "transitive",
+        json!({"hydragen":"=0.1.0", "name":"transitive",
+            "questions":{"not_requested":{"type":"string"}}}),
     );
     write(
         root.path(),
@@ -40,6 +49,11 @@ fn frozen_sources_keep_request_and_lexical_question_order_and_ignore_unrequested
         json!({"hydragen":"=0.1.0", "name":"a","questions":{"q":true}}),
     );
     let plan = prepare_add(&app, &["../b".into(), "../a".into(), "../b/./".into()]).unwrap();
+    assert!(
+        plan.discoveries()
+            .iter()
+            .any(|discovery| discovery.directory == transitive.canonicalize().unwrap())
+    );
     fs::write(
         b.join("layer.json"),
         json!({"hydragen":"=0.1.0", "name":"changed","questions":{"new":false}}).to_string(),
@@ -67,6 +81,8 @@ fn frozen_sources_keep_request_and_lexical_question_order_and_ignore_unrequested
     }
     let additions = questions.complete(&supplied).unwrap();
     assert_eq!(additions.saved_layers(), ["b", "a"]);
+    assert!(!additions.saved_layers().contains(&"transitive"));
+    assert!(!additions.saved_layers().contains(&"unrequested"));
     assert_eq!(additions.answer_count(), 3);
     assert_eq!(plan.requested_sources().len(), 2);
     assert_eq!(plan.requested_sources()[0].layer.metadata.name, "b");

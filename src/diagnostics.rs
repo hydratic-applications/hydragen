@@ -110,7 +110,7 @@ pub enum AddCommandError {
         failure: hydragen::dependencies::AddFailure,
         invocation: PathBuf,
     },
-    Edit(hydragen::layer_manifest::edit::EditError),
+    Edit(Box<hydragen::layer_manifest::edit::EditError>),
     Questions(hydragen::questions::QuestionFailure),
     AnswerInput {
         failure: hydragen::questions::QuestionFailure,
@@ -139,7 +139,7 @@ impl std::error::Error for AddCommandError {
         Some(match self {
             Self::CurrentDirectory(source) | Self::Completion { source, .. } => source,
             Self::Verification { failure, .. } => failure,
-            Self::Edit(source) => source,
+            Self::Edit(source) => source.as_ref(),
             Self::Questions(source) => source,
             Self::AnswerInput { failure, .. } => failure,
             Self::Input(source) => source,
@@ -644,11 +644,11 @@ mod tests {
                 "No layer manifest found in this directory or its parents.",
             ),
             (
-                AddCommandError::Edit(EditError::UnintendedChange {
+                AddCommandError::Edit(Box::new(EditError::UnintendedChange {
                     path: "/app/layer.yaml".into(),
                     format: LayerManifestFormat::Yaml,
                     reason: "unexpected answer removal".into(),
-                }),
+                })),
                 "Refused unsafe edit",
             ),
             (
@@ -719,7 +719,7 @@ mod tests {
                 AddCommandError::Edit(expected) => {
                     assert!(std::ptr::eq(
                         source.downcast_ref::<EditError>().unwrap(),
-                        expected
+                        expected.as_ref()
                     ));
                 }
                 AddCommandError::Questions(expected)

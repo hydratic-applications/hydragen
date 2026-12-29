@@ -675,7 +675,7 @@ fn run_add_delivering(
         &plan.new_references().collect::<Vec<_>>(),
         &answers,
     )
-    .map_err(AddCommandError::Edit)?;
+    .map_err(|source| AddCommandError::Edit(Box::new(source)))?;
     let state = if candidate.as_bytes() == plan.current().source.as_bytes() {
         AddCompletionState::Unchanged
     } else {

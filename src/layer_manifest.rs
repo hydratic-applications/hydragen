@@ -826,6 +826,7 @@ mod compatibility_tests {
         let document = json!({
             "name":"example",
             "hydragen":compatibility::init_requirement().unwrap(),
+            "dependencies":["example@1.0.0"],
             "author":{"name":"A","compatibility":literal},
             "questions":{"config":{
                 "type":"object",
@@ -853,7 +854,7 @@ mod compatibility_tests {
             let candidate = edit::append_dependencies(&loaded, &["../shared"]).unwrap();
             let updated = parse_source(Path::new(format.filename()), format, candidate).unwrap();
             let mut expected = document.clone();
-            expected["dependencies"] = json!(["../shared"]);
+            expected["dependencies"] = json!(["example@1.0.0", "../shared"]);
             assert_eq!(updated.document, expected);
             for field in ["author", "questions", "answers", "custom"] {
                 assert_eq!(updated.document[field], document[field]);

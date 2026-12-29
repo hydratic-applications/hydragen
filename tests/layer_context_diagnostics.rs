@@ -116,6 +116,7 @@ fn nested_exact_removal_with_no_valid_destination_name_attributes_its_silent_suc
         let nested = root.path().join("src/deep");
         fs::create_dir_all(&nested).unwrap();
         let mut document = json!({
+            "hydragen": "=0.1.0",
             "author": 42,
             "dependencies": ["./absent"],
             "answers": {

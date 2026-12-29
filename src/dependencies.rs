@@ -1,7 +1,7 @@
 //! Read-only direct-dependency verification and ordered local-add preparation.
 //!
 //! No operation here edits files, stages output, writes terminal messages, consults
-//! a registry, or traverses a target's dependencies. A plan is an observation, not
+//! a registry. New local edges receive a bounded reachability check. A plan is an observation, not
 //! a lock or a promise that the filesystem will remain unchanged.
 
 use std::collections::{HashMap, HashSet};
@@ -159,6 +159,24 @@ impl std::error::Error for AddFailure {}
 
 #[derive(Debug)]
 pub enum DependencyError {
+    SelfDependency {
+        directory: PathBuf,
+    },
+    LocalCycle {
+        source: String,
+        destination: String,
+        chain: Vec<CycleLayer>,
+    },
+    LocalCheckIncomplete {
+        source: String,
+        destination: String,
+        edge: Option<Box<LocalEdge>>,
+        cause: Box<DependencyError>,
+    },
+    GraphBudget {
+        resource: &'static str,
+        limit: usize,
+    },
     Schema(schema::Error),
     LayerManifest(Arc<LayerManifestError>),
     Io {
@@ -195,6 +213,48 @@ pub enum DependencyError {
 impl fmt::Display for DependencyError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::SelfDependency { .. } => {
+                formatter.write_str("A layer cannot be added to itself.")
+            }
+            Self::LocalCycle {
+                source,
+                destination,
+                chain,
+            } => {
+                write!(
+                    formatter,
+                    "Adding {} to {} would create a circular dependency. Cycle: ",
+                    display(source),
+                    display(destination)
+                )?;
+                for (index, layer) in chain.iter().enumerate() {
+                    if index > 0 {
+                        formatter.write_str(" -> ")?;
+                    }
+                    write!(
+                        formatter,
+                        "{} ({})",
+                        display(&layer.name),
+                        display(layer.directory.display())
+                    )?;
+                }
+                Ok(())
+            }
+            Self::LocalCheckIncomplete {
+                source,
+                destination,
+                cause,
+                ..
+            } => write!(
+                formatter,
+                "Could not complete the local dependency check for adding {} to {}: {cause}",
+                display(source),
+                display(destination)
+            ),
+            Self::GraphBudget { resource, limit } => write!(
+                formatter,
+                "Local dependency check reached its {resource} work budget ({limit})."
+            ),
             Self::Schema(error) => error.fmt(formatter),
             Self::LayerManifest(error) => error.fmt(formatter),
             Self::Io {
@@ -266,8 +326,179 @@ impl std::error::Error for DependencyError {
             Self::Schema(error) => Some(error),
             Self::LayerManifest(error) => Some(error.as_ref()),
             Self::Io { source, .. } => Some(source),
+            Self::LocalCheckIncomplete { cause, .. } => Some(cause.as_ref()),
             _ => None,
         }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CycleLayer {
+    pub name: String,
+    pub directory: PathBuf,
+}
+
+/// Inner graph context is independent of the outer requested-source origin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalEdge {
+    pub directory: PathBuf,
+    pub reference: String,
+    pub index: usize,
+    pub target: Option<PathBuf>,
+    pub selected_file: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy)]
+struct GraphLimits {
+    directories: usize,
+    references: usize,
+}
+
+impl Default for GraphLimits {
+    fn default() -> Self {
+        Self {
+            directories: 4096,
+            references: 32768,
+        }
+    }
+}
+
+struct GraphWork {
+    limits: GraphLimits,
+    admitted: HashSet<PathBuf>,
+    references: usize,
+}
+
+impl GraphWork {
+    fn admit(&mut self, directory: &Path) -> Result<(), DependencyError> {
+        if !self.admitted.contains(directory) {
+            if self.admitted.len() == self.limits.directories {
+                return Err(DependencyError::GraphBudget {
+                    resource: "directory",
+                    limit: self.limits.directories,
+                });
+            }
+            self.admitted.insert(directory.to_owned());
+        }
+        Ok(())
+    }
+
+    fn reference(&mut self) -> Result<(), DependencyError> {
+        if self.references == self.limits.references {
+            return Err(DependencyError::GraphBudget {
+                resource: "reference",
+                limit: self.limits.references,
+            });
+        }
+        self.references += 1;
+        Ok(())
+    }
+}
+
+fn check_new_edge(
+    entry: &DeclaredDependency,
+    destination: &LoadedLayerManifest,
+    directory: &Path,
+    cache: &mut DirectoryCache,
+    work: &mut GraphWork,
+) -> Result<(), DependencyError> {
+    let DependencySource::Local { directory: root } = &entry.source else {
+        unreachable!("only new local edges are checked");
+    };
+    let incomplete = |edge: Option<LocalEdge>, cause| DependencyError::LocalCheckIncomplete {
+        source: entry.name.clone(),
+        destination: destination.metadata.name.clone(),
+        edge: edge.map(Box::new),
+        cause: Box::new(cause),
+    };
+    work.admit(root).map_err(|cause| incomplete(None, cause))?;
+    let loaded = cache.load(root).map_err(|cause| incomplete(None, cause))?;
+    let mut stack = vec![(root.clone(), loaded, 0usize)];
+    let mut visited = HashSet::from([root.clone()]);
+    let mut predecessors: HashMap<PathBuf, PathBuf> = HashMap::new();
+    let mut names = HashMap::from([(root.clone(), entry.name.clone())]);
+    let mut first_incomplete = None;
+    while let Some((base, loaded, index)) = stack.last_mut() {
+        let references = loaded
+            .document
+            .get("dependencies")
+            .and_then(|value| value.as_array());
+        let Some(reference) = references.and_then(|values| values.get(*index)) else {
+            stack.pop();
+            continue;
+        };
+        let reference = reference.as_str().expect("validated dependency string");
+        let mut edge = LocalEdge {
+            directory: base.clone(),
+            reference: reference.to_owned(),
+            index: *index,
+            target: None,
+            selected_file: None,
+        };
+        *index += 1;
+        if let Err(cause) = work.reference() {
+            first_incomplete.get_or_insert_with(|| incomplete(Some(edge), cause));
+            break; // Every remaining edge would require the same exhausted counter.
+        }
+        let result = (|| {
+            let reference = match schema::classify_reference(reference)? {
+                Reference::Published { .. } => return Ok(None),
+                Reference::Local(reference) => reference,
+            };
+            let target = directory_identity(&local_path(base, reference)?)?;
+            edge.target = Some(target.clone());
+            work.admit(&target)?;
+            let result = cache.load(&target);
+            edge.selected_file = cache
+                .directories
+                .get(&target)
+                .and_then(|cached| cached.discovery.as_ref().ok())
+                .and_then(|discovery| discovery.selected())
+                .map(|selected| selected.path.clone());
+            let loaded = result?;
+            Ok::<_, DependencyError>(Some((target, loaded)))
+        })();
+        match result {
+            Err(cause) => {
+                first_incomplete.get_or_insert_with(|| incomplete(Some(edge), cause));
+            }
+            Ok(None) => {}
+            Ok(Some((target, next))) => {
+                if target == directory {
+                    let mut path = vec![base.clone()];
+                    while path.last().unwrap() != root {
+                        path.push(predecessors[path.last().unwrap()].clone());
+                    }
+                    path.reverse();
+                    let mut chain = vec![CycleLayer {
+                        name: destination.metadata.name.clone(),
+                        directory: directory.to_owned(),
+                    }];
+                    chain.extend(path.into_iter().map(|directory| CycleLayer {
+                        name: names[&directory].clone(),
+                        directory,
+                    }));
+                    chain.push(chain[0].clone());
+                    return Err(DependencyError::LocalCycle {
+                        source: entry.name.clone(),
+                        destination: destination.metadata.name.clone(),
+                        chain,
+                    });
+                }
+                if visited.insert(target.clone()) {
+                    predecessors.insert(target.clone(), base.clone());
+                    names.insert(target.clone(), next.metadata.name.clone());
+                    stack.push((target, next, 0));
+                }
+            }
+        }
+    }
+    first_incomplete.map_or(Ok(()), Err)
+}
+
+impl From<schema::Error> for DependencyError {
+    fn from(error: schema::Error) -> Self {
+        Self::Schema(error)
     }
 }
 
@@ -465,6 +696,15 @@ fn prepare_add_inspecting_current(
     sources: &[String],
     inspect: impl FnOnce(&Path) -> io::Result<fs::Metadata>,
 ) -> Result<AddPlan, AddFailure> {
+    prepare_add_with_limits(invocation, sources, inspect, GraphLimits::default())
+}
+
+fn prepare_add_with_limits(
+    invocation: &Path,
+    sources: &[String],
+    inspect: impl FnOnce(&Path) -> io::Result<fs::Metadata>,
+    limits: GraphLimits,
+) -> Result<AddPlan, AddFailure> {
     crate::compatibility::ensure_ready().map_err(|error| AddFailure {
         directory: None,
         discoveries: Vec::new(),
@@ -548,6 +788,16 @@ fn prepare_add_inspecting_current(
         };
         match entry {
             Ok(entry) => {
+                if matches!(&entry.source, DependencySource::Local { directory: target } if target == &directory)
+                {
+                    errors.push(DependencyFailure {
+                        origin,
+                        error: DependencyError::SelfDependency {
+                            directory: directory.clone(),
+                        },
+                    });
+                    continue;
+                }
                 if let Some(previous) = claims.get(&entry.name) {
                     errors.push(DependencyFailure {
                         origin,
@@ -589,6 +839,16 @@ fn prepare_add_inspecting_current(
                 continue;
             }
         };
+        if matches!(&entry.source, DependencySource::Local { directory: target } if target == &directory)
+        {
+            errors.push(DependencyFailure {
+                origin,
+                error: DependencyError::SelfDependency {
+                    directory: directory.clone(),
+                },
+            });
+            continue;
+        }
         let effective = if let Some(previous) = claims.get(&entry.name) {
             let incoming = NameClaim::dependency(&entry);
             if previous.origin != SourceOrigin::Current && previous.directory == incoming.directory
@@ -652,6 +912,24 @@ fn prepare_add_inspecting_current(
             });
         }
     }
+    let mut work = GraphWork {
+        limits,
+        admitted: HashSet::new(),
+        references: 0,
+    };
+    for entry in &added {
+        if let Err(error) = check_new_edge(entry, &current, &directory, &mut cache, &mut work) {
+            errors.push(DependencyFailure {
+                origin: entry.origin.clone(),
+                error,
+            });
+        }
+    }
+    errors.sort_by_key(|failure| match failure.origin {
+        SourceOrigin::Current => (0, 0),
+        SourceOrigin::Existing { index, .. } => (1, index),
+        SourceOrigin::Argument { index, .. } => (2, index),
+    });
     if !errors.is_empty() {
         return Err(AddFailure {
             directory: Some(directory),
@@ -953,6 +1231,230 @@ mod tests {
     }
 
     #[test]
+    fn retained_alias_readds_preserve_answer_keys_without_transitive_audit_or_graph_charge() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        let source = root.path().join("source");
+        write_layer(
+            &source,
+            "source",
+            json!({"dependencies":["../unavailable"]}),
+        );
+        let before = write_layer(
+            &app,
+            "app",
+            json!({
+                "dependencies":["../source"],
+                "answers":{"../source":{"saved":false}}
+            }),
+        );
+        let plan = prepare_add_with_limits(
+            &app,
+            &[".././source".into(), "../source".into()],
+            |path| fs::symlink_metadata(path),
+            GraphLimits {
+                directories: 0,
+                references: 0,
+            },
+        )
+        .unwrap();
+        assert!(plan.added().is_empty());
+        assert_eq!(plan.already_present().len(), 1);
+        let [requested] = plan.requested_sources() else {
+            panic!("aliases must retain one requested source");
+        };
+        assert_eq!(requested.dependency.reference, "../source");
+        assert_eq!(requested.answer_key.as_str(), "../source");
+        assert!(matches!(&requested.dependency.origin,
+            SourceOrigin::Existing { index: 0, reference } if reference == "../source"));
+        assert!(matches!(&requested.argument_origin,
+            SourceOrigin::Argument { index: 0, reference } if reference == ".././source"));
+        assert_eq!(plan.discoveries().len(), 2);
+        assert_eq!(fs::read_to_string(app.join("layer.json")).unwrap(), before);
+    }
+
+    #[test]
+    fn repeated_new_aliases_freeze_first_reference_and_run_one_new_edge_check() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        write_layer(&app, "app", json!({}));
+        write_layer(&root.path().join("source"), "source", json!({}));
+        let plan = prepare_add_with_limits(
+            &app,
+            &[".././source".into(), "../source".into()],
+            |path| fs::symlink_metadata(path),
+            GraphLimits {
+                directories: 1,
+                references: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(plan.added().len(), 1);
+        assert!(plan.already_present().is_empty());
+        let [requested] = plan.requested_sources() else {
+            panic!("repeated new aliases must share the first retained declaration");
+        };
+        assert_eq!(requested.dependency.reference, ".././source");
+        assert_eq!(requested.answer_key.as_str(), ".././source");
+        assert!(matches!(&requested.dependency.origin,
+            SourceOrigin::Argument { index: 0, reference } if reference == ".././source"));
+    }
+
+    #[test]
+    fn duplicate_declaration_keys_remain_invalid_before_graph_work() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        let source = root.path().join("source");
+        write_layer(&app, "app", json!({}));
+        write_layer(
+            &source,
+            "source",
+            json!({"dependencies":["../leaf","../leaf"]}),
+        );
+        write_layer(&root.path().join("leaf"), "leaf", json!({}));
+        let failure = prepare_add(&app, &["../source".into()]).unwrap_err();
+        assert!(matches!(&failure.errors[0].error,
+        DependencyError::LayerManifest(error)
+            if matches!(error.as_ref(), LayerManifestError::Metadata {
+                source: layer_manifest::MetadataError::Schema(schema::Error::Association(_)), ..
+            })));
+        assert_eq!(failure.discoveries.len(), 2);
+    }
+
+    #[test]
+    fn exhausted_node_budget_preserves_a_later_admitted_return_path_and_blocks_a_new_root() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        write_layer(&app, "app", json!({}));
+        write_layer(
+            &root.path().join("b"),
+            "b",
+            json!({"dependencies":["../app"]}),
+        );
+        write_layer(
+            &root.path().join("c"),
+            "c",
+            json!({"dependencies":["../d", "../b"]}),
+        );
+        write_layer(&root.path().join("d"), "d", json!({}));
+        write_layer(&root.path().join("e"), "e", json!({}));
+        let failure = prepare_add_with_limits(
+            &app,
+            &["../b".into(), "../c".into(), "../e".into()],
+            |path| fs::symlink_metadata(path),
+            GraphLimits {
+                directories: 3,
+                references: 10,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(failure.errors.len(), 3);
+        for (index, error) in failure.errors.iter().enumerate() {
+            assert!(
+                matches!(error.origin, SourceOrigin::Argument { index: actual, .. } if actual == index)
+            );
+        }
+        let DependencyError::LocalCycle { chain, .. } = &failure.errors[0].error else {
+            panic!("first root admits the destination while proving its cycle");
+        };
+        assert_eq!(
+            chain
+                .iter()
+                .map(|layer| layer.name.as_str())
+                .collect::<Vec<_>>(),
+            ["app", "b", "app"]
+        );
+        let DependencyError::LocalCycle { chain, .. } = &failure.errors[1].error else {
+            panic!("C's unresolved D branch must not hide the admitted B-to-app proof");
+        };
+        assert_eq!(
+            chain
+                .iter()
+                .map(|layer| layer.name.as_str())
+                .collect::<Vec<_>>(),
+            ["app", "c", "b", "app"]
+        );
+        assert!(matches!(&failure.errors[2].error,
+            DependencyError::LocalCheckIncomplete { edge: None, cause, .. }
+            if matches!(cause.as_ref(), DependencyError::GraphBudget { resource: "directory", limit: 3 })));
+        // E's direct-cache hit still needs admission. D is not even discovered
+        // after its graph admission is refused.
+        assert!(
+            !failure
+                .discoveries
+                .iter()
+                .any(|discovery| discovery.directory
+                    == root.path().join("d").canonicalize().unwrap())
+        );
+    }
+
+    #[test]
+    fn graph_work_limits_charge_roots_cache_hits_replays_and_share_across_sources() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        let b = root.path().join("b");
+        let c = root.path().join("c");
+        write_layer(&app, "app", json!({}));
+        write_layer(
+            &b,
+            "b",
+            // Distinct declaration-derived keys may resolve to the same local
+            // identity. Exact duplicate keys are rejected by strict loading.
+            json!({"dependencies":["../c", "opaque@1.0.0", ".././c"]}),
+        );
+        write_layer(&c, "c", json!({}));
+        let run = |sources: &[&str], directories, references| {
+            prepare_add_with_limits(
+                &app,
+                &sources
+                    .iter()
+                    .map(|value| (*value).to_owned())
+                    .collect::<Vec<_>>(),
+                |path| fs::symlink_metadata(path),
+                GraphLimits {
+                    directories,
+                    references,
+                },
+            )
+        };
+        assert!(run(&["../b"], 2, 3).is_ok()); // exact limits allowed
+        for (directories, references, resource) in [
+            (1, 3, "directory"),
+            (2, 2, "reference"),
+            (0, 3, "directory"),
+        ] {
+            let failure = run(&["../b"], directories, references).unwrap_err();
+            assert!(matches!(&failure.errors[0].error,
+                DependencyError::LocalCheckIncomplete { cause, .. }
+                if matches!(cause.as_ref(), DependencyError::GraphBudget { resource: actual, .. } if *actual == resource)));
+        }
+        // C was already loaded directly, but still counts when admitted to B's graph.
+        assert!(run(&["../c", "../b"], 2, 3).is_ok());
+        assert!(run(&["../c", "../b"], 1, 3).is_err());
+        let d = root.path().join("d");
+        write_layer(&d, "d", json!({"dependencies":["../b"]}));
+        // The second root replays B's stored occurrences; cache hits are not free work.
+        assert!(run(&["../b", "../d"], 3, 7).is_ok());
+        let failure = run(&["../b", "../d"], 3, 6).unwrap_err();
+        assert_eq!(failure.errors.len(), 1);
+        assert!(matches!(
+            failure.errors[0].origin,
+            SourceOrigin::Argument { index: 1, .. }
+        ));
+        // A later already-admitted leaf needs no new charged operation, even
+        // after another source exhausted the shared reference allowance.
+        let failure = run(&["../b", "../d", "../c"], 3, 3).unwrap_err();
+        assert_eq!(failure.errors.len(), 1);
+        assert!(matches!(
+            failure.errors[0].origin,
+            SourceOrigin::Argument { index: 1, .. }
+        ));
+        // Re-adds incur no graph charge even with zero budgets.
+        write_layer(&app, "app", json!({"dependencies":["../b"]}));
+        assert!(run(&["../b"], 0, 0).is_ok());
+    }
+
+    #[test]
     fn compatibility_checks_cover_current_existing_requested_and_repeat_before_any_staging() {
         for failing in ["current", "existing", "requested", "repeat"] {
             let root = tempfile::tempdir().unwrap();
@@ -1012,7 +1514,7 @@ mod tests {
     }
 
     #[test]
-    fn independent_unsupported_batch_sources_stay_ordered_and_transitives_are_not_loaded() {
+    fn independent_unsupported_and_incomplete_batch_sources_stay_ordered() {
         let root = tempfile::tempdir().unwrap();
         let app = root.path().join("app");
         write_layer(&app, "app", json!({}));
@@ -1026,20 +1528,23 @@ mod tests {
                 "dependencies":["../absent", "published@1.2.3"],
             }),
         );
-        let plan = prepare_add(&app, &["../supported".into()]).unwrap();
-        assert_eq!(plan.added()[0].name, "supported");
+        let failure = prepare_add(&app, &["../supported".into()]).unwrap_err();
+        assert!(matches!(
+            failure.errors[0].error,
+            DependencyError::LocalCheckIncomplete { .. }
+        ));
         let failure = prepare_add(
             &app,
             &["../first".into(), "../supported".into(), "../last".into()],
         )
         .unwrap_err();
-        assert_eq!(failure.errors.len(), 2);
+        assert_eq!(failure.errors.len(), 3);
         assert!(matches!(
             failure.errors[0].origin,
             SourceOrigin::Argument { index: 0, .. }
         ));
         assert!(matches!(
-            failure.errors[1].origin,
+            failure.errors[2].origin,
             SourceOrigin::Argument { index: 2, .. }
         ));
         assert_eq!(fs::read_dir(&app).unwrap().count(), 1);

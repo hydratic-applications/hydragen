@@ -85,12 +85,11 @@ fn removal_preserves_declaration_text_and_rechecks_original_eligibility_before_r
     plan.current.document["hydragen"] = json!("=99.0.0");
     assert!(matches!(
         apply_remove(&plan),
-        Err(RemoveApplicationError::Preparation(
-            layer_manifest::edit::EditError::InvalidCandidate {
+        Err(RemoveApplicationError::Preparation(source))
+            if matches!(source.as_ref(), layer_manifest::edit::EditError::InvalidCandidate {
                 source: LayerManifestError::Compatibility { .. },
                 ..
-            }
-        ))
+            })
     ));
     assert_eq!(
         fs::read_to_string(root.path().join("layer.json")).unwrap(),
@@ -879,9 +878,8 @@ fn generated_removal_candidate_guarded_decode_failure_propagates_before_staging(
     assert!(generated);
     assert!(matches!(
         failure,
-        RemoveApplicationError::Preparation(
-            layer_manifest::edit::EditError::UnsupportedEdit { .. }
-        )
+        RemoveApplicationError::Preparation(ref source)
+            if matches!(source.as_ref(), layer_manifest::edit::EditError::UnsupportedEdit { .. })
     ));
     assert!(!failure.to_string().contains("secret"));
     assert_eq!(fs::read(&path).unwrap(), original);
@@ -924,9 +922,8 @@ fn generated_removal_candidate_decoded_inequality_propagates_before_staging() {
     assert!(generated);
     assert!(matches!(
         failure,
-        RemoveApplicationError::Preparation(
-            layer_manifest::edit::EditError::UnsupportedEdit { .. }
-        )
+        RemoveApplicationError::Preparation(ref source)
+            if matches!(source.as_ref(), layer_manifest::edit::EditError::UnsupportedEdit { .. })
     ));
     assert!(!failure.to_string().contains("secret"));
     assert_eq!(fs::read(&path).unwrap(), original);

@@ -38,9 +38,19 @@ impl Fixture {
         let directory = self.root.path().join(name);
         fs::create_dir(&directory).unwrap();
         let path = directory.join("layer.json");
+        let transitive = self.root.path().join("not-a-transitive-questionnaire");
+        if !transitive.exists() {
+            fs::create_dir(&transitive).unwrap();
+            let path = transitive.join("layer.json");
+            let bytes =
+                br#"{"name":"transitive","hydragen":"=0.1.0","questions":{"never_collected":false}}"#
+                    .to_vec();
+            fs::write(&path, &bytes).unwrap();
+            self.sources.push((path, bytes));
+        }
         let bytes = json!({
             "name": name, "hydragen":"=0.1.0", "questions": questions,
-            // Direct collection must not traverse an unavailable transitive path.
+            // Graph checks may load this layer; answer collection must ignore it.
             "dependencies": ["../not-a-transitive-questionnaire"]
         })
         .to_string()
@@ -1470,8 +1480,18 @@ fn inline_grammar_and_vertical_groups_stay_distinct_at_review_widths() {
                     }
                     _ => {
                         assert!(stdout.is_empty());
-                        assert!(
-                            stderr.contains("Dependency checks failed (2 errors)."),
+                        let headline = stderr
+                            .trim_start_matches('\n')
+                            .split_once("\n\n")
+                            .expect("logical headline followed by source groups")
+                            .0;
+                        assert_eq!(
+                            headline.split_whitespace().collect::<Vec<_>>().join(" "),
+                            if no_color {
+                                "Error: Dependency checks failed (2 errors)."
+                            } else {
+                                "✕ Error: Dependency checks failed (2 errors)."
+                            },
                             "{stderr}"
                         );
                         assert!(stderr.contains("../missing-one"), "{stderr}");
@@ -1481,6 +1501,7 @@ fn inline_grammar_and_vertical_groups_stay_distinct_at_review_widths() {
                             2,
                             "{stderr}"
                         );
+                        assert_eq!(stderr.matches("No files were changed.").count(), 1);
                         assert!(
                             stderr.find("../missing-one").unwrap()
                                 < stderr.find("../missing-two").unwrap()

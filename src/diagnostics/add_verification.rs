@@ -10,7 +10,7 @@ use hydragen::diagnostic_text::display;
 use hydragen::layer_manifest::MetadataError;
 use hydragen::layer_manifest::{LayerManifestError, schema};
 
-use crate::diagnostic_body::{Diagnostic, DiagnosticText as Text, SourceGroup, SourceHeading};
+use crate::diagnostic_body::{Diagnostic, DiagnosticText as Text, Row, SourceGroup, SourceHeading};
 use crate::diagnostic_paths::{PathContext, PathRole};
 
 #[cfg(test)]
@@ -59,7 +59,10 @@ pub(super) fn diagnostic(failure: &AddFailure, invocation: &Path) -> Diagnostic 
                 .directory
                 .as_ref()
                 .is_some_and(|root| path.starts_with(root)),
-            DependencyError::CurrentSymlink { .. } | DependencyError::NameConflict { .. } => true,
+            DependencyError::CurrentSymlink { .. }
+            | DependencyError::NameConflict { .. }
+            | DependencyError::LocalCycle { .. }
+            | DependencyError::LocalCheckIncomplete { .. } => true,
             _ => false,
         })
     {
@@ -107,6 +110,10 @@ fn needs_base(problem: &DependencyFailure) -> bool {
     // These families already establish local-path interpretation. Do not add a
     // second acceptance grammar here, or treat a published claim as a path.
     match &problem.error {
+        DependencyError::SelfDependency { .. }
+        | DependencyError::LocalCycle { .. }
+        | DependencyError::LocalCheckIncomplete { .. } => relative(&problem.origin),
+        DependencyError::GraphBudget { .. } => false,
         DependencyError::Schema(_)
         | DependencyError::UnsupportedPath { .. }
         | DependencyError::PublishedAdditionUnsupported { .. } => false,
@@ -223,6 +230,13 @@ fn needs_origin_context(
 ) -> bool {
     match (origin, error) {
         (SourceOrigin::Current, _) => false,
+        (
+            _,
+            DependencyError::SelfDependency { .. }
+            | DependencyError::LocalCycle { .. }
+            | DependencyError::LocalCheckIncomplete { .. }
+            | DependencyError::GraphBudget { .. },
+        ) => false,
         (_, DependencyError::NameConflict { .. } | DependencyError::NotDirectory { .. }) => false,
         (_, DependencyError::LayerManifest(error))
             if matches!(error.as_ref(), LayerManifestError::Missing { .. }) =>
@@ -272,6 +286,166 @@ pub(super) fn adapt(
     single: bool,
 ) -> Diagnostic {
     let mut model = match error {
+        DependencyError::SelfDependency { .. } => {
+            let mut model = Diagnostic::new(Text::prose("A layer cannot be added to itself."));
+            if single
+                && (!matches!(origin, SourceOrigin::Argument { reference, .. } if reference == "."))
+            {
+                model.details.source(origin_label(origin, labels));
+            }
+            if matches!(origin, SourceOrigin::Existing { .. }) {
+                let correction =
+                    Text::prose("Remove this self-dependency from ").then_literal("dependencies");
+                model.correction = Some(
+                    match failure
+                        .discoveries
+                        .iter()
+                        .find(|discovery| Some(&discovery.directory) == failure.directory.as_ref())
+                        .and_then(|discovery| discovery.selected())
+                    {
+                        Some(selected) => correction
+                            .then_prose(" in '")
+                            .then_literal(
+                                PathContext::new(failure.directory.as_deref(), None)
+                                    .path(&selected.path, PathRole::FileSystem),
+                            )
+                            .then_prose("'."),
+                        None => correction.then_prose(" in the current layer manifest."),
+                    },
+                );
+            }
+            model
+        }
+        DependencyError::LocalCycle {
+            source,
+            destination,
+            chain,
+        } => {
+            let mut model = Diagnostic::new(
+                Text::prose("Adding ")
+                    .then_literal(display(source).to_string())
+                    .then_prose(" to ")
+                    .then_literal(display(destination).to_string())
+                    .then_prose(" would create a circular dependency."),
+            );
+            let mut identities = HashMap::new();
+            let mut ambiguous = HashSet::new();
+            for layer in chain {
+                let label = display(&layer.name).to_string();
+                if identities
+                    .insert(label.clone(), &layer.directory)
+                    .is_some_and(|previous| previous != &layer.directory)
+                {
+                    ambiguous.insert(label);
+                }
+            }
+            let paths = PathContext::new(failure.directory.as_deref(), None);
+            let mut cycle = Text::default();
+            for (index, layer) in chain.iter().enumerate() {
+                if index > 0 {
+                    // Arrows describe graph edges, not an English enumeration.
+                    cycle = cycle.then_prose(" -> ");
+                }
+                let name = display(&layer.name).to_string();
+                let disambiguate = ambiguous.contains(&name);
+                cycle = cycle.then_literal(name);
+                if disambiguate {
+                    cycle = cycle
+                        .then_prose(" (")
+                        .then_literal(paths.path(&layer.directory, PathRole::ResolvedIdentity))
+                        .then_prose(")");
+                }
+            }
+            model.details.field("Cycle:", cycle);
+            if single {
+                model.details.source(origin_label(origin, labels));
+            }
+            model.correction = Some(Text::prose(
+                "Choose a source that does not already depend on the destination layer.",
+            ));
+            model
+        }
+        DependencyError::LocalCheckIncomplete {
+            source,
+            destination,
+            edge,
+            cause,
+        } => {
+            let mut model = Diagnostic::new(
+                Text::prose("Could not complete the local dependency check for adding ")
+                    .then_literal(display(source).to_string())
+                    .then_prose(" to ")
+                    .then_literal(display(destination).to_string()),
+            );
+            if single {
+                model.details.source(origin_label(origin, labels));
+            }
+            if let Some(edge) = edge {
+                let paths = PathContext::new(failure.directory.as_deref(), None);
+                model.details.row(Row::Numbered {
+                    label: "Dependency",
+                    number: edge.index + 1,
+                    value: Text::prose("'")
+                        .then_literal(display(&edge.reference).to_string())
+                        .then_prose("' declared in '")
+                        .then_literal(paths.path(&edge.directory, PathRole::ResolvedIdentity))
+                        .then_prose("'."),
+                });
+                if let Some(path) = &edge.selected_file {
+                    model.details.field(
+                        "Selected layer manifest:",
+                        paths.path(path, PathRole::FileSystem),
+                    );
+                }
+            }
+            // Do not pass the outer argument to selected_path: the cause belongs
+            // to an inner edge, potentially several directories away.
+            let detail = if let DependencyError::NotDirectory { path } = cause.as_ref() {
+                let mut detail = Diagnostic::new(
+                    Text::prose("Local dependency '")
+                        .then_literal(
+                            PathContext::new(failure.directory.as_deref(), None)
+                                .path(path, PathRole::FileSystem),
+                        )
+                        .then_prose("' is not a directory."),
+                );
+                detail.correction = Some(Text::prose(
+                    "Correct this dependency declaration to reference an existing directory containing its own valid layer manifest, not a file.",
+                ));
+                detail
+            } else if let DependencyError::LayerManifest(error) = cause.as_ref()
+                && let LayerManifestError::NotRegular { path } = error.as_ref()
+            {
+                non_regular_layer_manifest(
+                    &PathContext::new(failure.directory.as_deref(), None)
+                        .path(path, PathRole::FileSystem),
+                    false,
+                )
+            } else {
+                adapt(cause, &SourceOrigin::Current, failure, labels, false)
+            };
+            model.summary = model.summary.then_prose(": ").then(detail.summary);
+            model.details.extend(detail.details);
+            model.correction = detail.correction.or_else(|| {
+                Some(Text::prose(
+                    "Check the reported local dependency before retrying.",
+                ))
+            });
+            model
+        }
+        DependencyError::GraphBudget { resource, limit } => {
+            let mut model = Diagnostic::new(
+                Text::prose("The local dependency check reached its ")
+                    .then_literal(display(resource).to_string())
+                    .then_prose(" work budget (")
+                    .then_literal(limit.to_string())
+                    .then_prose(")."),
+            );
+            model.correction = Some(Text::prose(
+                "Reduce the local graph work for this addition, or split the batch and retry. This limit does not prove a circular dependency.",
+            ));
+            model
+        }
         DependencyError::Schema(source) => {
             let kind = if matches!(origin, SourceOrigin::Existing { .. }) {
                 "dependency"
@@ -558,24 +732,10 @@ fn layer_manifest(
             path,
             source,
         } => io_diagnostic(action, &selected_path(path, origin, failure), source, true),
-        LayerManifestError::NotRegular { path } => {
-            let mut model = Diagnostic::new(
-                Text::prose("Could not read layer manifest '")
-                    .then_literal(selected_path(path, origin, failure))
-                    .then_prose("': the selected path is not a regular file."),
-            );
-            model
-                .details
-                .push(Text::prose(if matches!(origin, SourceOrigin::Current) {
-                    "The selected current layer manifest is not a regular file."
-                } else {
-                    "The selected path must be a regular file (or a symlink to one)."
-                }));
-            model.correction = Some(Text::prose(
-                "Use a regular layer manifest file at the selected path. Lower-priority files and parent layers are not fallbacks.",
-            ));
-            model
-        }
+        LayerManifestError::NotRegular { path } => non_regular_layer_manifest(
+            &selected_path(path, origin, failure),
+            matches!(origin, SourceOrigin::Current),
+        ),
         LayerManifestError::Decode {
             path,
             format,
@@ -598,6 +758,23 @@ fn layer_manifest(
             metadata_diagnostic(source, &selected_path(path, origin, failure))
         }
     }
+}
+
+fn non_regular_layer_manifest(path: &str, current: bool) -> Diagnostic {
+    let mut model = Diagnostic::new(
+        Text::prose("Could not read layer manifest '")
+            .then_literal(path)
+            .then_prose("': the selected path is not a regular file."),
+    );
+    model.details.push(Text::prose(if current {
+        "The selected current layer manifest is not a regular file."
+    } else {
+        "The selected path must be a regular file (or a symlink to one)."
+    }));
+    model.correction = Some(Text::prose(
+        "Use a regular layer manifest file at the selected path. Lower-priority files and parent layers are not fallbacks.",
+    ));
+    model
 }
 
 #[cfg(test)]
@@ -769,6 +946,222 @@ mod tests {
             plain.chars().all(|ch| !ch.is_control() || ch == '\n'),
             "{plain:?}"
         );
+    }
+
+    #[test]
+    fn self_dependency_dot_is_exact_and_aliases_existing_and_nested_retain_context() {
+        let error = || DependencyError::SelfDependency {
+            directory: "/work/app".into(),
+        };
+        assert_eq!(
+            body(argument(0, "."), error()),
+            "A layer cannot be added to itself.\n\nNo files were changed."
+        );
+        assert!(body(argument(0, "../alias"), error()).contains("Source '../alias'"));
+        assert!(!body(argument(0, "../alias"), error()).contains("Tip:"));
+        assert!(body(existing(0, "."), error()).contains("Remove this self-dependency"));
+        let failure = failure(vec![(argument(0, "."), error())]);
+        let model = diagnostic(&failure, Path::new("/work/app/nested"));
+        assert_family(&model);
+        assert!(
+            model
+                .body()
+                .contains("Paths are relative to layer root '/work/app'.")
+        );
+    }
+
+    #[test]
+    fn cycle_chain_disambiguates_equal_names_with_paths() {
+        use hydragen::dependencies::CycleLayer;
+        let model = diagnostic(
+            &failure(vec![(
+                argument(0, "../b"),
+                DependencyError::LocalCycle {
+                    source: "shared".into(),
+                    destination: "app".into(),
+                    chain: vec![
+                        CycleLayer {
+                            name: "app".into(),
+                            directory: "/work/app".into(),
+                        },
+                        CycleLayer {
+                            name: "shared".into(),
+                            directory: "/work/b".into(),
+                        },
+                        CycleLayer {
+                            name: "shared".into(),
+                            directory: "/work/c".into(),
+                        },
+                        CycleLayer {
+                            name: "app".into(),
+                            directory: "/work/app".into(),
+                        },
+                    ],
+                },
+            )]),
+            Path::new("/work/app"),
+        );
+        assert_family(&model);
+        assert!(
+            model
+                .body()
+                .contains("Cycle: app -> shared (../b) -> shared (../c) -> app")
+        );
+    }
+
+    #[test]
+    fn transitive_selected_file_is_not_rewritten_as_the_outer_argument() {
+        use hydragen::dependencies::LocalEdge;
+        let error = DependencyError::LocalCheckIncomplete {
+            source: "b".into(),
+            destination: "app".into(),
+            edge: Some(Box::new(LocalEdge {
+                directory: "/work/c".into(),
+                reference: "../d".into(),
+                index: 2,
+                target: Some("/work/d".into()),
+                selected_file: Some("/work/d/layer.json".into()),
+            })),
+            cause: Box::new(DependencyError::LayerManifest(Arc::new(
+                LayerManifestError::Decode {
+                    path: "/work/d/layer.json".into(),
+                    format: LayerManifestFormat::Json,
+                    message: "bad JSON".into(),
+                },
+            ))),
+        };
+        let mut failure = failure(vec![(argument(0, "../b"), error)]);
+        failure.discoveries.push(LayerManifestDiscovery {
+            directory: "/work/d".into(),
+            candidates: vec![LayerManifestCandidate {
+                path: "/work/d/layer.json".into(),
+                format: LayerManifestFormat::Json,
+            }],
+        });
+        let model = diagnostic(&failure, Path::new("/work/app"));
+        assert_family(&model);
+        let text = model.body();
+        assert!(text.contains("Source '../b'"));
+        assert!(text.contains("Dependency 3: '../d' declared in '../c'."));
+        assert!(text.contains("'/work/d/layer.json'"));
+        assert!(!text.contains("../b/layer.json"));
+    }
+
+    #[test]
+    fn graph_literals_keep_arrow_syntax_and_escape_once_at_narrow_widths() {
+        use hydragen::dependencies::CycleLayer;
+        let name = "shared layer\x1b[2J\n";
+        let model = diagnostic(
+            &failure(vec![(
+                argument(0, "../shared layer"),
+                DependencyError::LocalCycle {
+                    source: name.into(),
+                    destination: "app".into(),
+                    chain: vec![
+                        CycleLayer {
+                            name: "app".into(),
+                            directory: "/work/app".into(),
+                        },
+                        CycleLayer {
+                            name: name.into(),
+                            directory: "/work/shared layer".into(),
+                        },
+                        CycleLayer {
+                            name: "app".into(),
+                            directory: "/work/app".into(),
+                        },
+                    ],
+                },
+            )]),
+            Path::new("/work/app"),
+        );
+        assert_family(&model);
+        let canonical = model.body();
+        assert!(canonical.contains(r"Cycle: app -> shared layer\x1b[2J\n -> app"));
+        for decorated in [false, true] {
+            let output = model.render_at_width(
+                Presentation {
+                    decorated,
+                    basic: false,
+                },
+                40,
+            );
+            let plain = console::strip_ansi_codes(&output);
+            assert!(plain.contains(r"shared layer\x1b[2J\n"), "{plain}");
+            assert!(!plain.contains(r"shared layer\\x1b"));
+            assert!(plain.contains("->"));
+            assert!(!plain.contains(", and "));
+            crate::diagnostic_body::assert_neutral_supporting(&output);
+        }
+        assert_eq!(model.body(), canonical);
+    }
+
+    #[test]
+    fn graph_budget_is_incomplete_not_a_cycle_and_uses_structured_prose() {
+        let model = diagnostic(
+            &failure(vec![(
+                argument(0, "../shared"),
+                DependencyError::LocalCheckIncomplete {
+                    source: "shared".into(),
+                    destination: "app".into(),
+                    edge: None,
+                    cause: Box::new(DependencyError::GraphBudget {
+                        resource: "local directory visits",
+                        limit: 4096,
+                    }),
+                },
+            )]),
+            Path::new("/work/app"),
+        );
+        assert_family(&model);
+        let body = model.body();
+        assert!(body.starts_with("Could not complete the local dependency check for adding shared to app: The local dependency check reached its local directory visits work budget (4096)."));
+        assert!(!body.contains("Cycle:"));
+        assert!(body.contains("This limit does not prove a circular dependency."));
+        for width in [40, 80] {
+            let output = model.render_at_width(
+                Presentation {
+                    decorated: false,
+                    basic: false,
+                },
+                width,
+            );
+            assert!(output.contains("local directory visits"));
+            assert_eq!(output.matches("No files were changed.").count(), 1);
+        }
+    }
+
+    #[test]
+    fn incomplete_graph_compatibility_setup_keeps_child_cause_and_internal_recovery() {
+        let model = diagnostic(
+            &failure(vec![(
+                argument(0, "../outer"),
+                DependencyError::LocalCheckIncomplete {
+                    source: "outer".into(),
+                    destination: "app".into(),
+                    edge: None,
+                    cause: Box::new(DependencyError::LayerManifest(Arc::new(
+                        LayerManifestError::Compatibility {
+                            path: "/work/deep source/layer.toml".into(),
+                            name: None,
+                            source: hydragen::compatibility::Error::Schema(schema::Error::Setup {
+                                message: "setup unavailable\x1b[2J\n".into(),
+                                detail: None,
+                            }),
+                        },
+                    ))),
+                },
+            )]),
+            Path::new("/work/app"),
+        );
+        assert_family(&model);
+        let body = model.body();
+        assert!(body.starts_with("Could not complete the local dependency check for adding outer to app: Internal layer manifest schema error."));
+        assert!(body.contains("Layer manifest: '/work/deep source/layer.toml'"));
+        assert!(body.contains(r"setup unavailable\x1b[2J\n"));
+        assert!(body.contains("changing valid input will not resolve it"));
+        assert!(!body.contains("../outer/layer.toml"));
+        assert!(!body.contains("Cycle:"));
     }
 
     #[test]
@@ -2335,6 +2728,22 @@ mod tests {
             fs::write(&path, &original).unwrap();
             let errors = hydragen::dependencies::prepare_add(root.path(), &[]).unwrap_err();
             assert_eq!(errors.errors.len(), 1);
+            if reference == "." {
+                assert!(matches!(
+                    errors.errors[0].error,
+                    DependencyError::SelfDependency { .. }
+                ));
+                let model = diagnostic(&errors, root.path());
+                assert_family(&model);
+                let text = model.body();
+                assert!(
+                    text.contains("Remove this self-dependency from dependencies in 'layer.yaml'.")
+                );
+                assert!(text.contains("Existing dependency '.'"));
+                assert!(!text.contains("Conflicting source:"));
+                assert_eq!(fs::read_to_string(&path).unwrap(), original);
+                continue;
+            }
             let DependencyError::NameConflict { previous, .. } = &errors.errors[0].error else {
                 panic!("expected name conflict");
             };

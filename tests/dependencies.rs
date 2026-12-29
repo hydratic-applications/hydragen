@@ -181,8 +181,14 @@ fn targets_use_each_selected_format_and_validate_it_without_lower_priority_fallb
         };
         let selected = target.join(format.filename());
         fs::write(&selected, text).unwrap();
+        let failure = prepare_add(&app, &args(&["../target"])).unwrap_err();
+        assert!(matches!(
+            failure.errors[0].error,
+            DependencyError::LocalCheckIncomplete { .. }
+        ));
+        write_layer(&app, "app", &["../target"]);
         let plan = prepare_add(&app, &args(&["../target"])).unwrap();
-        assert_eq!(plan.added()[0].name, "target");
+        assert_eq!(plan.already_present()[0].name, "target");
         assert_eq!(plan.discoveries()[1].selected().unwrap().format, format);
         assert_eq!(plan.discoveries()[1].candidates.len(), 5 - index);
         fs::write(&selected, "invalid").unwrap();
@@ -283,21 +289,249 @@ fn non_directory_invocation_and_sources_are_structured_errors() {
 }
 
 #[test]
-fn target_ancestors_are_not_searched_and_chains_are_not_traversed() {
+fn shared_return_graph_produces_a_fresh_root_specific_cycle_in_argument_order() {
+    let (temporary, app) = fixture();
+    for name in ["b", "c"] {
+        write_layer(&temporary.path().join(name), name, &["../d"]);
+    }
+    write_layer(&temporary.path().join("d"), "d", &["../app"]);
+    let before = snapshot(temporary.path());
+    let failure = prepare_add(&app, &args(&["../b", "../c"])).unwrap_err();
+    assert_eq!(argument_indexes(&failure), [0, 1]);
+    for (failure, expected) in failure
+        .errors
+        .iter()
+        .zip([vec!["app", "b", "d", "app"], vec!["app", "c", "d", "app"]])
+    {
+        let DependencyError::LocalCycle { chain, .. } = &failure.error else {
+            panic!("each proposed root must retain its own proof");
+        };
+        assert_eq!(
+            chain
+                .iter()
+                .map(|layer| layer.name.as_str())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+    assert_eq!(snapshot(temporary.path()), before);
+}
+
+#[test]
+fn repeated_new_source_graph_failures_keep_only_the_first_effective_origin() {
+    let (temporary, app) = fixture();
+    let b = temporary.path().join("b");
+    write_layer(&b, "b", &[]);
+    let sources = args(&["../b/./", "../b"]);
+    #[cfg(unix)]
+    let sources = {
+        let mut sources = sources;
+        std::os::unix::fs::symlink(&b, temporary.path().join("alias")).unwrap();
+        sources.push("../alias".into());
+        sources
+    };
+    for reference in ["../app", "../missing"] {
+        write_layer(&b, "b", &[reference]);
+        let before = snapshot(temporary.path());
+        let failure = prepare_add(&app, &sources).unwrap_err();
+        assert_eq!(failure.errors.len(), 1);
+        assert_eq!(
+            failure.errors[0].origin,
+            SourceOrigin::Argument {
+                index: 0,
+                reference: "../b/./".into(),
+            }
+        );
+        assert_eq!(
+            matches!(failure.errors[0].error, DependencyError::LocalCycle { .. }),
+            reference == "../app"
+        );
+        assert_eq!(
+            matches!(
+                failure.errors[0].error,
+                DependencyError::LocalCheckIncomplete { .. }
+            ),
+            reference == "../missing"
+        );
+        assert_eq!(snapshot(temporary.path()), before);
+    }
+}
+
+#[test]
+fn new_edges_reject_only_return_paths_and_prefer_proof_over_missing_branches() {
+    let (temporary, app) = fixture();
+    let b = temporary.path().join("b");
+    let c = temporary.path().join("c");
+    for refs in [vec!["../app"], vec!["../c"], vec!["../missing", "../c"]] {
+        write_layer(&b, "b", &refs);
+        write_layer(&c, "c", &["../b", "../app"]);
+        let before = snapshot(temporary.path());
+        let failure = prepare_add(&app, &args(&["../b"])).unwrap_err();
+        let DependencyError::LocalCycle { chain, .. } = &failure.errors[0].error else {
+            panic!("expected proven cycle, got {:?}", failure.errors);
+        };
+        assert_eq!(
+            chain.first().unwrap().directory,
+            fs::canonicalize(&app).unwrap()
+        );
+        assert_eq!(chain.first(), chain.last());
+        assert_eq!(snapshot(temporary.path()), before);
+    }
+    write_layer(&b, "b", &["../c", "app@1.2.3"]);
+    write_layer(&c, "c", &["../b"]);
+    assert!(prepare_add(&app, &args(&["../b"])).is_ok());
+    // An existing edge, even one returning to app or containing missing branches,
+    // receives direct checks but no graph audit.
+    write_layer(&app, "app", &["../b"]);
+    write_layer(&b, "b", &["../app", "../missing"]);
+    assert!(prepare_add(&app, &args(&["../b", "../b/./"])).is_ok());
+}
+
+#[test]
+fn transitive_failures_retain_inner_edge_and_batch_origin_without_mutation() {
+    let (temporary, app) = fixture();
+    write_layer(&temporary.path().join("b"), "b", &["../d"]);
+    write_layer(&temporary.path().join("d"), "d", &["./missing"]);
+    let before = snapshot(temporary.path());
+    let failure = prepare_add(&app, &args(&["../b", "../absent"])).unwrap_err();
+    assert_eq!(argument_indexes(&failure), [0, 1]);
+    let DependencyError::LocalCheckIncomplete {
+        edge: Some(edge),
+        cause,
+        ..
+    } = &failure.errors[0].error
+    else {
+        panic!("expected incomplete graph");
+    };
+    assert_eq!(
+        edge.directory,
+        fs::canonicalize(temporary.path().join("d")).unwrap()
+    );
+    assert_eq!(edge.reference, "./missing");
+    assert_eq!(edge.index, 0);
+    assert!(edge.target.is_none());
+    assert!(
+        matches!(cause.as_ref(), DependencyError::Io { path, .. } if path == &edge.directory.join("./missing"))
+    );
+    assert_eq!(snapshot(temporary.path()), before);
+}
+
+#[test]
+fn transitive_local_load_failures_are_incomplete_with_selected_file_and_first_cause() {
+    for source in [
+        "{".to_owned(),
+        json!({"name":"d","hydragen":"=99.0.0"}).to_string(),
+        json!({"name":"Invalid","hydragen":"=0.1.0"}).to_string(),
+    ] {
+        let (temporary, app) = fixture();
+        write_layer(&temporary.path().join("b"), "b", &["../d", "../missing"]);
+        let d = temporary.path().join("d");
+        fs::create_dir(&d).unwrap();
+        fs::write(d.join("layer.json"), &source).unwrap();
+        let before = snapshot(temporary.path());
+        let failure = prepare_add(&app, &args(&["../b"])).unwrap_err();
+        let DependencyError::LocalCheckIncomplete {
+            edge: Some(edge),
+            cause,
+            ..
+        } = &failure.errors[0].error
+        else {
+            panic!("expected incomplete graph");
+        };
+        assert_eq!(
+            edge.directory,
+            fs::canonicalize(temporary.path().join("b")).unwrap()
+        );
+        assert_eq!(edge.reference, "../d");
+        assert_eq!(
+            edge.target.as_deref(),
+            Some(fs::canonicalize(&d).unwrap().as_path())
+        );
+        assert_eq!(
+            edge.selected_file.as_deref(),
+            Some(fs::canonicalize(&d).unwrap().join("layer.json").as_path())
+        );
+        assert!(matches!(cause.as_ref(), DependencyError::LayerManifest(_)));
+        assert_eq!(snapshot(temporary.path()), before);
+    }
+}
+
+#[test]
+fn shared_graph_observations_are_cached_and_warnings_remain_first_observation_order() {
+    let (temporary, app) = fixture();
+    for name in ["b", "c"] {
+        write_layer(&temporary.path().join(name), name, &["../d"]);
+    }
+    let d = temporary.path().join("d");
+    write_layer(&d, "d", &[]);
+    fs::write(
+        d.join("layer.yaml"),
+        "name: d\nhydragen: '=0.1.0'\ndependencies: [../missing]\n",
+    )
+    .unwrap();
+    let failure = prepare_add(&app, &args(&["../b", "../c"])).unwrap_err();
+    assert_eq!(argument_indexes(&failure), [0, 1]);
+    assert_eq!(
+        failure
+            .discoveries
+            .iter()
+            .map(|discovery| discovery.directory.file_name().unwrap().to_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["app", "b", "c", "d"]
+    );
+    assert_eq!(
+        failure
+            .discoveries
+            .iter()
+            .filter(|discovery| discovery.has_duplicates())
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn long_chains_and_shared_subgraphs_do_not_impose_depth_or_global_names() {
+    let (temporary, app) = fixture();
+    for index in 0..128 {
+        let refs = if index == 127 {
+            vec![]
+        } else {
+            vec![format!("../n{}", index + 1)]
+        };
+        write_layer(
+            &temporary.path().join(format!("n{index}")),
+            "shared",
+            &refs.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+    }
+    write_layer(&temporary.path().join("other"), "other", &["../n64"]);
+    let plan = prepare_add(&app, &args(&["../n0", "../other"])).unwrap();
+    assert_eq!(plan.added().len(), 2);
+    assert_eq!(plan.discoveries().len(), 130);
+}
+
+#[test]
+fn target_ancestors_are_not_searched_and_only_new_edges_traverse_chains() {
     let (temporary, app) = fixture();
     let target = temporary.path().join("target");
     write_layer(&target, "target", &["../unavailable", "app@1.2.3"]);
     let empty = target.join("empty");
     fs::create_dir(&empty).unwrap();
+    let failure = prepare_add(&app, &args(&["../target"])).unwrap_err();
+    assert!(matches!(
+        failure.errors[0].error,
+        DependencyError::LocalCheckIncomplete { .. }
+    ));
+    write_layer(&app, "app", &["../target"]);
     let plan = prepare_add(&app, &args(&["../target"])).unwrap();
-    assert_eq!(plan.added()[0].name, "target");
+    assert!(plan.added().is_empty());
     assert_eq!(plan.discoveries().len(), 2);
     let failure = prepare_add(&app, &args(&["../target/empty"])).unwrap_err();
     assert!(
         matches!(&failure.errors[0].error, DependencyError::LayerManifest(error) if matches!(error.as_ref(), LayerManifestError::Missing { .. }))
     );
-    assert_eq!(failure.discoveries.len(), 2);
-    assert!(failure.discoveries[1].candidates.is_empty());
+    assert_eq!(failure.discoveries.len(), 3);
+    assert!(failure.discoveries[2].candidates.is_empty());
     // Valid syntax is still required in the untraversed declarations.
     write_layer(&target, "target", &["bare-name"]);
     assert!(prepare_add(&app, &args(&["../target"])).is_err());
@@ -383,9 +617,10 @@ fn batch_failures_include_every_independent_source_in_argument_order() {
         failure.errors[3].error,
         DependencyError::PublishedAdditionUnsupported { .. }
     ));
-    assert!(
-        matches!(failure.errors[4].error, DependencyError::NameConflict { ref previous, .. } if *previous == SourceOrigin::Current)
-    );
+    assert!(matches!(
+        failure.errors[4].error,
+        DependencyError::SelfDependency { .. }
+    ));
 }
 
 #[test]
@@ -568,9 +803,16 @@ fn self_name_is_reserved_for_local_and_published_existing_and_supplied_sources()
     for reference in [".", "../imposter", "app@1.2.3"] {
         write_layer(&app, "app", &[reference]);
         let failure = prepare_add(&app, &[]).unwrap_err();
-        assert!(
-            matches!(failure.errors[0].error, DependencyError::NameConflict { ref previous, .. } if *previous == SourceOrigin::Current)
-        );
+        if reference == "." {
+            assert!(matches!(
+                failure.errors[0].error,
+                DependencyError::SelfDependency { .. }
+            ));
+        } else {
+            assert!(
+                matches!(failure.errors[0].error, DependencyError::NameConflict { ref previous, .. } if *previous == SourceOrigin::Current)
+            );
+        }
     }
     write_layer(&app, "app", &[]);
     let failure = prepare_add(&app, &args(&[".", "../imposter"])).unwrap_err();
@@ -956,7 +1198,7 @@ mod unix {
         assert_eq!(failure.discoveries.len(), 1);
         assert!(matches!(
             failure.errors[0].error,
-            DependencyError::NameConflict { .. }
+            DependencyError::SelfDependency { .. }
         ));
     }
 

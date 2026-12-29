@@ -123,10 +123,12 @@ To recover:
 
 For `add`, checks cover the current layer, all existing direct local dependencies,
 and all requested local targets, including repeats, answer-only updates, and
-formatting-only updates. One failed check prevents the entire update. Add does
-not traverse dependency chains for compatibility or fetch published sources;
-offline acceptance of a published reference establishes neither its existence nor
-its compatibility.
+formatting-only updates. One failed check prevents the entire update.
+Genuinely new local relationships also check for a path back to the destination,
+including compatibility of transitive local layers that must be read for that
+check. Re-adds and answer-only/formatting-only updates do not gain a transitive
+audit. Published sources are not fetched; offline acceptance of a published
+reference establishes neither its existence nor its compatibility.
 
 For `remove`, check the selected current layer before interpreting dependencies
 or answers, and preserve its accepted declaration text through the candidate

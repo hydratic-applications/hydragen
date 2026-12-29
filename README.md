@@ -104,7 +104,7 @@ available, and remote context does not supply author contact details. See the
 [ranking rationale](openspec/changes/archive/2026-11-30-prefer-contextual-init-authors/design.md#prefer-explicit-attribution-before-inferred-context).
 
 Identical names appear once, each with a short source summary such as
-`(Git, GitHub, local account)` or `(GitHub organisation, GitHub remote)`.
+`(Git, GitHub, and local account)` or `(GitHub organisation and GitHub remote)`.
 The text stays fixed as you move the selection, making the list easier to scan.
 Summaries describe suggestion sources. Choose a name,
 **Enter another author**, or **Skip**. Enter accepts the current selection; Skip
@@ -237,7 +237,7 @@ manifest's directory, not your current directory.** Running the example from
 Before any update, add validates the current layer, all existing direct local
 dependencies, and the whole requested batch, including each layer's declared
 support for the running CLI. Each target directory must have its
-own valid layer manifest; its parents and dependency chain are not searched.
+own valid layer manifest; its parents are not searched.
 Dependency names must be unique and cannot equal the current layer's name. Broken
 existing dependencies or any batch error prevent all additions.
 
@@ -246,6 +246,16 @@ Re-adding the same named local directory is harmless, even with a different path
 spelling: the existing reference stays unchanged. A name claimed by a different
 directory or an existing published dependency is a conflict, not an implicit
 replacement. Repeated new sources are added only once.
+
+A layer cannot depend on itself. Before adding a new local relationship, add also
+checks whether the source already leads back to the destination through local
+dependencies. For example, adding `layer-b` to `layer-a` is refused if `layer-b`
+already depends on `layer-a`. A pre-existing cycle elsewhere in the source does
+not itself reject the addition; this is not a full dependency-graph audit.
+If missing or invalid local sources or a finite check limit prevent completion,
+add reports that the check could not finish and makes no changes. Published
+references are not followed offline. Re-adding an existing dependency does not
+run this additional chain check.
 
 Success names the destination layer and identifies requested dependencies by
 their retained reference and local name, such as

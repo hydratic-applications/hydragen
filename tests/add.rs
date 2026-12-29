@@ -911,6 +911,36 @@ fn canonical_update_expands_shared_alias_without_changing_its_other_value() {
 }
 
 #[test]
+fn shared_transitive_warnings_are_deduplicated_before_ordered_incomplete_failures() {
+    let fixture = Fixture::new();
+    let original = "name: app\nhydragen: =0.1.0\n";
+    let path = fixture.current(LayerManifestFormat::Yaml, original);
+    for name in ["b", "c"] {
+        let directory = fixture.layer(name, name);
+        fs::write(directory.join("layer.yaml"),
+            format!("name: {name}\nhydragen: =0.1.0\ndependencies: [../d]\nquestions: {{q: {{type: string}}}}\n")).unwrap();
+    }
+    let d = fixture.layer("d", "d");
+    fs::write(
+        d.join("layer.yaml"),
+        "name: d\nhydragen: =0.1.0\ndependencies: [../missing]\n",
+    )
+    .unwrap();
+    fs::write(d.join("layer.json"), "{}").unwrap();
+    let output = fixture.run(&["add", "../b", "../c"]);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let error = text(&output.stderr);
+    assert_eq!(error.matches("Warning:").count(), 1, "{error}");
+    assert!(error.find("Warning:").unwrap() < error.find("Error:").unwrap());
+    assert!(error.find("Source '../b'").unwrap() < error.find("Source '../c'").unwrap());
+    assert_eq!(error.matches("No files were changed.").count(), 1);
+    assert!(!error.contains("Add ../b (b) and ../c (c) to app"));
+    assert_eq!(fs::read_to_string(path).unwrap(), original);
+    assert_eq!(fs::read_dir(&fixture.app).unwrap().count(), 1);
+}
+
+#[test]
 fn invalid_layer_names_are_content_errors_without_init_flag_guidance() {
     for current in [false, true] {
         let fixture = Fixture::new();
@@ -1492,10 +1522,11 @@ fn answer_groups_follow_explicit_requests_and_do_not_collect_unrequested_or_tran
     question_source(&fixture, "b", json!({"z":true,"a":{"optional":true}}));
     question_source(&fixture, "a", json!({"q":true}));
     question_source(&fixture, "unrequested", json!({"q":false}));
-    // The unavailable transitive source is not traversed.
+    // Transitive sources are checked, but their required questions are not collected.
+    question_source(&fixture, "transitive", json!({"not_requested":false}));
     fs::write(
         fixture._root.path().join("a/layer.yaml"),
-        r#"{"name":"a","hydragen":"=0.1.0","questions":{"q":true},"dependencies":["../absent-transitive"]}"#,
+        r#"{"name":"a","hydragen":"=0.1.0","questions":{"q":true},"dependencies":["../transitive"]}"#,
     )
     .unwrap();
     fixture.current(
@@ -1528,10 +1559,17 @@ fn answer_groups_follow_explicit_requests_and_do_not_collect_unrequested_or_tran
         json!(["../unrequested", "../b", "../a"])
     );
     assert!(document["answers"].get("../unrequested").is_none());
+    assert!(document["answers"].get("../transitive").is_none());
+    assert_eq!(
+        document["answers"],
+        json!({"../a":{"q":false},"../b":{"z":0,"a":""}})
+    );
     // Reuse references but remove answers to cover a multi-source answer-only update.
     let mut document = document;
     document.as_object_mut().unwrap().remove("answers");
     fs::write(fixture.app.join("layer.yaml"), document.to_string()).unwrap();
+    // Answer-only re-adds do not traverse even a now-unavailable transitive source.
+    fs::remove_file(fixture._root.path().join("transitive/layer.yaml")).unwrap();
     let output = fixture.run(&args);
     assert!(output.status.success(), "{}", text(&output.stderr));
     let stored = hydragen::discover(&fixture.app)

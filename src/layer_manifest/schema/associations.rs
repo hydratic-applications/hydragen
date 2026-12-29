@@ -139,7 +139,8 @@ mod tests {
     #[test]
     fn strict_adapter_keeps_first_collision_order_and_original_orphan_key_order() {
         let collision = super::super::validate_identity_content(&json!({
-            "name":"app", "dependencies":["z@1.0.0","a@1.0.0","a@2.0.0","z@2.0.0"],
+            "name":"app", "hydragen":"=0.1.0",
+            "dependencies":["z@1.0.0","a@1.0.0","a@2.0.0","z@2.0.0"],
             "answers":{"orphan":{}}
         }))
         .unwrap_err();
@@ -147,7 +148,7 @@ mod tests {
             matches!(error.as_ref(), AssociationError::Collision { key, first, second }
                 if key.as_str()=="a" && first.index==1 && second.index==2)));
         let orphan = super::super::validate_identity_content(&json!({
-            "name":"app", "dependencies":["z@1.0.0","a@1.0.0"],
+            "name":"app", "hydragen":"=0.1.0", "dependencies":["z@1.0.0","a@1.0.0"],
             "answers":{"orphan":{}}
         }))
         .unwrap_err();
