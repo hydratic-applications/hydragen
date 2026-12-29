@@ -907,7 +907,7 @@ impl<'a> RemovalOutcome<'a> {
 }
 
 #[cfg(test)]
-#[path = "removal_core_tests.rs"]
+#[path = "../tests/support/removal_core_tests.rs"]
 mod core_tests;
 
 #[cfg(test)]

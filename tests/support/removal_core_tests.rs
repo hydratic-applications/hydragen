@@ -1,4 +1,4 @@
-//! Operation-specific safety tests, runnable without building pending CLI consumers.
+//! Removal unit tests, kept outside the production source coverage inventory.
 
 use super::*;
 use serde_json::{Value, json};
