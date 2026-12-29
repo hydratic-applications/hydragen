@@ -12,7 +12,7 @@ routine success confusing rather than useful.
   dependency result without an additional answer summary. Successful completion
   still follows saving references and answers together.
 - When only answers are newly saved, use one concise sentence:
-  `Saved answers for <dependency names> in <destination>.` List only layers that
+  `Saved answers for <dependency names> to <destination>.` List only layers that
   received new answers, once each in request order, separated by commas.
 - Apply the same result wording to guided and prompt-free execution. Keep guided
   completion on stderr and unguided completion on stdout.

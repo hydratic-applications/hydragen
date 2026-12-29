@@ -19,7 +19,7 @@ preserve first-appearance request order. A repeated new source MUST remain only
 under `Added`; `Already present` MUST mean present before this invocation.
 
 When answers are inserted without any new references, completion MUST use one
-sentence, `Saved answers for <dependency names> in <destination>.` Names MUST
+sentence, `Saved answers for <dependency names> to <destination>.` Names MUST
 include only layers receiving new answers, once each in verified request order,
 joined with comma-space. One receiving layer MUST use the single-name sentence
 even if multiple layers were requested. This answer-only result MUST NOT append
@@ -91,20 +91,20 @@ nonzero handling, not claim no files changed after a completed replacement.
 #### Scenario: One answer-only update is a successful change
 
 - **WHEN** `layer-a` is already present and missing answers are saved without a new reference in `layer-b`
-- **THEN** completion reports `Saved answers for layer-a in layer-b.` with eligible green success styling
+- **THEN** completion reports `Saved answers for layer-a to layer-b.` with eligible green success styling
 - **AND** it does not report no changes or append an already-present list
 
 #### Scenario: Several layers receive answers without new references
 
 - **WHEN** existing dependencies are requested as tooling, rules, tooling and both distinct layers receive new answers in app
-- **THEN** completion reports `Saved answers for tooling, rules in app.`
+- **THEN** completion reports `Saved answers for tooling, rules to app.`
 - **AND** it includes neither counts nor `Already present` / `Answers saved` groups
 - **AND** it does not expose answer values
 
 #### Scenario: Only a subset of a repeated batch receives answers
 
 - **WHEN** several existing dependencies are requested and only rules receives new answers
-- **THEN** completion reports `Saved answers for rules in <destination>.`
+- **THEN** completion reports `Saved answers for rules to <destination>.`
 - **AND** fully answered layers and layers whose optionals were only skipped are absent from that sentence
 
 #### Scenario: One dependency was already present without a write

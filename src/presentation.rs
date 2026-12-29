@@ -207,7 +207,7 @@ impl Presentation {
                 "Saved answers for "
             }),
             saved,
-            green.apply_to(" in "),
+            green.apply_to(" to "),
             green.clone().bold().apply_to(destination),
             green.apply_to(".")
         )
@@ -646,7 +646,7 @@ mod tests {
             .unwrap();
             let answers = questions.complete(&supplied).unwrap();
             let expected = if repeat {
-                "Saved answers for rules in app.\n"
+                "Saved answers for rules to app.\n"
             } else {
                 "Added rules to app.\n"
             };
@@ -769,7 +769,7 @@ mod tests {
                     assert_eq!(
                         console::strip_ansi_codes(&output),
                         format!(
-                            "{}Saved answers for {} in {destination}.\n",
+                            "{}Saved answers for {} to {destination}.\n",
                             if decorated { "✓ " } else { "" },
                             receiving.join(", ")
                         )

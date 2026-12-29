@@ -1075,7 +1075,7 @@ fn answer_only_update_is_success_then_saved_falsy_answers_are_a_true_noop() {
     fs::write(&input, r#"{"rules":{"q":null}}"#).unwrap();
     let output = fixture.run(&["add", "../rules", "--answers", input.to_str().unwrap()]);
     assert!(output.status.success(), "{}", text(&output.stderr));
-    assert_eq!(text(&output.stdout), "Saved answers for rules in app.\n");
+    assert_eq!(text(&output.stdout), "Saved answers for rules to app.\n");
     assert!(output.stderr.is_empty());
     let original = fs::read(&path).unwrap();
     let before = fs::metadata(&path).unwrap();
@@ -1315,7 +1315,7 @@ fn answer_groups_follow_explicit_requests_and_do_not_collect_unrequested_or_tran
     fs::write(fixture.app.join("layer.yaml"), document.to_string()).unwrap();
     let output = fixture.run(&args);
     assert!(output.status.success(), "{}", text(&output.stderr));
-    assert_eq!(text(&output.stdout), "Saved answers for b, a in app.\n");
+    assert_eq!(text(&output.stdout), "Saved answers for b, a to app.\n");
     let stored = hydragen::discover(&fixture.app)
         .unwrap()
         .load()
@@ -1383,7 +1383,7 @@ fn subset_answer_saves_and_mixed_additions_report_changes_without_answer_groups(
                 if mixed {
                     "Dependencies updated for app.\n\nAdded (1)\n  new\n\nAlready present (3)\n  tooling\n  rules\n  optional\n"
                 } else {
-                    "Saved answers for rules in app.\n"
+                    "Saved answers for rules to app.\n"
                 }
             );
             let stored = hydragen::discover(&fixture.app)

@@ -66,11 +66,11 @@ Alternatives considered:
 ### Make answer-only success one sentence for any batch size
 
 With no new references and at least one new answer, use
-`Saved answers for <names> in <destination>.` For example:
+`Saved answers for <names> to <destination>.` For example:
 
 ```text
-Saved answers for layer-a in layer-b.
-Saved answers for tooling, rules in app.
+Saved answers for layer-a to layer-b.
+Saved answers for tooling, rules to app.
 ```
 
 Build `<names>` from `AnswerAdditions::saved_layers()`: only layers that actually
@@ -78,7 +78,10 @@ received new answers, deduplicated and in verified request order. One receiving
 layer uses the single-name sentence even if several layers were requested.
 Do not add an `Already present` list; it describes unchanged relationships,
 not this operation's effective update. Preserve green success and bold name
-emphasis when styling is eligible; plain output retains the same words.
+emphasis when styling is eligible; plain output retains the same words. Use “to”
+to identify the layer whose layer manifest stores the answers: “in app” can read
+as a general phrase rather than a named destination. Bold all layer names, not
+the word “answers”.
 
 The alternative of suppressing all answer-related feedback would incorrectly
 make answer-only writes look like a no-op. Retaining the multi-source groups
@@ -124,19 +127,21 @@ completion contract. The README needs no new output tutorial.
 ## Compatibility Impact
 
 - **Affected surface:** Human-readable successful `hydragen add` output for
-  reference-plus-answer updates and multi-source answer-only updates.
+  reference-plus-answer updates and answer-only updates.
 - **Before / after:** Added results lose the trailing `Answers saved` block;
-  multi-source answer-only results become one saved-answers sentence. Existing
-  single-source answer-only wording remains. Exact-text consumers of the old
-  blocks will see different text.
+  multi-source answer-only results become one saved-answers sentence.
+  Single-source answer-only results also use “to” instead of “in” to make the
+  destination clearer. Exact-text consumers of the old output will see different
+  text.
 - **Unchanged contracts:** Layer manifest bytes for the same inputs, input routes,
   accepted values, schema, dependency order, validation, file-change guarantees,
   streams, exit status, output-failure semantics, and no-op/formatting meaning.
 - **Classification:** `development` for the current `0.1.0` package. This is an
   intentional development presentation change, not a migration or support-policy
-  change. No version bump or executable assessment is needed for this
-  planning-only increment. Implementation must add a new schema-valid assessment
-  at `changes/versioning/simplify-add-answer-summary.json`.
+  change. No version bump is required. The initial implementation records its
+  schema-valid assessment at `changes/versioning/simplify-add-answer-summary.json`.
+  The approved “in” → “to” wording follow-up has its own assessment at
+  `changes/versioning/clarify-answer-save-destination.json`.
 - **Evidence plan:** Update the answer completion tests in `src/presentation.rs`,
   captured inline/file and batch tests in `tests/add.rs`, and actual terminal
   regressions in `tests/interactive_questions.rs`. Retain the completion

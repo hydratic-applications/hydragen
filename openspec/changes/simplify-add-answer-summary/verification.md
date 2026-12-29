@@ -1,8 +1,9 @@
 # Add completion verification
 
-**Status:** Complete. All 12 implementation tasks are done; the full serial Rust
-suite passed 998 tests across 35 targets, with no failures and one existing
-ignored child-only driver.
+**Status:** Complete. All 13 implementation tasks are done. The initial full serial
+Rust suite passed 998 tests across 35 targets; after the “to” wording follow-up,
+all 444 affected binary/add/question-terminal tests passed again. Neither run had
+failures; each had one existing ignored child-only driver.
 
 ## Environment and scope
 
@@ -144,3 +145,25 @@ new CLI flag, schema, dependency, or support-policy change was introduced.
 The revised guidance explains when each result applies, which layer names appear,
 and why answer-only saves must not be classified as no-ops. It does not require
 the reader to know the earlier discussion or the removed block's purpose.
+
+## PR wording follow-up
+
+The user approved replacing “in” with “to” before the destination layer name.
+The only production change in this increment is that literal separator;
+all layer names retain the existing bold green emphasis in styled output.
+Current design/specification examples, test expectations, and agent guidance
+now use `Saved answers for tooling, rules to app.`
+
+Reran the focused command above with evidence output directed to
+`/private/var/folders/p9/02qtjw2138dd0jbmmjb0k45r0000gp/T/opencode/add-completion-to-evidence`:
+**444 passed, 0 failed, 1 existing ignored**. Reviewed the new styled
+80-column batch and plain 40-column single-answer outro transcripts; “to” appears
+before the destination, with names still bold in styled output and no answer recap.
+The initial 998-test full-suite result predates this wording-only refinement;
+the full suite was not rerun locally for this one-literal change.
+
+Added `changes/versioning/clarify-answer-save-destination.json`; all seven current
+assessment records passed schema/filename checks. The admitted full PR-mode
+evaluator also passed again against the same immutable comparison SHA, now
+confirmed by PR #30's `baseRefOid`. Formatting, whitespace and strict OpenSpec
+validation passed. No foundations or glossary revision was needed.

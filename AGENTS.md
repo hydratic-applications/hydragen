@@ -882,7 +882,7 @@ manifest was formatted, without claiming a new dependency or answer. Keep this
 typed actual outcome separate from semantic dependency/answer counts.
 When references are added, keep the dependency result without an additional
 answer-saving summary, even if answers are saved for an already-present
-dependency. Answer-only updates use `Saved answers for <names> in <destination>.`
+dependency. Answer-only updates use `Saved answers for <names> to <destination>.`
 with only layers receiving new answers, once each in request order, joined with
 comma-space; omit reference outcome lists. Use green success and bold names where
 eligible. Never append a counted `Answers saved` block or list answer payloads.

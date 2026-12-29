@@ -432,8 +432,8 @@ fn guided_add_and_answer_only_completions_end_at_one_concise_outro() {
                 let stderr = plain(&terminal.stderr);
                 let expected = match kind {
                     "added" => "Added layer-a to layer-b.",
-                    "answer-only" => "Saved answers for layer-a in layer-b.",
-                    _ => "Saved answers for layer-a, layer-c in layer-b.",
+                    "answer-only" => "Saved answers for layer-a to layer-b.",
+                    _ => "Saved answers for layer-a, layer-c to layer-b.",
                 };
                 let (_, outro) = stderr.rsplit_once("\n└  ").expect("guided outro");
                 assert_eq!(

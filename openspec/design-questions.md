@@ -461,7 +461,8 @@ design everything upfront.
       The **implemented answer-summary refinement** removes the separate counted
       `Answers saved` block. Added results keep their dependency summary;
       answer-only updates use one sentence naming only layers receiving new
-      answers, in request order. Guided/unguided streams, persistence and
+       answers, in request order, using “to” before the destination layer name.
+       Guided/unguided streams, persistence and
       no-op/formatting distinctions remain unchanged.
       See the [completion decision](changes/simplify-add-answer-summary/design.md#report-the-operations-result-not-a-second-answer-inventory)
       and [answer-only decision](changes/simplify-add-answer-summary/design.md#make-answer-only-success-one-sentence-for-any-batch-size).
