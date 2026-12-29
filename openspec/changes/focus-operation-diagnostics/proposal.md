@@ -1,8 +1,8 @@
 ## Why
 
 **Status:** Implementation is complete in the repository and passed the
-[recorded verification gates](verification.md). No publication or installation
-was performed.
+[recorded verification gates](verification.md). The separately authorized
+publication and local installation are recorded there as well.
 
 Before this change, routine commands could turn safe work into a configuration
 report: a removal could repeat absolute paths, warn about an unrelated legacy

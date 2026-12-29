@@ -2,8 +2,9 @@
 
 **Status:** Runtime implementation is complete in the repository. Full stable and
 Rust 1.89.0 suites, lint/format checks and the standalone CLI smoke passed; see
-[verification evidence and limits](verification.md). No publication or installation
-was performed. The source observations below describe the pre-change code.
+[verification evidence and limits](verification.md). A subsequent explicit request
+authorized the recorded commit/push, PR update and verified local installation.
+The source observations below describe the pre-change code.
 
 `validate-removal-prerequisites` is implemented; its broad post-success findings
 were deliberate under the earlier policy. Its verification remains historical

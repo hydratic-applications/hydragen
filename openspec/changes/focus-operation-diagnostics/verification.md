@@ -8,8 +8,9 @@ the planning artifacts, execution boundaries, core cleanup API and preservation
 checks, shared path/delivery implementation, and bounded follow-up fixes.
 
 This record covers `focus-operation-diagnostics`, not the earlier broad-warning
-runtime. Historical verification remains unchanged. No commit, push, PR update
-or local executable installation is part of this implementation pass.
+runtime. Historical verification remains unchanged. Implementation acceptance
+preceded a separate user request to commit, push, update the PR and install the
+local executable; those later actions are recorded below.
 
 ## Executed gates
 
@@ -152,6 +153,40 @@ proposal is reconciled to this reporting baseline but remains unimplemented,
 including its open all-non-string dependency-array interaction question.
 
 Specification synchronization/archive must retain the documented dependency
-order of unarchived predecessors. Publication or installation requires a
-separate request; the installed development executable still represents the
-previous verified snapshot.
+order of unarchived predecessors. The verified local development installation
+below is not a published release and can be overwritten by a later build in its
+checkout.
+
+## Authorized publication and local installation
+
+After implementation acceptance, the user explicitly requested commit, push,
+PR-description update and local CLI replacement.
+
+- Implementation commit: `1a5c8716d6d8d20468283ee6c9463bb590d39bd6`, pushed to
+  `origin/feat/remove-layer-dependencies`.
+- [PR #28](https://github.com/hydratic-applications/hydragen/pull/28) was updated
+  with the implemented warning/path policy and current verification. It remains
+  unmerged.
+- Existing local CLI:
+  `/Users/Leyton/Developer/Personal/hydragen-2/target/debug/hydragen`.
+
+The installer checked PATH resolution and non-symlink regular-file identity,
+verified the tested executable hash and source freshness, and created a fresh
+synced hash-verified backup. It tested a sibling staging executable, confirmed
+source and destination stability, atomically replaced the destination, then
+verified its hash and repeated the smoke against the installed path. No rebuild
+or real-project layer manifest mutation was performed.
+
+Both staged and installed smokes passed all 40 cases. The installed SHA-256 is
+`637867b0544aec54b1bd5f34dfe9108085c0e86cb7d1160c15e59c1f72677488`.
+The previous executable had SHA-256
+`b8575114011c24505fec5ee8ca5b95536c390305d1bdabb9b2e94a73b887afa4`
+and is preserved at:
+
+`/private/var/folders/p9/02qtjw2138dd0jbmmjb0k45r0000gp/T/opencode/focused-diagnostics-backup-c0s3rw0r/hydragen`.
+
+Local staged/installed captures are under `focused-diagnostic-smoke-no50uapv`
+and `focused-diagnostic-smoke-2x2qjt_f` in the session temporary directory. The
+installation JSON record is
+`focused-diagnostics-install-focused-diagnostics-backup-c0s3rw0r.json`
+in that same directory.
