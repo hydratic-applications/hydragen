@@ -605,6 +605,28 @@ should still open a required Name prompt without a default rather than guess or
 discard part of the name. If an explicitly entered name is rejected for uppercase
 letters alone, explain the lowercase correction, not unrelated naming rules.
 
+Likewise, a developer in `hydragen-tests/HT001/layer-b` who runs `hydragen add .`
+needs to understand that a layer cannot depend on itself. A long name-collision
+report with identical current and requested paths obscures that simple cause.
+When a local path confirms that it identifies the current layer directory,
+explain the self-dependency directly. A different directory or a published
+declaration sharing the layer's name is a name conflict, not proof that it is
+the same source.
+
+The same developer may instead add `layer-b` to `layer-a` when `layer-b` already
+depends on `layer-a`, or add `layer-y` to `layer-x` when
+`layer-y -> layer-z -> layer-x` is already declared. These chains return to the
+starting layer rather than simply sharing a dependency. The intended inheritance
+model needs a clear explanation of such circular relationships, not unbounded
+processing or an arbitrary choice to ignore one of the declared dependencies.
+
+An error while adding a dependency should concern the relationship being
+introduced. If `layer-b` already leads back to `layer-a`, adding `layer-b` to
+`layer-a` closes a loop and the diagnostic should explain that chain. A separate
+pre-existing loop inside `layer-b` that never returns to `layer-a` is not caused
+by the new relationship; adding a layer should not become an audit of every
+existing problem in its sources.
+
 The same guided layer initialisation flow offers author suggestions from
 project files, local settings, or optional GitHub lookups. Preparing these while
 the developer answers the earlier Name question can make the Author step ready

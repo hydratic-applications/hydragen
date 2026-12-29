@@ -373,8 +373,12 @@ class Checks(unittest.TestCase):
             binary = Path(temporary) / "question-only"
             binary.write_text(f"#!{sys.executable}\nimport sys\nprint('Invalid question schema', file=sys.stderr)\nraise SystemExit(1)\n")
             binary.chmod(0o755)
+            unsupported = next(
+                case for case in self.current
+                if case["id"] == "add-unsupported-source-refusal"
+            )
             with self.assertRaisesRegex(CheckError, "required diagnostic fragment"):
-                execute_case(self.current[-1], binary, self.version("0.1.0"))
+                execute_case(unsupported, binary, self.version("0.1.0"))
 
     def test_candidate_identity_fails_before_semantic_execution(self):
         with tempfile.TemporaryDirectory() as temporary:

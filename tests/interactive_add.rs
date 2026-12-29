@@ -33,6 +33,7 @@ fn verification_family_at_review_widths_uses_same_public_contract_as_captured_ou
             .map(String::as_str)
             .collect::<Vec<_>>();
         for width in [40, 80, 100, 120] {
+            let mut graph_file_body = None;
             for (mode, environment) in [("styled", &[][..]), ("plain", &[("NO_COLOR", "1")][..])] {
                 let output = run(
                     &case.invocation,
@@ -65,6 +66,21 @@ fn verification_family_at_review_widths_uses_same_public_contract_as_captured_ou
                     output.raw
                 );
                 case.assert_diagnostic(&output.plain());
+                if *label == "graph-file" {
+                    let plain = output.plain();
+                    let body = plain
+                        .strip_prefix("\n✕ ")
+                        .or_else(|| plain.strip_prefix('\n'))
+                        .unwrap();
+                    if let Some(styled_body) = &graph_file_body {
+                        assert_eq!(
+                            body, styled_body,
+                            "transitive file cause changed with styling at width {width}"
+                        );
+                    } else {
+                        graph_file_body = Some(body.to_owned());
+                    }
+                }
                 output.evidence(&format!("phase2-{label}-{mode}-{width}"));
             }
         }

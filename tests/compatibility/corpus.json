@@ -88,6 +88,94 @@
         "unchanged": ["layer.json", "shared/layer.json"],
         "absent": ["layer.yaml"]
       }
+    },
+    {
+      "id": "add-existing-local-self-refusal",
+      "introduced": "0.1.0",
+      "support": ">=0.1.0 <2.0.0",
+      "contract": "An existing local self-reference is rejected specifically before adding another source or changing files.",
+      "files": {
+        "layer.json": "{\"name\":\"consumer\",\"hydragen\":\">=0.1.0 <2.0.0\",\"dependencies\":[\"./.\"]}\n",
+        "shared/layer.json": "{\"name\":\"shared\",\"hydragen\":\">=0.1.0 <2.0.0\"}\n"
+      },
+      "command": {"operation": "add", "sources": ["./shared"]},
+      "expect": {
+        "exit": "refusal",
+        "stderrContains": ["A layer cannot be added to itself.", "Remove this self-dependency"],
+        "documents": {},
+        "unchanged": ["layer.json", "shared/layer.json"],
+        "absent": ["layer.yaml"]
+      }
+    },
+    {
+      "id": "add-local-new-cycle-refusal",
+      "introduced": "0.1.0",
+      "support": ">=0.1.0 <2.0.0",
+      "contract": "A proposed new edge is rejected when its source already reaches the destination through local references.",
+      "files": {
+        "layer.json": "{\"name\":\"consumer\",\"hydragen\":\">=0.1.0 <2.0.0\"}\n",
+        "shared/layer.json": "{\"name\":\"shared\",\"hydragen\":\">=0.1.0 <2.0.0\",\"dependencies\":[\"..\"]}\n"
+      },
+      "command": {"operation": "add", "sources": ["./shared"]},
+      "expect": {
+        "exit": "refusal",
+        "stderrContains": ["Adding shared to consumer would create a circular dependency.", "Cycle: consumer -> shared -> consumer", "No files were changed."],
+        "documents": {},
+        "unchanged": ["layer.json", "shared/layer.json"],
+        "absent": ["layer.yaml"]
+      }
+    },
+    {
+      "id": "add-local-incomplete-refusal",
+      "introduced": "0.1.0",
+      "support": ">=0.1.0 <2.0.0",
+      "contract": "Missing transitive local evidence produces an attributed incomplete-check refusal before changing files.",
+      "files": {
+        "layer.json": "{\"name\":\"consumer\",\"hydragen\":\">=0.1.0 <2.0.0\"}\n",
+        "shared/layer.json": "{\"name\":\"shared\",\"hydragen\":\">=0.1.0 <2.0.0\",\"dependencies\":[\"./missing\"]}\n"
+      },
+      "command": {"operation": "add", "sources": ["./shared"]},
+      "expect": {
+        "exit": "refusal",
+        "stderrContains": ["Could not complete the local dependency check for adding shared to consumer.", "./missing", "No files were changed."],
+        "documents": {},
+        "unchanged": ["layer.json", "shared/layer.json"],
+        "absent": ["layer.yaml", "shared/missing"]
+      }
+    },
+    {
+      "id": "add-preexisting-downstream-cycle",
+      "introduced": "0.1.0",
+      "support": ">=0.1.0 <2.0.0",
+      "contract": "A pre-existing downstream loop that does not return to the destination does not itself reject a new relationship.",
+      "files": {
+        "layer.json": "{\"name\":\"consumer\",\"hydragen\":\">=0.1.0 <2.0.0\"}\n",
+        "shared/layer.json": "{\"name\":\"shared\",\"hydragen\":\">=0.1.0 <2.0.0\",\"dependencies\":[\"./.\"]}\n"
+      },
+      "command": {"operation": "add", "sources": ["./shared"]},
+      "expect": {
+        "exit": "success",
+        "documents": {"layer.json": {"name": "consumer", "hydragen": ">=0.1.0 <2.0.0", "dependencies": ["./shared"]}},
+        "unchanged": ["shared/layer.json"],
+        "absent": ["layer.yaml"]
+      }
+    },
+    {
+      "id": "readd-does-not-audit-transitive-local",
+      "introduced": "0.1.0",
+      "support": ">=0.1.0 <2.0.0",
+      "contract": "Re-adding an existing relationship retains direct verification without auditing its unavailable transitive local source.",
+      "files": {
+        "layer.json": "{\n  \"name\": \"consumer\",\n  \"hydragen\": \">=0.1.0 <2.0.0\",\n  \"dependencies\": [\n    \"./shared\"\n  ]\n}\n",
+        "shared/layer.json": "{\"name\":\"shared\",\"hydragen\":\">=0.1.0 <2.0.0\",\"dependencies\":[\"./missing\"]}\n"
+      },
+      "command": {"operation": "add", "sources": ["./shared"]},
+      "expect": {
+        "exit": "success",
+        "documents": {},
+        "unchanged": ["layer.json", "shared/layer.json"],
+        "absent": ["layer.yaml", "shared/missing"]
+      }
     }
   ]
 }

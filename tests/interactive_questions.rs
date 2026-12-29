@@ -38,9 +38,15 @@ impl Fixture {
         let directory = self.root.path().join(name);
         fs::create_dir(&directory).unwrap();
         let path = directory.join("layer.json");
+        let transitive = self.root.path().join("not-a-transitive-questionnaire");
+        if !transitive.exists() {
+            fs::create_dir(&transitive).unwrap();
+            fs::write(transitive.join("layer.json"),
+                r#"{"name":"transitive","hydragen":"=0.1.0","questions":{"never_collected":false}}"#).unwrap();
+        }
         let bytes = json!({
             "name": name, "hydragen":"=0.1.0", "questions": questions,
-            // Direct collection must not traverse an unavailable transitive path.
+            // Graph checks may load this layer; answer collection must ignore it.
             "dependencies": ["../not-a-transitive-questionnaire"]
         })
         .to_string()
