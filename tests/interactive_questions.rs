@@ -658,7 +658,7 @@ fn missing_answer_gates_and_unanswerable_enum_remain_compact_in_real_terminals()
     let mut terminal = fixture.terminal(&["add", "../rules"]);
     assert_eq!(terminal.finish().exit_code(), 1);
     terminal.assert_compact();
-    assert!(plain(&terminal.stderr).contains("No admissible answer"));
+    assert!(plain(&terminal.stderr).contains("No valid answer"));
     fixture.unchanged(&original, &before);
     terminal.evidence("unanswerable-enum");
 }

@@ -110,7 +110,7 @@ struct InitArgs {
     #[arg(short = 'n', long)]
     name: Option<String>,
 
-    /// Credit a person or organisation: a name or Name <email> (URL)
+    /// Credit a person or organisation: a name or Name <email> (URL); contacts optional
     #[arg(short = 'a', long)]
     author: Option<String>,
 
@@ -2119,14 +2119,13 @@ mod tests {
             let prose = help.split_whitespace().collect::<Vec<_>>().join(" ");
             for phrase in [
                 "./, ../, or absolute paths",
-                "NOT the invocation directory",
+                "not the directory where you run the command",
                 "without stopping at Git boundaries",
-                "no version",
                 "stored unchanged",
-                "native guided prompts",
-                "entirely prompt-free",
-                "invocation directory",
+                "without prompts",
+                "Relative answer-file paths",
                 "not supported yet",
+                "Comments are not retained",
             ] {
                 assert!(prose.contains(phrase), "{phrase}: {help}");
             }
@@ -2183,13 +2182,12 @@ mod tests {
             let prose = help.split_whitespace().collect::<Vec<_>>().join(" ");
             for phrase in [
                 "match exactly",
-                "no source access",
-                "even for a published-name request",
-                "every direct local source identity",
+                "sources are unavailable or names are ambiguous",
                 "whole batch without changes",
-                "whole saved answer groups proven to belong only to the selected dependencies",
-                "Does not delete content",
-                "Always prompt-free",
+                "saved answer groups belonging only to them",
+                "Source directories and content files are left alone",
+                "always prompt-free",
+                "comments are not retained",
             ] {
                 assert!(prose.contains(phrase), "{phrase}: {help}");
             }
@@ -2222,35 +2220,28 @@ mod tests {
                             "Choose the layer manifest format (defaults to yaml, creating layer.yaml)",
                             "Set the layer name",
                             "current directory name",
-                            "Any input flag: flag-only input; no follow-up questions.",
-                            "Input flags are --name, --author, --author-email, --author-url, --description, and --format.",
-                            "stdin, stdout, and stderr are terminals and CI is disabled.",
-                            "Author and description are optional and omitted when not supplied.",
-                            "Names use lowercase ASCII letters, digits, dots, underscores, and hyphens, optionally as @scope/name (214 characters maximum).",
-                            "Unscoped names and scopes cannot start with a dot or underscore.",
-                            "Without a suggestion, guided input requires Name; flag-only input requires --name.",
-                            "Explicit names are validated unchanged, never rewritten.",
-                            "Suggestions do not rename directories.",
-                            "Guided Author offers project-declared authors first; other suggestions can come from Git, local accounts, and optional GitHub lookups, with grouped source hints.",
-                            "Choose a name, Enter another author, or Skip.",
-                            "With no suggestions or after Enter another author, use an empty optional input; empty text and Skip omit author.",
-                            "Optional GitHub requests use only existing gh authentication, never login or extra permissions.",
-                            "Offline use and use without gh are supported.",
-                            "Flag-only input performs no author discovery.",
-                            "Author accepts a literal name or npm shorthand: Name <email> (URL), with either contact optional.",
-                            "Init always writes an author object; existing string authors remain readable, but older binaries may reject objects.",
-                            "--author-email and --author-url require --author.",
-                            "Guided init asks unresolved Author email, then Author URL.",
-                            "Custom authors have no inferred contacts; skipping Author skips both contacts.",
-                            "GitHub email suggestions use public profile and organisation email only.",
-                            "Included contacts may become public when the layer manifest is shared, including locally private Git email.",
-                            "Format defaults to yaml (layer.yaml).",
-                            "--format selects only the newly created layer manifest, not read-time priority.",
-                            "Init generates the 'hydragen' declaration of supported CLI versions from this executable's version, without another question or flag.",
-                            "See docs/layer-compatibility.md for deliberate support changes.",
-                            "--non-interactive always disables prompts.",
+                            "With no input flags, init asks for the layer details.",
+                            "With any input flag, init runs without follow-up questions:",
+                            "--name, --author, --author-email, --author-url, --description, or --format.",
+                            "Prompts require stdin, stdout, and stderr to be terminals.",
+                            "CI or --non-interactive disables prompts.",
+                            "Without a suggestion, enter a name at the prompt or supply --name.",
+                            "Explicit names are kept unchanged.",
+                            "Author and description are optional.",
+                            "omitted metadata stays absent.",
+                            "a name or Name <email> (URL); contacts optional",
+                            "requires --author",
+                            "defaults to yaml (layer.yaml)",
                         ] {
                             assert!(prose.contains(phrase), "{phrase}: {help}");
+                        }
+                        for retired in [
+                            "Included contacts may become public",
+                            "older binaries",
+                            "GitHub email suggestions",
+                            "214 characters",
+                        ] {
+                            assert!(!prose.contains(retired), "{retired}: {help}");
                         }
                         assert!(help.contains("-n, --name <NAME>\n"));
                         assert!(help.contains("-a, --author <AUTHOR>\n"));

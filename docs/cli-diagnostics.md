@@ -10,6 +10,10 @@ before an operation runs; operational failures concern accepted commands, such a
 loading or writing a layer manifest. Both use shared compact composition. Guided
 field rejection and cancellation retain cliclack interaction, not compact layout.
 
+Use the [CLI writing guide](cli-writing.md) for direct, natural wording. This
+diagnostic reference remains authoritative for composition, facts, recovery,
+escaping, and write-state reporting; voice edits must not weaken those contracts.
+
 ## Operation-focused reporting
 
 The repository implementation uses shared layer-context paths, operation-relevant

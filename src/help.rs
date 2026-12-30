@@ -15,164 +15,110 @@ pub const DOCUMENTATION_URL: &str = "https://github.com/hydratic-applications/hy
 enum Block {
     Heading(&'static str),
     Prose(&'static str),
+    Bullets(&'static [&'static str]),
     Example(&'static str),
 }
 
-use Block::{Example, Heading, Prose};
+use Block::{Bullets, Example, Heading, Prose};
 
 const INIT: &[Block] = &[
     Prose(
-        "Creates a layer manifest, the file identifying the layer, in the current directory. It will not overwrite an existing layer manifest or create a separate project directory.",
+        "Creates a layer manifest, the file identifying the layer, in this directory. Existing layer manifests are never overwritten.",
     ),
     Heading("Examples:"),
     Example("hydragen init"),
     Example("hydragen init --name shared-rules"),
-    Example(
-        "hydragen init \\\n    --name shared-agent-rules \\\n    --author \"Example team\" \\\n    --description \"Shared agent rules.\"",
-    ),
-    Example("hydragen init --non-interactive"),
     Example("hydragen init --format json"),
     Heading("Input:"),
+    Bullets(&[
+        "With no input flags, init asks for the layer details.",
+        "With any input flag, init runs without follow-up questions: --name, --author, --author-email, --author-url, --description, or --format.",
+    ]),
     Prose(
-        "No input flags: guided prompts only when stdin, stdout, and stderr are terminals and CI is disabled.",
+        "Prompts require stdin, stdout, and stderr to be terminals. CI or --non-interactive disables prompts.",
+    ),
+    Heading("Defaults:"),
+    Prose(
+        "If --name is omitted, init uses a safe suggestion from the current directory name when possible. You can edit it in guided input. Without a suggestion, enter a name at the prompt or supply --name. Explicit names are kept unchanged.",
     ),
     Prose(
-        "Any input flag: flag-only input; no follow-up questions. Input flags are --name, --author, --author-email, --author-url, --description, and --format.",
+        "Author and description are optional. Without input flags, prompts let you supply or skip them; otherwise, omitted metadata stays absent.",
     ),
     Prose(
-        "Name uses a safe suggestion from the current directory name: HT001 becomes ht001, My_Project becomes my-project, and café becomes cafe. Guided input lets you edit it; flag-only input uses the same suggestion.",
-    ),
-    Prose(
-        "Without a suggestion, guided input requires Name; flag-only input requires --name. Author and description are optional and omitted when not supplied.",
-    ),
-    Prose(
-        "Names use lowercase ASCII letters, digits, dots, underscores, and hyphens, optionally as @scope/name (214 characters maximum). Unscoped names and scopes cannot start with a dot or underscore.",
-    ),
-    Prose(
-        "Explicit names are validated unchanged, never rewritten. Suggestions do not rename directories.",
-    ),
-    Prose("--non-interactive always disables prompts."),
-    Heading("Author:"),
-    Prose(
-        "Author accepts a literal name or npm shorthand: Name <email> (URL), with either contact optional. URLs need an explicit scheme, such as 'https:'. Init always writes an author object; existing string authors remain readable, but older binaries may reject objects.",
-    ),
-    Prose(
-        "--author-email and --author-url require --author. Equal shorthand and flag contacts are accepted once; differing values are errors. Omitted contacts stay absent in flag-only input.",
-    ),
-    Prose(
-        "Guided Author offers project-declared authors first; other suggestions can come from Git, local accounts, and optional GitHub lookups, with grouped source hints. Choose a name, Enter another author, or Skip. With no suggestions or after Enter another author, use an empty optional input; empty text and Skip omit author.",
-    ),
-    Prose(
-        "Guided init asks unresolved Author email, then Author URL. Each offers associated suggestions, custom entry, and Skip, or empty optional text when none exist. Custom authors have no inferred contacts; skipping Author skips both contacts. Shorthand bypasses only supplied contact steps.",
-    ),
-    Prose(
-        "Optional GitHub requests use only existing gh authentication, never login or extra permissions. Offline use and use without gh are supported. Flag-only input performs no author discovery.",
-    ),
-    Prose(
-        "GitHub email suggestions use public profile and organisation email only. Included contacts may become public when the layer manifest is shared, including locally private Git email.",
-    ),
-    Heading("Format:"),
-    Prose(
-        "Format defaults to yaml (layer.yaml). --format selects only the newly created layer manifest, not read-time priority.",
-    ),
-    Heading("Compatibility:"),
-    Prose(
-        "Init generates the 'hydragen' declaration of supported CLI versions from this executable's version, without another question or flag. See docs/layer-compatibility.md for deliberate support changes.",
+        "The layer manifest defaults to yaml (layer.yaml). Init also records supported CLI versions from the running executable.",
     ),
 ];
 
 const ADD: &[Block] = &[
     Prose(
-        "Records which other layers the current layer depends on in its layer manifest. The current layer is identified by the nearest layer manifest in this directory or its parents. Supply one or several local layer directories as sources.",
+        "Records dependencies and their answers in the current layer's layer manifest, without copying files from those layers.",
     ),
     Heading("Examples:"),
     Example("hydragen add ../shared-config"),
     Example("hydragen add ./rules ../shared-tooling"),
-    Example("hydragen --non-interactive add \\\n    ../ui"),
-    Example("hydragen add ../ui \\\n    --answers answers.json"),
     Example("hydragen add ../ui \\\n    --answers \\\n    '{\"../ui\":{\"variant\":\"primary\"}}'"),
     Heading("Sources:"),
     Prose(
-        "Supply explicit local paths: ./, ../, or absolute paths. Local references have no version and are stored unchanged.",
+        "Supply local directories using ./, ../, or absolute paths. References are stored unchanged. Adding published layers (name@version) is not supported yet.",
     ),
     Prose(
-        "Add searches upward for the nearest layer manifest, through the filesystem root without stopping at Git boundaries.",
+        "Add uses the nearest layer manifest in this directory or its parents. It searches to the filesystem root without stopping at Git boundaries. Relative source paths start from that layer manifest's directory, not the directory where you run the command.",
     ),
     Prose(
-        "Relative arguments resolve from that layer manifest's directory, NOT the invocation directory.",
+        "The whole batch is checked before updating. Repeated sources keep their existing reference.",
+    ),
+    Heading("Questions:"),
+    Prose(
+        "Add reuses valid saved answers. Without --answers, it asks for missing answers only when stdin, stdout, and stderr are terminals, CI is disabled, and --non-interactive is absent. Missing required answers fail when prompts are unavailable.",
     ),
     Prose(
-        "Adding published references (name@version) is not supported yet. Bare names are not local paths.",
-    ),
-    Heading("Behaviour:"),
-    Prose(
-        "Verifies the complete batch and existing direct dependencies before one update. Repeated sources are harmless.",
-    ),
-    Prose(
-        "Records dependencies and supplied answers together; does not copy files from added layers, fetch content, render files, or change Git.",
-    ),
-    Prose(
-        "Reuses valid saved answers. Without --answers, missing answers use native guided prompts only when stdin, stdout, and stderr are terminals, CI is disabled, and --non-interactive is absent.",
-    ),
-    Prose(
-        "Questions are required by default; source questions can declare optional: true. Required answers cannot be empty strings. Empty optional text or a native Skip choice omits that answer; unanswered optionals may be offered on explicit re-add.",
+        "Optional questions may be skipped. With --answers, missing optional answers are allowed; every supplied value must still be valid.",
     ),
     Heading("Answers:"),
     Prose(
-        "--answers VALUE accepts an inline strict-JSON object or a file containing the same map from answer keys for explicitly requested sources to question/value maps, without an answers wrapper.",
+        "--answers accepts a strict JSON object or a file containing one, without prompts. Group question/value pairs under the exact stored dependency path, as in the example above, with no answers wrapper. Supply answers only for explicitly requested sources.",
     ),
     Prose(
-        "Local keys use the exact stored dependency path. Re-adding by another path keeps the stored key; new aliases use the first supplied path. Published keys use versionless names. Prompts show retained references with declared local names.",
+        "Re-adding through another path keeps the stored answer key; for a new dependency, the first supplied path becomes its key.",
     ),
     Prose(
-        "Saved groups must match dependency declarations. Convert legacy local-name keys manually in saved and supplied maps; add does not migrate or fall back to names.",
+        "Relative answer-file paths start from the directory where you run the command, unlike source paths. Answer files are read-only.",
     ),
     Prose(
-        "A leading { after JSON whitespace selects inline JSON; otherwise VALUE is an unchanged native file path. Use ./ before a literal brace-prefixed filename. Invalid inline JSON never falls back to a file.",
+        "A leading { after JSON whitespace selects inline JSON; otherwise the value is a file path. Use ./ before a filename starting with { to treat it as a file. Invalid inline JSON does not fall back to a file.",
     ),
     Prose(
-        "Explicit answers are entirely prompt-free: missing required answers or invalid input fail without follow-up questions. Missing optional answers are allowed; provided optional values are still validated.",
+        "Missing required answers or invalid explicit input fail without follow-up questions. Use a file for large input. Do not supply secrets through either route.",
     ),
     Prose(
-        "Relative answer-file paths use the invocation directory, unlike source paths. Files are read-only. Quote inline JSON for your shell; arguments may appear in shell history and process lists and are size-limited. Prefer files for larger input; neither route is for secrets.",
+        "Add saves dependencies and new answers together, then reformats the destination layer manifest. Comments are not retained, even when a repeated dependency only needs formatting.",
     ),
 ];
 
 const REMOVE: &[Block] = &[
     Prose(
-        "Removes selected dependencies from the current layer's layer manifest and saved answers proven to belong only to them. The current layer is identified by the nearest layer manifest in this directory or its parents. It does not delete the layers' content.",
+        "Removes dependency entries from the current layer's layer manifest. Source directories and content files are left alone.",
     ),
     Heading("Examples:"),
     Example("hydragen remove shared-rules"),
     Example("hydragen remove ../rules-source"),
-    Example("hydragen remove @team/rules@1.2.3"),
     Example("hydragen remove shared-rules tooling"),
     Heading("Selection:"),
+    Bullets(&[
+        "Use a declared layer name when source names can be resolved.",
+        "Use an exact entry from dependencies when sources are unavailable or names are ambiguous. This also accepts published name@version entries.",
+    ]),
     Prose(
-        "Select a declared layer name or an exact stored dependency reference, including a published name@version.",
+        "Stored paths must match exactly; equivalent path spellings are not resolved. Unknown or ambiguous requests stop the whole batch without changes.",
     ),
     Prose(
-        "Stored paths must match exactly; equivalent path spellings are not matched or resolved.",
+        "Remove uses the nearest layer manifest in this directory or its parents. Removal is always prompt-free.",
     ),
+    Heading("Changes:"),
     Prose(
-        "A batch of exact references needs no source access. Name lookup reads every direct local source identity, even for a published-name request, and fails if any identity is unavailable or the name is ambiguous; use exact stored references in that case.",
+        "Removes the selected declarations and saved answer groups belonging only to them. Shared or uncertain answer data is kept. Removal does not validate the remaining configuration.",
     ),
-    Prose(
-        "Searches this directory and its parents for the nearest layer manifest. Unknown selections fail the whole batch without changes. Repeated selections are removed once, in first-request order.",
-    ),
-    Heading("Behaviour:"),
-    Prose(
-        "Removes declarations and whole saved answer groups proven to belong only to the selected dependencies, then formats the destination layer manifest. Answers shared with surviving dependencies, unmatched groups and uncertain data remain unchanged.",
-    ),
-    Prose(
-        "Unrelated configuration issues do not block a safe removal. After completion, warnings identify selected answer groups whose cleanup was prevented by unresolved surviving ownership. Removal does not validate the remaining configuration.",
-    ),
-    Prose(
-        "Does not delete content, source directories, contributions or project files, fetch layers, render files or change Git.",
-    ),
-    Prose(
-        "Always prompt-free, including in a terminal. --non-interactive may appear before or after remove.",
-    ),
+    Prose("Reformats the destination layer manifest; comments are not retained."),
 ];
 
 fn palette() -> Styles {
@@ -298,21 +244,54 @@ pub(crate) fn diagnostic_counted_label(
     format!("{label} {secondary}({count}){secondary:#}")
 }
 
-fn authored(blocks: &[Block], decorated: bool) -> StyledStr {
+/// Let the same native renderer wrap list text with its continuation indent.
+/// Replacing only the first four spaces adds a marker without changing width.
+/// This operates on a typed item, never on a finished help page or English.
+fn bullet(text: &'static str, command: Option<&Command>) -> String {
+    let indented = format!("    {text}");
+    let wrapped = match command {
+        Some(command) => command
+            .clone()
+            .help_template("{after-help}")
+            .after_help(indented)
+            .render_help()
+            .to_string()
+            .trim_start_matches('\n')
+            .trim_end_matches('\n')
+            .to_owned(),
+        None => indented,
+    };
+    format!(
+        "  - {}",
+        wrapped.strip_prefix("    ").expect("native item indent")
+    )
+}
+
+fn authored_at(blocks: &[Block], decorated: bool, command: Option<&Command>) -> StyledStr {
     let styles = styles(decorated);
     let heading = styles.get_header();
     let example = styles.get_literal();
     let mut output = StyledStr::new();
     for (index, block) in blocks.iter().enumerate() {
         if index != 0 {
-            output.push_str(match block {
-                Heading(_) => "\n\n",
-                _ => "\n",
+            output.push_str(if matches!(blocks[index - 1], Heading(_)) {
+                "\n"
+            } else {
+                "\n\n"
             });
         }
         match block {
             Heading(text) => write!(output, "{heading}{text}{heading:#}"),
             Prose(text) => write!(output, "  {text}"),
+            Block::Bullets(items) => {
+                for (index, text) in items.iter().enumerate() {
+                    if index != 0 {
+                        output.push_str("\n");
+                    }
+                    output.push_str(&bullet(text, command));
+                }
+                Ok(())
+            }
             Example(text) => write!(output, "  {example}{text}{example:#}"),
         }
         .expect("writing help to a string cannot fail");
@@ -326,6 +305,10 @@ fn authored(blocks: &[Block], decorated: bool) -> StyledStr {
     )
     .expect("writing help to a string cannot fail");
     output
+}
+
+fn authored(blocks: &[Block], decorated: bool) -> StyledStr {
+    authored_at(blocks, decorated, None)
 }
 
 pub fn init() -> StyledStr {
@@ -395,11 +378,11 @@ fn styled(mut command: Command) -> Command {
     // Compare complete authored values, never infer roles from rendered prose.
     if let Some(content) = command.get_after_help() {
         let replacement = if content == &init() {
-            Some(authored(INIT, true))
+            Some(authored_at(INIT, true, Some(&command)))
         } else if content == &add() {
-            Some(authored(ADD, true))
+            Some(authored_at(ADD, true, Some(&command)))
         } else if content == &remove() {
-            Some(authored(REMOVE, true))
+            Some(authored_at(REMOVE, true, Some(&command)))
         } else if content == &documentation() {
             Some(authored(&[], true))
         } else {
@@ -538,6 +521,63 @@ mod tests {
     }
 
     #[test]
+    fn typed_bullets_wrap_beneath_text_through_native_renderer_in_every_variant() {
+        const ITEM: &str = "A deliberately long parallel rule with enough ordinary words to require several wrapped continuation lines even at the widest reviewed terminal width of one hundred columns.";
+        const BLOCKS: &[Block] = &[
+            Heading("Input:"),
+            Block::Bullets(&[ITEM, "A second short rule."]),
+            Prose("A separate paragraph."),
+            Prose("Another paragraph."),
+            Heading("Examples:"),
+            Example("hydragen init"),
+            Example("hydragen init --name rules"),
+        ];
+        for width in [40, 80, 100] {
+            let command = Command::new("proof").term_width(width);
+            for variant in [Variant::Short, Variant::Long] {
+                let mut layouts = Vec::new();
+                for decorated in [false, true] {
+                    let content = authored_at(BLOCKS, decorated, Some(&command));
+                    let output = trim_line_ends(render(
+                        &command
+                            .clone()
+                            .help_template("{after-help}")
+                            .after_help(content),
+                        variant,
+                    ));
+                    let plain = strip(&output);
+                    let list = plain
+                        .split_once("  - ")
+                        .unwrap()
+                        .1
+                        .split_once("\n  - A second")
+                        .unwrap()
+                        .0;
+                    let lines = list.lines().collect::<Vec<_>>();
+                    assert!(lines.len() > 1, "{width}: bullet must actually wrap");
+                    assert_eq!(prose(list), ITEM);
+                    for continuation in &lines[1..] {
+                        assert!(continuation.starts_with("    "), "{width}: {plain}");
+                        assert!(!continuation.starts_with("     "), "{width}: {plain}");
+                    }
+                    assert!(plain.contains("\n  - A second short rule.\n\n  A separate"));
+                    assert!(plain.contains("paragraph.\n\n  Another"));
+                    assert!(plain.contains("Examples:\n  hydragen init\n\n  hydragen"));
+                    for line in plain.lines() {
+                        assert!(
+                            line.trim() == DOCUMENTATION_URL
+                                || console::measure_text_width(line) <= width,
+                            "{width}: {line}"
+                        );
+                    }
+                    layouts.push(plain);
+                }
+                assert_eq!(layouts[0], layouts[1]);
+            }
+        }
+    }
+
+    #[test]
     fn usage_only_shares_native_roles_and_wraps_inside_diagnostic_indent() {
         let root = crate::Cli::command();
         for width in [40, 80, 100] {
@@ -633,7 +673,7 @@ mod tests {
                         Example(text) => {
                             assert!(output.contains(&format!("{literal}{text}{literal:#}")));
                         }
-                        Prose(_) => {}
+                        Prose(_) | Block::Bullets(_) => {}
                     }
                 }
                 // Normal prose has no leading style and follows native wrapping.
@@ -688,6 +728,11 @@ mod tests {
                                         console::measure_text_width(line) + indent <= 40,
                                         "{line:?}"
                                     );
+                                }
+                            }
+                            Block::Bullets(items) => {
+                                for text in *items {
+                                    assert!(words.contains(&prose(text)), "{text}: {plain}");
                                 }
                             }
                             Heading(_) => {}
@@ -892,8 +937,6 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(examples.contains(&"hydragen add ../shared-config".to_owned()));
         assert!(examples.contains(&"hydragen add ./rules ../shared-tooling".to_owned()));
-        assert!(examples.contains(&"hydragen --non-interactive add ../ui".to_owned()));
-        assert!(examples.contains(&"hydragen add ../ui --answers answers.json".to_owned()));
         assert!(examples.contains(
             &"hydragen add ../ui --answers '{\"../ui\":{\"variant\":\"primary\"}}'".to_owned()
         ));
