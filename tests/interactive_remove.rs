@@ -111,7 +111,7 @@ fn prompt_free_plain_and_styled_remove_results_errors_and_help_at_review_widths(
                     "saved answer groups",
                     "match exactly",
                     "whole batch",
-                    "no source access",
+                    "when sources are unavailable or names are ambiguous",
                     "Show help for hydragen remove",
                     "Documentation:",
                 ] {

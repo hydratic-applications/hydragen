@@ -2653,31 +2653,27 @@ fn help_adapts_to_terminal_width_and_style_without_prompts_or_writes() {
                             assert!(help.contains(pair), "{help}");
                         }
                         assert!(help.contains("hydragen init --name shared-rules\r\n"));
-                        assert!(help.contains("--author \"Example team\" \\\r\n"));
                         let prose = help.split_whitespace().collect::<Vec<_>>().join(" ");
-                        assert!(
-                            prose.contains(
-                                "Any input flag: flag-only input; no follow-up questions."
-                            )
-                        );
                         assert!(prose.contains(
-                            "Input flags are --name, --author, --author-email, --author-url, --description, and --format."
+                            "With any input flag, init runs without follow-up questions:"
                         ));
-                        assert!(prose.contains("Format defaults to yaml (layer.yaml)."));
                         assert!(prose.contains(
-                            "Init generates the 'hydragen' declaration of supported CLI versions from this executable's version, without another question or flag."
+                            "--name, --author, --author-email, --author-url, --description, or --format."
+                        ));
+                        assert!(prose.contains("defaults to yaml (layer.yaml)."));
+                        assert!(prose.contains(
+                            "records supported CLI versions from the running executable."
                         ));
                         for expected in [
-                            "Guided Author offers project-declared authors first; other suggestions can come from Git, local accounts, and optional GitHub lookups",
-                            "with grouped source hints",
-                            "Choose a name, Enter another author, or Skip",
-                            "With no suggestions or after Enter another author, use an empty optional input; empty text and Skip omit author",
-                            "Optional GitHub requests use only existing gh authentication, never login or extra permissions",
-                            "Offline use and use without gh are supported",
-                            "Flag-only input performs no author discovery",
+                            "Prompts require stdin, stdout, and stderr to be terminals.",
+                            "CI or --non-interactive disables prompts.",
+                            "Author and description are optional.",
+                            "Without a suggestion, enter a name at the prompt or supply --name.",
+                            "Explicit names are kept unchanged.",
                         ] {
                             assert!(prose.contains(expected), "{help}");
                         }
+                        assert!(!prose.contains("Included contacts may become public"));
                         assert!(prose.contains("yaml, yml, toml, json, jsonc"));
                         assert!(help.contains("hydragen init --format json\r\n"));
                     }

@@ -263,7 +263,7 @@ fn issue(issue: &QuestionIssue, origin: &SuppliedAnswerOrigin, paths: &PathConte
         QuestionError::Missing => Text::prose("Missing answer for ")
             .then(identity.clone())
             .then_prose("."),
-        QuestionError::Unanswerable { .. } => Text::prose("No admissible answer for ")
+        QuestionError::Unanswerable { .. } => Text::prose("No valid answer for ")
             .then(identity.clone())
             .then_prose("."),
     });

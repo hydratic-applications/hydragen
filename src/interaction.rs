@@ -1247,7 +1247,7 @@ mod tests {
             .unwrap_err();
             assert_eq!(error.kind(), kind);
             let text = crate::diagnostics::error_message(&error);
-            assert!(text.starts_with("Could not deliver initialisation terminal feedback."));
+            assert!(text.starts_with("Could not show the initialisation result in the terminal."));
             assert!(text.contains("Cause: outro delivery failed"));
             assert!(text.contains("Layer manifest 'layer.jsonc' was already created"));
             assert_eq!(text, error.to_string());
@@ -1274,7 +1274,7 @@ mod tests {
         assert!(message.contains("Cause: bad\\x1b[H\\r\\n\\t"));
         assert!(message.contains("Layer manifest 'layer.json' was already created"));
         assert!(message.contains("was already created"));
-        assert!(message.contains("Could not deliver initialisation terminal feedback"));
+        assert!(message.contains("Could not show the initialisation result in the terminal"));
         assert!(!message.contains("No files were changed"));
         assert!(!is_reported_cancellation(&error));
     }

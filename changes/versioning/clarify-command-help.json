@@ -1,0 +1,31 @@
+{
+  "id": "clarify-command-help",
+  "impact": "patch",
+  "rationale": "Improve human-readable command help and three diagnostic phrases without changing supported input, prompt eligibility, validation, source attribution, persisted values, write safety, output streams, exit statuses, or result classification. Command help uses separated paragraphs/examples and aligned typed lists; reference-level detail leaves help while essential invocation facts remain local. Root help, required result/control templates, diagnostic usage, and version output remain unchanged. Cosmetic help layout and these editorial corrections do not introduce a new public capability or require a version bump. Current development versions create no historical-copy preservation obligation.",
+  "contracts": [
+    "Root and command-specific short/long help remain successful stdout responses before project access, schema preparation, prompts, or writes",
+    "Native clap argument and option grammar, help/style gates, width handling, and diagnostic usage remain authoritative",
+    "Essential input-route, default, path-base, answer-key, removal, and formatting guidance remains available offline",
+    "Diagnostic copy retains escaped causes, source/question identity, useful correction, uncertainty, and no-change versus already-created state",
+    "Operational input, answer persistence, filesystem safety, streams, exits, required result/control wording, and version reporting remain unchanged"
+  ],
+  "evidence": [
+    "src/help.rs: typed_bullets_wrap_beneath_text_through_native_renderer_in_every_variant",
+    "src/help.rs: usage_only_shares_native_roles_and_wraps_inside_diagnostic_indent",
+    "src/main.rs: help_wraps_prose_and_preserves_content_at_review_widths",
+    "src/main.rs: add_help_wraps_and_usage_requires_sources_without_path_flag",
+    "src/main.rs: remove_help_wraps_plain_prose_with_next_line_arguments_and_no_answer_tutorial",
+    "tests/help_output_support/mod.rs: essential-fact, paragraph/list/example, width, styling, and shell-argument assertions",
+    "tests/interactive_usage_errors.rs: explicit_help_and_version_keep_streams_and_widths_in_hostile_layer_state",
+    "tests/interactive_init.rs: help_adapts_to_terminal_width_and_style_without_prompts_or_writes",
+    "tests/init.rs: help_explains_defaults_and_optional_metadata_without_writes",
+    "tests/init.rs: copied_help_examples_keep_their_shell_arguments",
+    "tests/interactive_remove.rs: prompt_free_plain_and_styled_remove_results_errors_and_help_at_review_widths",
+    "tests/usage_errors.rs: parsing_and_explicit_help_bypass_invalid_duplicates_and_directories",
+    "src/diagnostics/operations.rs: current_directory_recovery_offers_an_alternative_and_preserves_cause_and_state",
+    "src/interaction.rs: completion delivery-failure tests preserve already-created state and escaped causes",
+    "tests/interactive_questions.rs: missing_answer_gates_and_unanswerable_enum_remain_compact_in_real_terminals",
+    "docs/cli-writing.md",
+    "docs/cli-help.md"
+  ]
+}

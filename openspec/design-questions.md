@@ -544,6 +544,18 @@ design everything upfront.
       [verification record](changes/improve-help-presentation/verification.md)
       for evidence and unverified environments. This increment does not settle
       broader success criteria.
+      **Implemented command-help clarity refinement:** Keep the concise root overview,
+      simplify init/add/remove help around the developer's task, and separate
+      distinct ideas with paragraphs or aligned lists. Essential invocation rules
+      stay local; reference-level detail and generic caveats do not need to remain
+      in terminal help. Shared composition and maintained authoring guidance apply
+      the same standard to future commands. A shared voice guide requires direct,
+      natural wording across prompts, progress, results, and diagnostics, with
+      editorial review and targeted fixes to existing text, not an AI detector or
+      blanket rewrite. This refines earlier help-content preservation without
+      changing command behaviour or diagnostic authority. See the
+      [content and layout decisions](changes/archive/2026-12-30-clarify-command-help/design.md#decisions)
+      and [verification evidence and limits](changes/archive/2026-12-30-clarify-command-help/verification.md).
     - **Dependency feedback decision:** Use a compact result naming the destination
       layer and separate counted `Added` and `Already present` name lists. Group
       independent errors cleanly in source order with actionable details and a

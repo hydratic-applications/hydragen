@@ -99,16 +99,21 @@ useful choice over existing approaches.
 
    The CLI should be beautiful, enjoyable, functional, and easy to use, with each
    treated as an equally important design goal. This applies to help, prompts,
-   results, and errors—not only guided flows. The experience should feel
-   intentionally designed, including when plain output is appropriate, without
-   requiring a particular visual style.
+   validation feedback, progress, results, warnings, errors, and tips—not only
+   guided flows. Use direct, natural wording: say what to do, what happened, or
+   what needs attention, without ceremony, inflated language, or forced chatbot
+   enthusiasm. Preserve precise meaning, useful qualifications, and uncertainty.
+   The experience should feel intentionally designed, including when plain output
+   is appropriate, without requiring a particular visual style.
 
    Help should support developers who are unsure what to run. Explain each
    command's purpose and each option's effect in clear, concise language, leading
    with the user's action and what it affects rather than internal mechanics.
-   Supply enough context to act without prior design knowledge; brevity should
-   remove noise, not hide important consequences or leave essential terms
-   unexplained.
+   Supply enough context to act without prior design knowledge. Separate distinct
+   ideas visibly with paragraphs or aligned lists, grouping related sentences
+   together. Help should support the task, not reproduce a technical reference.
+   Brevity should remove noise, not hide important consequences or leave essential
+   terms unexplained.
 
    Keep routine interaction quiet. Do not front-load generic instructions for
    every developer to read before the first useful prompt. Make labels, defaults
@@ -722,6 +727,21 @@ an incomplete impression of the development system or suggest capabilities the
 prototype does not yet provide. A short, accurate introduction and a clear link
 to fuller documentation should orient developers without replacing the usage
 guidance and safety information they need offline.
+
+Command help can still be hard to use when every sentence is accurate. In the
+project author's experience, init and add help became walls of closely packed
+text: input choices sat alongside discovery internals and reference detail. A
+generic warning that author contact details might become public added reading
+without helping invoke init. Keep input routes and important effects easy to
+find, separate distinct ideas, and leave detailed explanations in focused
+references. Removing that generic help caveat does not change explicit contact
+selection, permission limits, or the privacy information in usage documentation.
+
+The same attention cost appears in formal or repetitive messages elsewhere.
+“Please provide the desired layer name in order to proceed” makes a simple
+request harder to read than “Enter a layer name.” Natural wording should make
+the tool easier to use, not turn it into a chatbot or remove useful safety and
+recovery information.
 
 Likewise, describing `add` as “Declare verified local layer dependencies without
 fetching or rendering” makes a reader understand verification and rendering

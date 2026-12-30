@@ -815,21 +815,22 @@ fn help_explains_defaults_and_optional_metadata_without_writes() {
                 "Credit a person or organisation",
                 "Describe what the layer provides",
                 "hydragen init --name shared-rules",
-                "--author \"Example team\"",
+                "Name <email> (URL); contacts optional",
+                "requires --author",
                 "--format <FORMAT>",
                 "yaml, yml, toml, json, jsonc",
-                "Format defaults to yaml (layer.yaml)",
-                "Any input flag",
-                "Guided Author offers project-declared authors first; other suggestions can come from Git, local accounts, and optional GitHub lookups",
-                "with grouped source hints",
-                "Choose a name, Enter another author, or Skip",
-                "With no suggestions or after Enter another author, use an empty optional input; empty text and Skip omit author",
-                "Optional GitHub requests use only existing gh authentication, never login or extra permissions",
-                "Offline use and use without gh are supported",
-                "Flag-only input performs no author discovery",
+                "defaults to yaml (layer.yaml)",
+                "With any input flag, init runs without follow-up questions",
+                "Prompts require stdin, stdout, and stderr to be terminals.",
+                "CI or --non-interactive disables prompts.",
+                "Author and description are optional.",
+                "Without a suggestion, enter a name at the prompt or supply --name.",
+                "Explicit names are kept unchanged.",
             ] {
                 assert!(prose.contains(expected), "{help}");
             }
+            assert!(!prose.contains("Included contacts may become public"));
+            assert!(!prose.contains("Guided Author offers project-declared authors"));
         }
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
     }
@@ -874,13 +875,17 @@ fn copied_help_examples_keep_their_shell_arguments() {
     let mut commands = Vec::new();
     let mut current = String::new();
     for line in examples.lines() {
+        if line.is_empty() {
+            assert!(current.is_empty(), "blank line splits a continued example");
+            continue;
+        }
         current.push_str(line.trim_start());
         current.push('\n');
         if !line.ends_with('\\') {
             commands.push(std::mem::take(&mut current));
         }
     }
-    assert_eq!(commands.len(), 5);
+    assert_eq!(commands.len(), 3);
     assert!(current.is_empty());
     for (index, script) in commands.iter().enumerate() {
         let directory = parent.path().join(format!("example-{index}"));
@@ -893,7 +898,7 @@ fn copied_help_examples_keep_their_shell_arguments() {
             .stdin(Stdio::null())
             .output()
             .unwrap();
-        let format = if index == 4 {
+        let format = if index == 2 {
             assert_success_in_format(&output, LayerManifestFormat::Json);
             LayerManifestFormat::Json
         } else {
@@ -901,11 +906,8 @@ fn copied_help_examples_keep_their_shell_arguments() {
             LayerManifestFormat::Yaml
         };
         let expected = match index {
-            0 | 3 | 4 => json!({"name": format!("example-{index}"), "hydragen":"=0.1.0"}),
+            0 | 2 => json!({"name": format!("example-{index}"), "hydragen":"=0.1.0"}),
             1 => json!({"name": "shared-rules", "hydragen":"=0.1.0"}),
-            2 => {
-                json!({"name": "shared-agent-rules", "author": {"name": "Example team"}, "description": "Shared agent rules.", "hydragen":"=0.1.0"})
-            }
             _ => unreachable!(),
         };
         assert_eq!(independently_read_format(&directory, format), expected);

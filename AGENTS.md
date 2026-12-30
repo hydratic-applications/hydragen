@@ -428,8 +428,10 @@ diagnostic text.
 ### General CLI review
 
 Follow the [DX value](FOUNDATIONS.md#guiding-values): beauty, enjoyment,
-functionality, and ease of use are equally important CLI design goals. Review
-help, prompts, results, and errors together, including plain output. Consider
+functionality, and ease of use are equally important CLI design goals. Use the
+[CLI writing guide](docs/cli-writing.md) for direct, natural application-authored
+help, prompts, validation feedback, progress, results, warnings, errors, and tips.
+Review these outputs together, including plain output. Consider
 whether help is easy to scan, choices and defaults are clear, feedback is
 consistent, and errors explain what happened and how to proceed. Assess visual
 appeal and enjoyment explicitly; functional correctness alone does not complete
@@ -437,11 +439,12 @@ the review. No particular visual style or extra decoration is required. Preserve
 the interaction and safety rules below and the foundations' performance value;
 surface tradeoffs rather than silently demoting a goal.
 
-When adding or revising command or option help, write for a developer who is
-consulting it because they are unsure what to run. Lead each concise command
-summary with a familiar action verb, name what it acts on, and make its destination
-clear where that matters. Explain the user's task before internal checks or
-excluded work.
+When adding or revising command or option help, follow the
+[help authoring reference](docs/cli-help.md). Write for a developer who is unsure
+what to run: lead with a familiar action verb, name what it acts on, and make its
+destination clear where that matters. Explain the task before internal checks or
+excluded work. Keep essential invocation rules and meaningful consequences local;
+verify focused maintained references cover durable detail removed from help.
 Use "command" in user-facing help and application-owned diagnostics, consistent
 with the Commands heading. Reserve framework terms such as "subcommand" for
 internal APIs where needed; do not rewrite opaque diagnostic details to enforce
@@ -450,19 +453,23 @@ Use established Hydragen terms, but explain unfamiliar concepts locally when
 needed to use the command; do not require prior design discussions or a glossary
 lookup to understand its basic purpose.
 
-Use focused supporting guidance to explain what changes, required inputs, and
-important boundaries. Keep relevant examples, limitations, and safety information
-where they help the reader act correctly; do not remove them for brevity or pack
-them all into the summary. Describe implemented behaviour, not future goals.
-Avoid circular definitions, repeated caveats, and detail unrelated to the task.
-Review the command list and command-specific help together, including plain
-output: can a first-time reader choose the right command, identify its object
-and destination, and understand the result? Check whether wording misleadingly
-suggests repeatable creation, requires multiple items, or requires an argument
-that is actually optional. Make relevant distinctions clear without turning a
-summary into exhaustive usage instructions. Passing wording or layout assertions
-does not replace this review. Prefer clear, sufficient wording over an arbitrary
-word count or a mandatory list of things every command does not do.
+Use shared typed help composition in `src/help.rs`, not per-command spacing or
+parsing of finished English. Group related sentences into semantic paragraphs;
+use typed bullet lists for comparable rules or choices, with hanging indentation.
+Keep examples' argument boundaries, quoting, and continuations intact. Follow the
+reference's paragraph/list/example spacing while leaving native clap usage and
+argument/option layout authoritative. Describe implemented behaviour, not future
+goals; do not turn a summary into an exhaustive reference or repeat generic caveats.
+
+Review affected command pages alongside the root overview in both `-h` and
+`--help`, plain/styled output, and 40-, 80-, and 100-column layouts. Can a
+first-time reader choose the command, find inputs and defaults, and understand its
+destination and effects without source inspection? Check for misleading claims
+about repeatability, item counts, or optional arguments. Review complete output
+for natural wording and reading effort; passing copy/layout assertions does not
+prove readability. Record actual terminal observations and unavailable conditions.
+Do not impose identical headings, arbitrary word counts, or irrelevant exclusions
+on every command.
 
 For options and positional inputs, explain what they change or supply and what
 value the developer should pass. Make scope clear, including whether help is

@@ -152,7 +152,7 @@ pub(super) fn current_directory(source: &io::Error) -> Diagnostic {
     let mut model = Diagnostic::new(Text::prose("Could not determine the current directory."));
     model.details.field("Cause:", display(source).to_string());
     model.correction = Some(Text::prose(
-        "Check that the working directory still exists and is accessible, then run the command from an accessible directory.",
+        "Check that the working directory still exists and is accessible, or run the command from another accessible directory.",
     ));
     unchanged(model)
 }
@@ -270,7 +270,7 @@ pub(super) fn io_context(error: &CliIoError) -> Diagnostic {
             let mut model = Diagnostic::new(Text::prose(match channel {
                 CompletionChannel::Output => "Could not report initialisation completion.",
                 CompletionChannel::Terminal => {
-                    "Could not deliver initialisation terminal feedback."
+                    "Could not show the initialisation result in the terminal."
                 }
             }));
             model.details.field("Cause:", display(source).to_string());
@@ -854,6 +854,19 @@ mod tests {
             message: RAW.into(),
             detail: Some(Box::new(violation())),
         }
+    }
+
+    #[test]
+    fn current_directory_recovery_offers_an_alternative_and_preserves_cause_and_state() {
+        let model = current_directory(&io::Error::other(RAW));
+        assert_family(&model);
+        assert_eq!(
+            model.correction.as_ref().unwrap().to_string(),
+            "Check that the working directory still exists and is accessible, or run the command from another accessible directory."
+        );
+        let body = model.body();
+        assert!(body.contains(&format!("Cause: {}", display(RAW))));
+        assert_eq!(body.matches("No files were changed.").count(), 1);
     }
 
     #[test]
