@@ -610,9 +610,9 @@ documents are not build or runtime inputs.
 
 Before final 1.0.0, Hydragen has no obligation to preserve or migrate historical
 development behaviour. From 1.0.0, stable patch/minor releases preserve supported
-contracts; deliberate breaking changes require a reviewed major. See
-[versioning and compatibility checks](docs/versioning.md) for contributor
-assessments, local checks, and the separately pending publishing integration.
+contracts; deliberate breaking changes require a reviewed major. See the
+[versioning policy](docs/versioning.md) for the distinction between development
+changes, runtime layer-version checks, and safeguards needed before 1.0.
 
 CI separates **Testing** from coverage. Testing reports **Run tests on stable
 Rust** and **Run tests on minimum supported Rust** independently on Linux, using

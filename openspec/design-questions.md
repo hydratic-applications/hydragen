@@ -777,31 +777,28 @@ design everything upfront.
        alias. See the [naming decision](changes/establish-layer-compatibility/design.md#require-one-support-declaration-rather-than-several-kinds-of-version).
     - **Agreed release policy:** Versions below final 1.0.0 carry no historical
       preservation or migration obligation. Stable patch/minor releases preserve
-      supported contracts; reviewed breaking changes require a major. Build and
-      test the stable enforcement machinery now, activate preservation
-      automatically at 1.0, and establish the first nonempty stable baseline then.
-      See the [policy](changes/establish-layer-compatibility/design.md#separate-development-freedom-from-stable-promises)
-      and [harness design](changes/establish-layer-compatibility/design.md#build-the-stable-contract-harness-now-with-automatic-activation).
-    - **Implemented safeguards:** Use explicit exact/bounded comparison
-      syntax, early schema-backed checks, structured impact assessments, and
-      independently supplied committed historical expectations. Stable preservation
-      machinery and synthetic stable checks exist during development; publishing
-      integration remains separate. See the
-      [implementation design](changes/establish-layer-compatibility/design.md),
-      [versioning reference](../docs/versioning.md), and
-      [verification evidence](changes/establish-layer-compatibility/verification.md).
+      supported contracts; reviewed breaking changes require a major.
+      **Superseding simplification:** No per-increment compatibility assessments,
+      mandatory version bumps, or historical-release evaluator during development.
+      The top-level `changes/` ledger is retired; older branches must drop obsolete
+      assessments when brought up to date. No permanent CI guard is added for this
+      transition. This does not retire `openspec/changes/`.
+      Keep current correctness/safety tests and runtime declaration enforcement.
+      This replaces the earlier requirement to build stable-baseline machinery
+      now and activate it automatically. See the
+      [simplification decision](changes/simplify-development-versioning/design.md)
+      and [current policy](../docs/versioning.md).
 
-16. **Release workflow and compatibility integration (pending).** How will
-    Hydragen build, tag, approve and publish releases, and establish authority,
-    distribution and retention for stable compatibility baselines?
-    - **Required future acceptance criterion:** Integrate the compatibility and
-      versioning evaluator into required checks and an appropriately restricted
-      publishing path. Supply independently trusted baseline context, establish
-      agreement between checked source, tag and artifact, and refuse publication
-      on failed or missing required evidence. Final readiness must test the
-      final-version artifact rather than bypass prerelease range checks.
-    - The current compatibility change supplies the evaluator and tests its stable
-      paths now. The publishing workflow is intentionally not selected or
-      implemented by that change. Do not mark this integration complete merely
-      because a local or PR check passes. See the
-      [future publishing handoff](changes/establish-layer-compatibility/design.md#provide-checks-now-and-an-explicit-future-publishing-handoff).
+<a id="stable-release-safeguards"></a>
+
+16. **Stable release safeguards (pending before final 1.0.0).** How will Hydragen
+    test its supported public contracts and build, approve, tag, and publish
+    releases without accidentally breaking stable patch/minor compatibility?
+     - Establish appropriate compatibility tests and release safeguards before
+       publishing final 1.0.0. Decide how to retain trustworthy expectations,
+       associate checked source with the published artifact, and prevent publishing
+       without required checks. The implementation and publishing workflow remain
+       open; reusing the retired evaluator or JSON ledger is not a requirement.
+     - Current CI tests current behaviour. It is not a stable compatibility
+       baseline or release-readiness gate.
+       See the [scope and deferred work](changes/simplify-development-versioning/design.md).

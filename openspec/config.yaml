@@ -9,14 +9,14 @@ context: |
   do not treat unanswered questions as agreed requirements or resolve everything upfront.
   AGENTS.md defines development workflow and how to maintain the foundations.
   Read docs/versioning.md for the development/stable compatibility policy.
-  Every relevant design must include a Compatibility Impact section identifying
-  affected public contracts, old/new consumer experience, impact, and evidence
-  or uncertainty. Pre-1.0 versions have no historical preservation/migration
-  obligation; final stable patch/minor releases preserve supported contracts.
-  Surface uncertain or breaking changes for review. Do not unilaterally choose
-  a major, weaken historical expectations, or narrow declarations to hide regressions.
-  Executable assessments and contract assets belong outside openspec/.
-  Local/CI checks do not complete the separately pending protected publishing workflow.
+  Before final 1.0.0, breaking changes are allowed without historical preservation,
+  migration, per-increment impact assessments, or version-bump requirements.
+  Keep current correctness, filesystem safety, and runtime layer-version tests.
+  The top-level changes/ ledger and historical-release evaluator are retired;
+  do not restore them from older branches. openspec/changes/ remains for planning.
+  Final stable patch/minor releases must preserve supported public contracts;
+  deliberate breaking changes require a reviewed major. Establish appropriate
+  compatibility and release safeguards before publishing final 1.0.0.
 
 # Project context (optional)
 # This is shown to AI when creating artifacts.

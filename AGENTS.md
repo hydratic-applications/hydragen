@@ -158,34 +158,24 @@ overwhelming.
 
 ### Compatibility review
 
-Follow [the versioning policy](docs/versioning.md) for every implementation
-increment. Identify affected public contracts, the old and new consumer experience,
-impact, and concrete test/evidence references, including uncertainty. Relevant
-OpenSpec designs must include a `Compatibility Impact` section. Changes to
-implementation, maintained schemas, compatibility/check machinery, or support
-policy require a new schema-valid record under `changes/versioning/`; evidence
-references are data, not commands to execute. Pure documentation changes need no
-executable assessment unless they alter support policy.
+Follow [the versioning policy](docs/versioning.md). Before final 1.0.0, breaking
+changes are allowed without preserving or migrating historical formats and
+behaviour. Do not add per-increment compatibility assessments, require version
+bumps, or stop for approval solely because a development contract changes.
+Current correctness, data preservation within an operation, filesystem safety,
+and runtime layer-version checks still need tests.
 
-Pre-1.0 development has no historical preservation or migration obligation.
-Current correctness and safety still need tests. From final 1.0.0, patch/minor
-releases preserve supported contracts and breaking changes require a deliberate,
-reviewed major. Build and test stable safeguards during development; activation
-at 1.0 is automatic, not a future manual task.
+The top-level `changes/` directory and its versioning ledger are retired. Do not
+reintroduce that directory, assessment records, or historical-release evaluator
+machinery when implementing work or merging an older branch. Remove obsolete
+assessment files brought in by those branches. `openspec/changes/` is separate:
+keep using it for proposals and design decisions. Historical OpenSpec references
+describe the earlier implementation, not a requirement to restore it.
 
-If impact is uncertain or a protected expectation fails, surface the conflict
-and stop for a decision. Do not unilaterally bump a major, weaken expectations,
-delete historical cases, or narrow compatibility declarations to hide a
-regression. Historical test corrections require explicit reviewed evidence and a
-baseline correction decision. Stable expectations come from independently
-supplied immutable committed bytes, not candidate edits or dirty baseline files;
-same-major baselines retain accumulated cases and their expectations.
-
-The evaluator and ordinary CI checks are not a publishing barrier. Future release
-automation must integrate required checks, trusted baseline context, exact
-source/tag/artifact identity, and a restricted publishing path that refuses missing
-or failed evidence. Keep that release-workflow obligation pending until the
-publishing integration itself is implemented and reviewed.
+From final 1.0.0, patch/minor releases must preserve supported public contracts;
+deliberate breaking changes require a reviewed major. Establish appropriate
+compatibility tests and release safeguards before publishing final 1.0.0.
+The stable-release workflow remains pending, not implemented by current CI.
 
 ## Schemas and implementation assets
 
