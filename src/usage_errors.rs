@@ -498,7 +498,7 @@ mod tests {
             ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
         );
         let text = render(error, &command, plain());
-        assert!(text.contains("Commands: init or add"), "{text}");
+        assert!(text.contains("Commands: init, add, or repo"), "{text}");
         assert!(!text.contains("Commands: init, add, or help"), "{text}");
         assert!(!text.contains("Options:"));
         assert!(!text.contains("Build projects from shared layers"));

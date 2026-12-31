@@ -5,6 +5,12 @@ material. This file preserves notices for OpenSpec content and Feather icons
 included in this repository, plus the targeted Unicode dependency notice below;
 it is not a complete notice bundle for compiled Hydragen releases.
 
+The original [Hydragen icon](docs/assets/hydragen-icon.svg) is Leyton Blackler's
+artwork, not third-party material. Its narrow
+[support-badge permission](docs/brand.md#permission-to-use-the-icon-in-support-badges)
+is separate from the third-party terms below and does not relicense Hydragen's
+[GPL-3.0-or-later software](README.md#license).
+
 ## OpenSpec commands and skills
 
 The OpenSpec-derived commands in `.opencode/commands/opsx-*.md` and skills in

@@ -1,0 +1,13 @@
+# Hydragen's dedicated read-only badge check. Adopt recipe updates deliberately.
+name: Hydragen badge
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+  merge_group:
+permissions:
+  contents: read
+jobs:
+  badge:
+    name: Hydragen badge
+    uses: @@REPOSITORY@@/.github/workflows/hydragen-badge-check.yml@@@RECIPE_SHA@@

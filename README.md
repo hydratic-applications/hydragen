@@ -63,7 +63,9 @@ cargo install --path . --locked
 ```
 
 Ensure Cargo's installation directory, usually `~/.cargo/bin`, is on your `PATH`.
-The built CLI works offline and does not require Git or an AI service.
+The built CLI works offline and does not require an AI service. Init and add do
+not require Git; repository badge commands require Git to confirm the working-tree
+root.
 
 ## Initialise a layer
 
@@ -504,6 +506,69 @@ hydragen add --help
 hydragen --version
 ```
 
+## Show supported Hydragen versions
+
+A layer support badge displays the layer manifest's complete `hydragen`
+declaration, such as `>=1.0.0 <2.0.0`. It describes the author's declared
+support—not a release version, certification, or proof of tested compatibility.
+
+For a **public YAML/YML, TOML, or JSON** layer manifest, a dynamic Shields badge
+can read an explicitly chosen public source and branch. For **private repositories
+and public JSONC**, use a stored-text Shields URL containing the declaration.
+Viewing that image discloses the declaration, icon, and style to Shields, not
+private source or credentials. Your GitHub login does not give Shields access to
+private files.
+
+**Illustrative downstream preview** (`>=1.0.0 <2.0.0`, not Hydragen project
+status or a tested-support claim; remote rendering has not been verified):
+
+[![Declared Hydragen support][illustrative-layer-support]](https://github.com/hydratic-applications/hydragen)
+
+**Public YAML example:** replace `OWNER`, `REPO`, and `BRANCH` in the encoded
+source URL, then verify that the exact `layer.yaml` is anonymously accessible.
+This placeholder source is not an existing published layer. The image reads
+its full `hydragen` value after publication and normal cache refreshes.
+
+```markdown
+[![Declared Hydragen support](https://img.shields.io/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2FOWNER%2FREPO%2Frefs%2Fheads%2FBRANCH%2Flayer.yaml&query=%24.hydragen&label=Hydragen&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB3aWR0aD0iMTAyNCIgaGVpZ2h0PSIxMDI0IiB2aWV3Qm94PSIwIDAgMTAyNCAxMDI0IiBmaWxsPSJub25lIiB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPgo8cGF0aCBkPSJNNzY4IDUxMkM5MDkuMzg1IDUxMiAxMDI0IDYyNi42MTUgMTAyNCA3NjhDMTAyNCA5MDkuMzg1IDkwOS4zODUgMTAyNCA3NjggMTAyNEM2MjYuNjE1IDEwMjQgNTEyIDkwOS4zODUgNTEyIDc2OEM1MTIgNzI2LjQ0IDUyMS45MDMgNjg3LjE5MiA1MzkuNDc5IDY1Mi40ODlMNzExLjQ5OSA4MjQuNTA5Qzc0Mi43NDEgODU1Ljc1IDc5My4zOTQgODU1Ljc1IDgyNC42MzYgODI0LjUwOUM4NTUuODc4IDc5My4yNjcgODU1Ljg3OCA3NDIuNjEzIDgyNC42MzYgNzExLjM3MUw2NTIuNjU4IDUzOS4zOTRDNjg3LjMyIDUyMS44NzEgNzI2LjUwNyA1MTIgNzY4IDUxMlpNNjUyLjY1OCA1MzkuMzk0QzYwMy45MzEgNTY0LjAyNyA1NjQuMTQ4IDYwMy43ODIgNTM5LjQ3OSA2NTIuNDg5TDM3MS41MSA0ODQuNTJDNDIwLjIxNyA0NTkuODUxIDQ1OS45NzIgNDIwLjA2OSA0ODQuNjA1IDM3MS4zNDFMNjUyLjY1OCA1MzkuMzk0Wk0yNTYgMEMzOTcuMzg1IDAgNTEyIDExNC42MTUgNTEyIDI1NkM1MTIgMjk3LjQ5MyA1MDIuMTI4IDMzNi42OCA0ODQuNjA1IDM3MS4zNDFMMzEyLjYzNSAxOTkuMzdDMjgxLjM5MyAxNjguMTI4IDIzMC43MzkgMTY4LjEyOCAxOTkuNDk3IDE5OS4zN0MxNjguMjU1IDIzMC42MTIgMTY4LjI1NSAyODEuMjY1IDE5OS40OTcgMzEyLjUwN0wzNzEuNTEgNDg0LjUyQzMzNi44MDcgNTAyLjA5NSAyOTcuNTYgNTEyIDI1NiA1MTJDMTE0LjYxNSA1MTIgMCAzOTcuMzg1IDAgMjU2QzAgMTE0LjYxNSAxMTQuNjE1IDAgMjU2IDBaIiBmaWxsPSIjMTVDOEVCIi8%2BCjwvc3ZnPgo%3D&color=20262e&labelColor=20262e&style=flat)](https://github.com/hydratic-applications/hydragen)
+```
+
+**Private/stored-text example:** this encodes the illustrative declaration
+`>=1.0.0 <2.0.0`, not private source. Replace it with your layer's complete
+declaration using the [guide's snippet helper](docs/badges.md#manual-markdown-setup).
+Both examples embed the unchanged original icon and use the default `flat` style.
+
+```markdown
+[![Declared Hydragen support](https://img.shields.io/static/v1?message=%3E%3D1.0.0+%3C2.0.0&label=Hydragen&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB3aWR0aD0iMTAyNCIgaGVpZ2h0PSIxMDI0IiB2aWV3Qm94PSIwIDAgMTAyNCAxMDI0IiBmaWxsPSJub25lIiB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPgo8cGF0aCBkPSJNNzY4IDUxMkM5MDkuMzg1IDUxMiAxMDI0IDYyNi42MTUgMTAyNCA3NjhDMTAyNCA5MDkuMzg1IDkwOS4zODUgMTAyNCA3NjggMTAyNEM2MjYuNjE1IDEwMjQgNTEyIDkwOS4zODUgNTEyIDc2OEM1MTIgNzI2LjQ0IDUyMS45MDMgNjg3LjE5MiA1MzkuNDc5IDY1Mi40ODlMNzExLjQ5OSA4MjQuNTA5Qzc0Mi43NDEgODU1Ljc1IDc5My4zOTQgODU1Ljc1IDgyNC42MzYgODI0LjUwOUM4NTUuODc4IDc5My4yNjcgODU1Ljg3OCA3NDIuNjEzIDgyNC42MzYgNzExLjM3MUw2NTIuNjU4IDUzOS4zOTRDNjg3LjMyIDUyMS44NzEgNzI2LjUwNyA1MTIgNzY4IDUxMlpNNjUyLjY1OCA1MzkuMzk0QzYwMy45MzEgNTY0LjAyNyA1NjQuMTQ4IDYwMy43ODIgNTM5LjQ3OSA2NTIuNDg5TDM3MS41MSA0ODQuNTJDNDIwLjIxNyA0NTkuODUxIDQ1OS45NzIgNDIwLjA2OSA0ODQuNjA1IDM3MS4zNDFMNjUyLjY1OCA1MzkuMzk0Wk0yNTYgMEMzOTcuMzg1IDAgNTEyIDExNC42MTUgNTEyIDI1NkM1MTIgMjk3LjQ5MyA1MDIuMTI4IDMzNi42OCA0ODQuNjA1IDM3MS4zNDFMMzEyLjYzNSAxOTkuMzdDMjgxLjM5MyAxNjguMTI4IDIzMC43MzkgMTY4LjEyOCAxOTkuNDk3IDE5OS4zN0MxNjguMjU1IDIzMC42MTIgMTY4LjI1NSAyODEuMjY1IDE5OS40OTcgMzEyLjUwN0wzNzEuNTEgNDg0LjUyQzMzNi44MDcgNTAyLjA5NSAyOTcuNTYgNTEyIDI1NiA1MTJDMTE0LjYxNSA1MTIgMCAzOTcuMzg1IDAgMjU2QzAgMTE0LjYxNSAxMTQuNjE1IDAgMjU2IDBaIiBmaWxsPSIjMTVDOEVCIi8%2BCjwvc3ZnPgo%3D&color=20262e&labelColor=20262e&style=flat)](https://github.com/hydratic-applications/hydragen)
+```
+
+[illustrative-layer-support]: https://img.shields.io/static/v1?message=%3E%3D1.0.0+%3C2.0.0&label=Hydragen&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB3aWR0aD0iMTAyNCIgaGVpZ2h0PSIxMDI0IiB2aWV3Qm94PSIwIDAgMTAyNCAxMDI0IiBmaWxsPSJub25lIiB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPgo8cGF0aCBkPSJNNzY4IDUxMkM5MDkuMzg1IDUxMiAxMDI0IDYyNi42MTUgMTAyNCA3NjhDMTAyNCA5MDkuMzg1IDkwOS4zODUgMTAyNCA3NjggMTAyNEM2MjYuNjE1IDEwMjQgNTEyIDkwOS4zODUgNTEyIDc2OEM1MTIgNzI2LjQ0IDUyMS45MDMgNjg3LjE5MiA1MzkuNDc5IDY1Mi40ODlMNzExLjQ5OSA4MjQuNTA5Qzc0Mi43NDEgODU1Ljc1IDc5My4zOTQgODU1Ljc1IDgyNC42MzYgODI0LjUwOUM4NTUuODc4IDc5My4yNjcgODU1Ljg3OCA3NDIuNjEzIDgyNC42MzYgNzExLjM3MUw2NTIuNjU4IDUzOS4zOTRDNjg3LjMyIDUyMS44NzEgNzI2LjUwNyA1MTIgNzY4IDUxMlpNNjUyLjY1OCA1MzkuMzk0QzYwMy45MzEgNTY0LjAyNyA1NjQuMTQ4IDYwMy43ODIgNTM5LjQ3OSA2NTIuNDg5TDM3MS41MSA0ODQuNTJDNDIwLjIxNyA0NTkuODUxIDQ1OS45NzIgNDIwLjA2OSA0ODQuNjA1IDM3MS4zNDFMNjUyLjY1OCA1MzkuMzk0Wk0yNTYgMEMzOTcuMzg1IDAgNTEyIDExNC42MTUgNTEyIDI1NkM1MTIgMjk3LjQ5MyA1MDIuMTI4IDMzNi42OCA0ODQuNjA1IDM3MS4zNDFMMzEyLjYzNSAxOTkuMzdDMjgxLjM5MyAxNjguMTI4IDIzMC43MzkgMTY4LjEyOCAxOTkuNDk3IDE5OS4zN0MxNjguMjU1IDIzMC42MTIgMTY4LjI1NSAyODEuMjY1IDE5OS40OTcgMzEyLjUwN0wzNzEuNTEgNDg0LjUyQzMzNi44MDcgNTAyLjA5NSAyOTcuNTYgNTEyIDI1NiA1MTJDMTE0LjYxNSA1MTIgMCAzOTcuMzg1IDAgMjU2QzAgMTE0LjYxNSAxMTQuNjE1IDAgMjU2IDBaIiBmaWxsPSIjMTVDOEVCIi8%2BCjwvc3ZnPgo%3D&color=20262e&labelColor=20262e&style=flat
+
+From the Git working-tree root containing the layer manifest:
+
+```sh
+hydragen repo check badge
+hydragen repo refresh badge
+```
+
+These implemented commands maintain an **existing stored-text badge**. Check is
+read-only; refresh updates only its declaration. Both are offline, prompt-free,
+and leave the layer manifest unchanged. Neither verifies remote rendering nor
+updates dynamic badges. Include declaration and refreshed README changes together
+in your PR; there is no automatic corrective commit.
+
+**Automatic installation is not yet available.** `hydragen repo install badge`
+fails before repository inspection or mutation. The installation frontends are
+implemented and locally verified, but production installation, reusable consistency
+CI, and optional required-check setup remain unavailable until genuine published
+tooling and a public tagged workflow identity are established.
+Do not rerun init to modify an existing layer.
+
+See the [badge guide](docs/badges.md) for manual Markdown setup, all five formats
+and native styles, privacy, and the installation/enforcement design.
+`flat` is the default style; native `for-the-badge` uppercases declaration text,
+which can obscure case-sensitive prerelease identifiers.
+
 ## Development
 
 From the checkout's root:
@@ -520,8 +585,9 @@ documents are not build or runtime inputs.
 Before final 1.0.0, Hydragen has no obligation to preserve or migrate historical
 development behaviour. From 1.0.0, stable patch/minor releases preserve supported
 contracts; deliberate breaking changes require a reviewed major. See
-[versioning and compatibility checks](docs/versioning.md) for contributor
-assessments, local checks, and the separately pending publishing integration.
+[versioning policy](docs/versioning.md) for the supported-contract boundary and
+the separately pending publishing integration. Pre-1.0 increments require no
+assessment ledger or version bump.
 
 CI separates **Testing** from coverage. Testing reports **Run tests on stable
 Rust** and **Run tests on minimum supported Rust** independently on Linux, using

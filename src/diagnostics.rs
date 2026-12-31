@@ -8,11 +8,16 @@ use hydragen::{CreatedLayerManifest, LayerManifestDiscovery, LayerManifestFormat
 use crate::presentation::{Presentation, Severity};
 
 mod add_verification;
+mod badge_install;
+mod badges;
 mod content;
 mod io_context;
 mod operations;
 mod questions;
 
+pub(crate) use badge_install::diagnostic as badge_install_invocation;
+pub(crate) use badge_install::preflight as badge_install_preflight;
+pub(crate) use badges::diagnostic as badge_diagnostic;
 pub(crate) use io_context::{CliIoError, CompletionChannel};
 
 #[derive(Debug)]
@@ -100,7 +105,19 @@ impl std::error::Error for AddCommandError {
 }
 
 pub fn error_message(error: &(dyn std::error::Error + 'static)) -> String {
+    if let Some(error) = error.downcast_ref::<crate::badge_install_command::init::InvocationError>()
+    {
+        return error.diagnostic().body();
+    }
     operations::diagnostic(error).body()
+}
+
+/// Init badge integration retains this structured creation state before moving
+/// its owner into the invocation error. Do not flatten and reparse the body.
+pub(crate) fn init_creation(
+    error: &hydragen::InitCreationError,
+) -> crate::diagnostic_body::Diagnostic {
+    operations::creation(error)
 }
 
 /// Shared by init and future layer manifest readers, before refusing or loading a candidate.

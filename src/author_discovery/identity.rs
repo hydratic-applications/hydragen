@@ -16,9 +16,16 @@ pub(super) fn collect(directory: &Path, context: &Context) -> Result<(), schema:
         |context| {
             let mut command = Command::new("git");
             command.current_dir(directory);
-            collect_git_then(command, context, process::run, |deadline| {
-                repository::collect(directory, context, deadline);
-            })
+            collect_git_then(
+                command,
+                context,
+                process::run,
+                |deadline| {
+                    repository::collect(directory, context, deadline);
+                },
+                #[cfg(test)]
+                None,
+            )
         },
         || whoami::realname().ok(),
         || whoami::username().ok(),
@@ -61,12 +68,29 @@ fn collect_git_then(
     context: &Context,
     run: impl FnOnce(Command, &Context, Option<std::time::Instant>) -> Result<Vec<u8>, process::Failure>,
     repository: impl FnOnce(std::time::Instant),
+    #[cfg(test)] observation: Option<&process::diagnostic::Observation<'_>>,
 ) -> Result<bool, schema::Error> {
     // Production supplies the owned process runner. Tests can retain that
     // runner and its real child while controlling unreliable OS wait reporting.
     // The Git source guard starts here, not while project files were being read.
     let deadline = context.now() + Duration::from_millis(500);
-    if collect_git_until(command, context, deadline, run)? && context.now() < deadline {
+    if collect_git_until(
+        command,
+        context,
+        deadline,
+        run,
+        #[cfg(test)]
+        observation,
+    )? && context.now() < deadline
+    {
+        #[cfg(test)]
+        if let Some(observation) = observation {
+            observation.record(
+                context,
+                Some(deadline),
+                process::diagnostic::Event::CallbackEntry,
+            );
+        }
         repository(deadline);
     }
     // Abandoned forbids further subprocesses, not the local account fallback.
@@ -78,11 +102,22 @@ fn collect_git_until(
     context: &Context,
     deadline: std::time::Instant,
     run: impl FnOnce(Command, &Context, Option<std::time::Instant>) -> Result<Vec<u8>, process::Failure>,
+    #[cfg(test)] observation: Option<&process::diagnostic::Observation<'_>>,
 ) -> Result<bool, schema::Error> {
     git_arguments(&mut command);
     command.env("GIT_TERMINAL_PROMPT", "0");
     match run(command, context, Some(deadline)) {
-        Ok(output) => publish_git(&output, context)?,
+        Ok(output) => {
+            publish_git(&output, context)?;
+            #[cfg(test)]
+            if let Some(observation) = observation {
+                observation.record(
+                    context,
+                    Some(deadline),
+                    process::diagnostic::Event::IdentityPublicationCompleted,
+                );
+            }
+        }
         Err(process::Failure::Abandoned) => return Ok(false),
         Err(process::Failure::Unavailable) => {}
     }
@@ -1006,6 +1041,7 @@ pub(super) mod tests {
                             result
                         },
                         |_| panic!("abandoned identity must not start repository processes"),
+                        None,
                     )
                 },
                 || Some("Local account".into()),
@@ -1088,7 +1124,8 @@ pub(super) mod tests {
                     process::run,
                     |_| {
                         panic!("identity exhausted the shared Git deadline; no context may start")
-                    }
+                    },
+                    None,
                 )?);
                 collect_account(
                     &worker_context,
@@ -1125,125 +1162,64 @@ pub(super) mod tests {
         worker.join().unwrap();
     }
 
-    #[cfg(unix)]
     #[test]
-    fn context_runs_after_published_identity_with_its_original_deadline_and_reaps_on_expiry() {
-        use std::io::Write;
-        use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
+    fn identity_publication_precedes_context_with_the_original_shared_deadline() {
+        use std::cell::Cell;
         use std::sync::{
             Arc,
             atomic::{AtomicU64, Ordering},
-            mpsc,
         };
-        let directory = tempfile::tempdir().unwrap();
-        let pid_path = directory.path().join("context-pid");
-        let identity_started = directory.path().join("identity-started");
-        let identity_release = directory.path().join("identity-release");
-        let fifo = std::ffi::CString::new(identity_release.as_os_str().as_bytes()).unwrap();
-        // SAFETY: fifo is a valid NUL-terminated path in this fixture's directory.
-        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+
         let base = Instant::now();
         let elapsed = Arc::new(AtomicU64::new(0));
         let time = elapsed.clone();
         let context = Context::with_clock_for_tests(Arc::new(move || {
             base + Duration::from_millis(time.load(Ordering::SeqCst))
         }));
-        struct CloseOnDrop(Context);
-        impl Drop for CloseOnDrop {
-            fn drop(&mut self) {
-                self.0.close_for_tests();
-            }
-        }
-        // Failure during the fixture handshake must also stop a child whose
-        // policy clock is intentionally stationary.
-        let _cleanup = CloseOnDrop(context.clone());
-        let worker_context = context.clone();
-        let worker_pid = pid_path.clone();
-        let started_path = identity_started.clone();
-        let release_path = identity_release.clone();
-        let (done, complete) = mpsc::channel();
-        let worker = std::thread::spawn(move || {
-            let mut identity = Command::new("/bin/sh");
-            identity.args([
-                "-c",
-                "printf started > \"$STARTED\"; IFS= read -r release < \"$RELEASE\"; printf 'local\\0file:fixture\\0user.name\\nIdentity\\0'",
-            ]);
-            identity
-                .env("STARTED", started_path)
-                .env("RELEASE", release_path);
-            let result = collect_git_then(identity, &worker_context, process::run, |deadline| {
-                assert_eq!(worker_context.now(), base + Duration::from_millis(250));
-                assert_eq!(deadline, base + Duration::from_millis(500));
-                assert_eq!(
-                    deadline.duration_since(worker_context.now()),
-                    Duration::from_millis(250)
-                );
-                assert_eq!(
-                    worker_context.choices_for_tests().unwrap()[0].name,
-                    "Identity"
-                );
-                let mut context_command = Command::new("/bin/sh");
-                context_command.args(["-c", "printf '%s' \"$$\" > \"$PID\"; exec /bin/sleep 30"]);
-                context_command.env("PID", worker_pid);
-                assert_eq!(
-                    process::run(context_command, &worker_context, Some(deadline)),
-                    Err(process::Failure::Unavailable)
-                );
-            });
-            assert!(result.unwrap());
-            collect_account(
-                &worker_context,
-                || Some("Account".into()),
-                || Some("login".into()),
-                |_| None,
-            )
-            .unwrap();
-            done.send(()).unwrap();
-        });
-        let until = Instant::now() + Duration::from_secs(2);
-        while !identity_started.exists() && Instant::now() < until {
-            std::thread::yield_now();
-        }
-        assert!(
-            identity_started.exists(),
-            "identity subprocess failed to start"
-        );
-        assert!(
-            !pid_path.exists(),
-            "repository ran before identity completed"
-        );
-        elapsed.store(250, Ordering::SeqCst);
-        let mut release = loop {
-            match fs::OpenOptions::new()
-                .write(true)
-                .custom_flags(libc::O_NONBLOCK)
-                .open(&identity_release)
-            {
-                Ok(file) => break file,
-                Err(error) if error.raw_os_error() == Some(libc::ENXIO) => {
-                    assert!(Instant::now() < until, "identity did not reach its gate");
-                    std::thread::yield_now();
-                }
-                Err(error) => panic!("failed to release identity: {error}"),
-            }
-        };
-        release.write_all(b"release\n").unwrap();
-        drop(release);
-        let until = Instant::now() + Duration::from_secs(2);
-        let pid = loop {
-            if let Ok(text) = fs::read_to_string(&pid_path)
-                && let Ok(pid) = text.parse::<libc::pid_t>()
-            {
-                break pid;
-            }
-            assert!(Instant::now() < until, "context subprocess failed to start");
-            std::thread::yield_now();
-        };
-        elapsed.store(499, Ordering::SeqCst);
-        assert!(complete.try_recv().is_err());
-        elapsed.store(500, Ordering::SeqCst);
-        complete.recv_timeout(Duration::from_secs(2)).unwrap();
-        worker.join().unwrap();
+        let runner_calls = Cell::new(0);
+        let callback_calls = Cell::new(0);
+        collect_with(
+            &context,
+            |context| {
+                collect_git_then(
+                    Command::new("unused-identity-fixture"),
+                    context,
+                    |_, context, deadline| {
+                        runner_calls.set(runner_calls.get() + 1);
+                        assert_eq!(context.now(), base);
+                        assert_eq!(deadline, Some(base + Duration::from_millis(500)));
+                        elapsed.store(250, Ordering::SeqCst);
+                        Ok(b"local\0file:fixture\0user.name\nIdentity\0".to_vec())
+                    },
+                    |deadline| {
+                        callback_calls.set(callback_calls.get() + 1);
+                        assert_eq!(runner_calls.get(), 1);
+                        assert_eq!(context.now(), base + Duration::from_millis(250));
+                        assert_eq!(deadline, base + Duration::from_millis(500));
+                        assert_eq!(
+                            deadline.duration_since(context.now()),
+                            Duration::from_millis(250)
+                        );
+                        assert_eq!(
+                            context
+                                .choices_for_tests()
+                                .unwrap()
+                                .iter()
+                                .map(|choice| choice.name.as_str())
+                                .collect::<Vec<_>>(),
+                            ["Identity"]
+                        );
+                    },
+                    None,
+                )
+            },
+            || Some("Account".into()),
+            || Some("login".into()),
+            |_| None,
+        )
+        .unwrap();
+        assert_eq!(runner_calls.get(), 1);
+        assert_eq!(callback_calls.get(), 1);
         assert_eq!(
             context
                 .choices_for_tests()
@@ -1253,18 +1229,78 @@ pub(super) mod tests {
                 .collect::<Vec<_>>(),
             ["Identity", "Account", "login"]
         );
-        let mut status = 0;
-        // SAFETY: this is the completed fixture subprocess's PID, not another child.
-        assert_eq!(
-            unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) },
-            -1
-        );
-        assert_eq!(
-            io::Error::last_os_error().raw_os_error(),
-            Some(libc::ECHILD)
-        );
-        // SAFETY: signal zero only checks existence without delivering a signal.
-        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
-        assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
+    }
+
+    #[test]
+    fn identity_runner_failures_preserve_context_admission_policy() {
+        use std::cell::Cell;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering},
+        };
+
+        for (failure, returned_at, expected_callbacks) in [
+            (process::Failure::Abandoned, 250, 0),
+            (process::Failure::Unavailable, 500, 0),
+            (process::Failure::Unavailable, 250, 1),
+        ] {
+            let base = Instant::now();
+            let elapsed = Arc::new(AtomicU64::new(0));
+            let time = elapsed.clone();
+            let context = Context::with_clock_for_tests(Arc::new(move || {
+                base + Duration::from_millis(time.load(Ordering::SeqCst))
+            }));
+            let runner_calls = Cell::new(0);
+            let callback_calls = Cell::new(0);
+            collect_with(
+                &context,
+                |context| {
+                    collect_git_then(
+                        Command::new("unused-identity-fixture"),
+                        context,
+                        |_, context, deadline| {
+                            runner_calls.set(runner_calls.get() + 1);
+                            assert_eq!(context.now(), base);
+                            assert_eq!(deadline, Some(base + Duration::from_millis(500)));
+                            elapsed.store(returned_at, Ordering::SeqCst);
+                            Err(failure)
+                        },
+                        |deadline| {
+                            callback_calls.set(callback_calls.get() + 1);
+                            assert_eq!(runner_calls.get(), 1);
+                            assert_eq!(context.now(), base + Duration::from_millis(250));
+                            assert_eq!(deadline, base + Duration::from_millis(500));
+                            assert_eq!(
+                                deadline.duration_since(context.now()),
+                                Duration::from_millis(250)
+                            );
+                            assert!(context.choices_for_tests().unwrap().is_empty());
+                        },
+                        None,
+                    )
+                },
+                || Some("Account".into()),
+                || Some("login".into()),
+                |_| None,
+            )
+            .unwrap();
+            assert_eq!(runner_calls.get(), 1, "{failure:?} at {returned_at}");
+            assert_eq!(
+                callback_calls.get(),
+                expected_callbacks,
+                "{failure:?} at {returned_at}"
+            );
+            assert!(context.active());
+            assert_eq!(
+                context
+                    .choices_for_tests()
+                    .unwrap()
+                    .iter()
+                    .map(|choice| choice.name.as_str())
+                    .collect::<Vec<_>>(),
+                ["Account", "login"],
+                "{failure:?} at {returned_at}"
+            );
+        }
     }
 }

@@ -11,6 +11,9 @@ use crate::presentation::Presentation;
 pub const ROOT_HINT: &str =
     "Run hydragen <COMMAND> --help for command-specific options and arguments.";
 pub const DOCUMENTATION_URL: &str = "https://github.com/hydratic-applications/hydragen#readme";
+pub const BADGE_INSTALL: &str = "Installation is not yet available in this build. This command fails without inspecting the repository or changing files or remote settings. Use a manually added linked support badge with the offline refresh/check commands.";
+pub const BADGE_REFRESH: &str = "Run at the Git working-tree root, including a linked worktree. Updates only the declaration in one existing stored-text README badge. No prompts, network access, workflow changes, or layer manifest edits. Missing or ambiguous badges require manual correction; installation is not yet available.";
+pub const BADGE_CHECK: &str = "Run at the Git working-tree root, including a linked worktree. Checks one existing stored-text README badge against the layer declaration, without writes, prompts, or network access. Does not verify remote rendering or tested compatibility. For stale text, run hydragen repo refresh badge.";
 
 enum Block {
     Heading(&'static str),
@@ -261,6 +264,18 @@ pub fn documentation() -> StyledStr {
 /// Build native controls first, then change only their descriptions. Full command
 /// paths come from clap's built graph, including future nested commands.
 pub fn configure(mut command: Command) -> Command {
+    fn prepare(command: Command) -> Command {
+        command
+            .disable_help_subcommand(true)
+            .mut_subcommands(|child| {
+                let child = child
+                    .help_template(usage_template())
+                    .before_help("")
+                    .next_line_help(true);
+                prepare(child)
+            })
+    }
+    command = prepare(command);
     command.build();
     label_controls(command, true)
 }
@@ -426,6 +441,42 @@ mod tests {
 
     fn prose(text: &str) -> String {
         text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn nested_badge_help_and_usage_keep_native_plain_styled_narrow_layout() {
+        fn visit(command: &Command, all: &mut Vec<Command>) {
+            all.push(command.clone());
+            for child in command.get_subcommands() {
+                visit(child, all);
+            }
+        }
+        for width in [40, 80, 100] {
+            let root = at_width(crate::Cli::command(), width);
+            let mut all = Vec::new();
+            visit(root.find_subcommand("repo").unwrap(), &mut all);
+            for command in all {
+                for variant in [Variant::Short, Variant::Long] {
+                    let trusted = render(&command, variant).to_string();
+                    let output =
+                        recover(&trusted, &root).expect("nested help resolves through graph");
+                    assert_eq!(strip(&output), trusted);
+                    assert!(output.contains("\x1b[36mUsage:"));
+                    for line in trusted.lines() {
+                        assert!(
+                            line.trim() == DOCUMENTATION_URL
+                                || console::measure_text_width(line) <= width,
+                            "{width}: {line:?}"
+                        );
+                    }
+                    let syntax = UsageSyntax::new(&command, false);
+                    assert_eq!(
+                        strip(&syntax.render(true, width)),
+                        syntax.render(false, width)
+                    );
+                }
+            }
+        }
     }
 
     #[test]

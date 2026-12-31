@@ -13,6 +13,7 @@ use crate::{Author, Metadata};
 mod decode;
 pub mod edit;
 mod encode;
+pub mod reporting;
 pub mod schema;
 
 pub use encode::encode_document;
@@ -138,12 +139,21 @@ pub fn load(discovery: &LayerManifestDiscovery) -> Result<LoadedLayerManifest, L
         ),
         source: MetadataError::Schema(source),
     })?;
+    let (candidate, text) = read_selected_source(discovery)?;
+    parse_source(&candidate.path, candidate.format, text)
+}
+
+/// Shared selected-only I/O, without validation or eligibility policy.
+/// Callers prepare their required schema/runtime machinery before reading.
+fn read_selected_source(
+    discovery: &LayerManifestDiscovery,
+) -> Result<(&LayerManifestCandidate, String), LayerManifestError> {
     let candidate = discovery
         .selected()
         .ok_or_else(|| LayerManifestError::Missing {
             directory: discovery.directory.clone(),
         })?;
-    let LayerManifestCandidate { path, format } = candidate;
+    let path = &candidate.path;
     let io_error = |source| LayerManifestError::Io {
         action: "read layer manifest",
         path: path.clone(),
@@ -155,7 +165,7 @@ pub fn load(discovery: &LayerManifestDiscovery) -> Result<LoadedLayerManifest, L
     }
     // The string API rejects invalid UTF-8 before any parser can replace or reinterpret it.
     let text = fs::read_to_string(path).map_err(io_error)?;
-    parse_source(path, *format, text)
+    Ok((candidate, text))
 }
 
 /// Decode and operationally load in-memory source with exactly the loading rules.
@@ -170,12 +180,7 @@ pub fn parse_source(
         path: path.to_owned(),
         source: MetadataError::Schema(source),
     })?;
-    let document =
-        decode::document(&source, format).map_err(|message| LayerManifestError::Decode {
-            path: path.to_owned(),
-            format,
-            message,
-        })?;
+    let document = decode_source(path, format, &source)?;
     crate::compatibility::check_document(&document).map_err(|source| {
         LayerManifestError::Compatibility {
             path: path.to_owned(),
@@ -183,15 +188,7 @@ pub fn parse_source(
             source,
         }
     })?;
-    let questions =
-        schema::validate_and_compile(&document).map_err(|source| LayerManifestError::Metadata {
-            path: path.to_owned(),
-            source: MetadataError::from(source),
-        })?;
-    let metadata = extract_metadata(&document).map_err(|source| LayerManifestError::Metadata {
-        path: path.to_owned(),
-        source,
-    })?;
+    let (metadata, questions) = validate_content(path, &document)?;
     Ok(LoadedLayerManifest {
         path: path.to_owned(),
         format,
@@ -204,6 +201,36 @@ pub fn parse_source(
         source,
         questions,
     })
+}
+
+fn decode_source(
+    path: &Path,
+    format: LayerManifestFormat,
+    source: &str,
+) -> Result<Value, LayerManifestError> {
+    decode::document(source, format).map_err(|message| LayerManifestError::Decode {
+        path: path.to_owned(),
+        format,
+        message,
+    })
+}
+
+/// Complete content checks shared by operational loading (after eligibility)
+/// and reporting. Question compilation must not be skipped by either route.
+fn validate_content(
+    path: &Path,
+    document: &Value,
+) -> Result<(Metadata, crate::questions::schema::CompiledQuestions), LayerManifestError> {
+    let questions =
+        schema::validate_and_compile(document).map_err(|source| LayerManifestError::Metadata {
+            path: path.to_owned(),
+            source: MetadataError::from(source),
+        })?;
+    let metadata = extract_metadata(document).map_err(|source| LayerManifestError::Metadata {
+        path: path.to_owned(),
+        source,
+    })?;
+    Ok((metadata, questions))
 }
 
 /// Early diagnostics may name only the current document's independently valid

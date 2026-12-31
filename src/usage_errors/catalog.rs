@@ -319,7 +319,10 @@ mod tests {
             .iter()
             .map(|entry| entry.path.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(paths, ["hydragen", "hydragen init", "hydragen add"]);
+        assert_eq!(paths.len(), 10);
+        assert!(paths.contains(&"hydragen repo install badge"));
+        assert!(paths.contains(&"hydragen repo refresh badge"));
+        assert!(paths.contains(&"hydragen repo check badge"));
         for (path, synopsis) in [
             ("hydragen", "Usage: hydragen [OPTIONS] <COMMAND>"),
             ("hydragen init", "Usage: hydragen init [OPTIONS]"),

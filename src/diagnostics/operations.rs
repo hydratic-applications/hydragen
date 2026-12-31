@@ -19,6 +19,12 @@ fn unchanged(mut model: Diagnostic) -> Diagnostic {
 }
 
 pub(super) fn diagnostic(error: &(dyn Error + 'static)) -> Diagnostic {
+    if let Some(error) = error.downcast_ref::<crate::badge_install_command::InvocationError>() {
+        return super::badge_install::diagnostic(error);
+    }
+    if let Some(error) = error.downcast_ref::<crate::badge_cli::Error>() {
+        return super::badges::diagnostic(error);
+    }
     if let Some(error) = error.downcast_ref::<AuthorInputError>() {
         return author_input(error);
     }
@@ -339,7 +345,7 @@ pub(super) fn init(error: &InitError) -> Diagnostic {
     model
 }
 
-fn creation(error: &InitCreationError) -> Diagnostic {
+pub(super) fn creation(error: &InitCreationError) -> Diagnostic {
     match error.state {
         InitCreationState::NotCreated => init(&error.error),
         InitCreationState::PossiblyPartial => {

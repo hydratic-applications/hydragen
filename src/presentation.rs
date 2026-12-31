@@ -291,6 +291,7 @@ impl Presentation {
 
 #[derive(Clone, Copy)]
 pub enum Severity {
+    Success,
     Info,
     Warning,
     Error,
@@ -299,7 +300,7 @@ pub enum Severity {
 impl Severity {
     fn label(self) -> Option<&'static str> {
         match self {
-            Self::Info => None,
+            Self::Info | Self::Success => None,
             Self::Warning => Some("Warning"),
             Self::Error => Some("Error"),
         }
@@ -307,6 +308,7 @@ impl Severity {
 
     fn headline_style(self, presentation: Presentation) -> Style {
         match self {
+            Self::Success => presentation.style().green(),
             Self::Info => presentation.style().blue(),
             Self::Warning => presentation.style().yellow(),
             Self::Error => presentation.style().red(),
@@ -315,6 +317,7 @@ impl Severity {
 
     fn symbol(self) -> &'static str {
         match self {
+            Self::Success => "✓",
             Self::Info => "ℹ",
             Self::Warning => "▲",
             Self::Error => "✕",
