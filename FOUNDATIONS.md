@@ -432,6 +432,38 @@ abandonment; mature tools can remain useful with few changes.
   and the experience of understanding, editing, and maintaining the content—not
   an automatic preference for one mechanism.
 
+### Software units and component reuse: bitx
+
+- **Good for:** [bitx][bitx-intro], a
+  [native reimplementation of the Bit CLI][bitx-migration], discovers apps,
+  services, and libraries as [software units][bitx-units] with independent
+  versions and a graph of dependencies. It supports [public API inspection][bitx-contracts]
+  and change-impact analysis; [Bit Cloud][bitx-cloud] adds library sharing and
+  cross-repository CI checks. Like [classic Bit][bit-classic], it supports component
+  development, not just installing packages: developers can work on source and
+  [fork an existing unit][bitx-fork] into a new one.
+- **Core tradeoff:** Software-unit dependencies explain which code uses which APIs;
+  they do not by themselves explain how several sources and local changes combine
+  in one project file. Packages can contain configuration and Markdown too, but
+  making those files available in the locations their tools read needs integration.
+  A fork's recorded origin is not itself a model of inherited files and separately
+  stored local contributions.
+- **Maintenance — checked 2026-12-31:** [Repository][bitx-repository] not archived
+  at review; latest default-branch commit [2026-12-30][bitx-reviewed-commit];
+  GitHub release [v0.1.0-beta.7, 2026-12-29][bitx-reviewed-release].
+- **Hydragen's goal:** Render shared project content, such as coding-agent rules,
+  in its required locations and capture ordinary edits as additions, modifications,
+  or deletions, without committing unchanged inherited content again. Rendering
+  and contribution capture are not yet implemented. The tools are potentially
+  complementary: Bit units could own a shared library while layers supply project
+  configuration and agent instructions. That is one division of responsibility,
+  not a restriction on layers sharing code. Their dependency graphs and versions
+  describe different relationships and need not match. Giving both tools authority
+  over the same implementation can make ownership unclear. A combined workflow
+  would need to define which tracking files to keep and how to preserve edits
+  made by either tool. Workspace integration remains unverified, not supported
+  out of the box.
+
 ### Monorepos and workspaces: pnpm, Turborepo, and Nx
 
 - **Good for:** Keeping several projects in one repository—a **monorepo**—and
@@ -987,6 +1019,16 @@ in the layer result.
 [hygen]: https://github.com/jondot/hygen#readme
 [projen]: https://projen.io/docs/introduction/
 [npm-package-files]: https://docs.npmjs.com/cli/v11/configuring-npm/package-json#files
+[bitx-intro]: https://bit.dev/docs/intro
+[bitx-units]: https://bit.dev/docs/units
+[bitx-contracts]: https://bit.dev/docs/contracts
+[bitx-cloud]: https://bit.dev/docs/ci
+[bit-classic]: https://bit.dev/docs/classic/intro
+[bitx-fork]: https://bit.dev/cli/fork
+[bitx-migration]: https://github.com/Cocycles/bitx/blob/main/docs/migration-guide.md
+[bitx-repository]: https://github.com/Cocycles/bitx
+[bitx-reviewed-commit]: https://github.com/Cocycles/bitx/commit/bd9008f1f0b3d2a71b474dd0c53afb479a557b93
+[bitx-reviewed-release]: https://github.com/Cocycles/bitx/releases/tag/v0.1.0-beta.7
 [hygen-reviewed-commit]: https://github.com/jondot/hygen/commit/26f76d8dede565b2bf38d0b9e9f3009ee2c8f9ae
 [hygen-reviewed-release]: https://github.com/jondot/hygen/releases/tag/v6.2.11
 [cruft-reviewed-commit]: https://github.com/cruft/cruft/commit/33f6b722fc6fe4b5d26a351e487372e5e4375ab2
