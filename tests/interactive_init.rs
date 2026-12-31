@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Mutex, MutexGuard};
@@ -13,7 +13,9 @@ use portable_pty::{
     Child, CommandBuilder, ExitStatus, MasterPty, PtyPair, PtySize, native_pty_system,
 };
 use serde_json::{Value, json};
+mod diagnostic_assert_support;
 mod diagnostic_body_support;
+mod diagnostic_style_support;
 mod support;
 use support::tempdir;
 
@@ -2651,31 +2653,27 @@ fn help_adapts_to_terminal_width_and_style_without_prompts_or_writes() {
                             assert!(help.contains(pair), "{help}");
                         }
                         assert!(help.contains("hydragen init --name shared-rules\r\n"));
-                        assert!(help.contains("--author \"Example team\" \\\r\n"));
                         let prose = help.split_whitespace().collect::<Vec<_>>().join(" ");
-                        assert!(
-                            prose.contains(
-                                "Any input flag: flag-only input; no follow-up questions."
-                            )
-                        );
                         assert!(prose.contains(
-                            "Input flags are --name, --author, --author-email, --author-url, --description, and --format."
+                            "With any input flag, init runs without follow-up questions:"
                         ));
-                        assert!(prose.contains("Format defaults to yaml (layer.yaml)."));
                         assert!(prose.contains(
-                            "Init generates the 'hydragen' declaration of supported CLI versions from this executable's version, without another question or flag."
+                            "--name, --author, --author-email, --author-url, --description, or --format."
+                        ));
+                        assert!(prose.contains("defaults to yaml (layer.yaml)."));
+                        assert!(prose.contains(
+                            "records supported CLI versions from the running executable."
                         ));
                         for expected in [
-                            "Guided Author offers project-declared authors first; other suggestions can come from Git, local accounts, and optional GitHub lookups",
-                            "with grouped source hints",
-                            "Choose a name, Enter another author, or Skip",
-                            "With no suggestions or after Enter another author, use an empty optional input; empty text and Skip omit author",
-                            "Optional GitHub requests use only existing gh authentication, never login or extra permissions",
-                            "Offline use and use without gh are supported",
-                            "Flag-only input performs no author discovery",
+                            "Prompts require stdin, stdout, and stderr to be terminals.",
+                            "CI or --non-interactive disables prompts.",
+                            "Author and description are optional.",
+                            "Without a suggestion, enter a name at the prompt or supply --name.",
+                            "Explicit names are kept unchanged.",
                         ] {
                             assert!(prose.contains(expected), "{help}");
                         }
+                        assert!(!prose.contains("Included contacts may become public"));
                         assert!(prose.contains("yaml, yml, toml, json, jsonc"));
                         assert!(help.contains("hydragen init --format json\r\n"));
                     }
@@ -2734,21 +2732,7 @@ fn terminal_version_stays_plain_and_argument_errors_use_shared_style_without_wri
                 let stderr = String::from_utf8_lossy(&session.stderr);
                 assert!(stderr.contains("\x1b[31m"), "{stderr:?}");
                 assert!(visible_text(&session.stderr).starts_with("\r\n✕ Error:"));
-                let mut syntax = false;
-                for line in stderr.lines().skip(2) {
-                    let plain = console::strip_ansi_codes(line);
-                    if plain.trim_start().starts_with("Usage:") {
-                        syntax = true;
-                    }
-                    if plain.trim().is_empty() || plain.trim_start().starts_with("Example:") {
-                        syntax = false;
-                    }
-                    if syntax {
-                        assert!(!line.contains("\x1b[31m"), "{line:?}");
-                    } else {
-                        assert!(!line.contains('\x1b'), "{line:?}");
-                    }
-                }
+                diagnostic_style_support::assert_compact_roles(&stderr, true);
                 assert!(visible_text(&session.stderr).contains("help"));
             }
             assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
@@ -3103,18 +3087,19 @@ fn no_default_name_retries_keep_one_preparation_attempt_and_cleanup_at_original_
         assert_empty_required_name(&session);
         let pid_path = session.identity.path().join("pending-gh-pid");
         let source_start_deadline = Instant::now() + Duration::from_secs(1);
-        while !pid_path.exists() {
+        let pid: i32 = loop {
+            match fs::read_to_string(&pid_path) {
+                Ok(value) if !value.trim().is_empty() => break value.trim().parse().unwrap(),
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => panic!("could not read fake gh PID: {error}"),
+            }
             assert!(
                 Instant::now() < source_start_deadline,
-                "fake gh did not start"
+                "fake gh did not publish its PID"
             );
             session.receive(Duration::from_millis(5));
-        }
-        let pid: i32 = fs::read_to_string(pid_path)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
+        };
         for retry in 0..2 {
             if retry > 0 {
                 // A repeated Enter on the same rejected empty value need not
@@ -4909,7 +4894,21 @@ fn author_component_and_conflict_errors_are_compact_clear_and_truthful_in_termin
                 assert!(session.stdout.is_empty());
                 let text = visible_text(&session.stderr).replace('\r', "");
                 for fact in facts {
-                    assert!(text.contains(fact), "{text}");
+                    assert!(
+                        diagnostic_assert_support::contains(
+                            &text,
+                            fact,
+                            &[
+                                "--author",
+                                "--author-email",
+                                "--author-url",
+                                "author.email",
+                                "/author/email",
+                                "/author/url"
+                            ]
+                        ),
+                        "{text}"
+                    );
                 }
                 assert_eq!(text.matches("No files were changed.").count(), 1);
                 assert!(
@@ -5451,10 +5450,11 @@ fn losing_terminal_input_reports_failure_without_creating_a_layer_manifest() {
                 visible_text(&session.stderr)
             );
         }
-        assert!(
-            String::from_utf8_lossy(&session.stderr)
-                .contains("Could not collect initialisation input")
-        );
+        assert!(diagnostic_assert_support::contains(
+            &visible_text(&session.stderr),
+            "Could not collect initialisation input",
+            &[],
+        ));
         let text = visible_text(&session.stderr);
         assert_eq!(text.matches("Error:").count(), 1, "{text}");
         assert!(!text.contains("cancelled"), "{text}");

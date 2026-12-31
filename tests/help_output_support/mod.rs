@@ -67,12 +67,13 @@ pub fn assert_help(text: &str, target: &str, width: u16) {
                 .lines()
                 .filter_map(|line| {
                     let name = line.split_whitespace().next()?;
-                    matches!(name, "init" | "add" | "repo" | "help").then_some(name)
+                    matches!(name, "init" | "add" | "remove" | "repo" | "help").then_some(name)
                 })
                 .collect::<Vec<_>>();
-            assert_eq!(names, ["init", "add", "repo"], "{commands}");
+            assert_eq!(names, ["init", "add", "remove", "repo"], "{commands}");
             assert!(words(commands).contains("init Set up the current directory as a layer"));
             assert!(words(commands).contains("add Add one or more layers to the current layer"));
+            assert!(words(commands).contains("remove Remove dependencies from the current layer"));
             assert!(prose.contains("Show general help"));
             assert!(prose.contains("Show version"));
             assert!(text.contains("-V, --version"));
@@ -84,24 +85,38 @@ pub fn assert_help(text: &str, target: &str, width: u16) {
             );
             assert_eq!(words(synopsis), "hydragen init [OPTIONS]");
             for fact in [
-                "Creates a layer manifest, the file identifying the layer, in the current directory.",
-                "It will not overwrite an existing layer manifest or create a separate project directory.",
-                "Any input flag: flag-only input; no follow-up questions.",
-                "Input flags are --name, --author, --author-email, --author-url, --description, and --format.",
-                "HT001 becomes ht001, My_Project becomes my-project, and café becomes cafe.",
-                "Without a suggestion, guided input requires Name; flag-only input requires --name.",
-                "Author and description are optional and omitted when not supplied.",
-                "Explicit names are validated unchanged, never rewritten.",
-                "--author-email and --author-url require --author.",
-                "Equal shorthand and flag contacts are accepted once; differing values are errors.",
-                "Flag-only input performs no author discovery.",
-                "Included contacts may become public when the layer manifest is shared, including locally private Git email.",
-                "Format defaults to yaml (layer.yaml).",
-                "--format selects only the newly created layer manifest, not read-time priority.",
+                "Creates a layer manifest, the file identifying the layer, in this directory.",
+                "Existing layer manifests are never overwritten.",
+                "With no input flags, init asks for the layer details.",
+                "With any input flag, init runs without follow-up questions:",
+                "--name, --author, --author-email, --author-url, --description, or --format.",
+                "Prompts require stdin, stdout, and stderr to be terminals.",
+                "CI or --non-interactive disables prompts.",
+                "safe suggestion from the current directory name when possible.",
+                "Without a suggestion, enter a name at the prompt or supply --name.",
+                "Explicit names are kept unchanged.",
+                "Author and description are optional.",
+                "omitted metadata stays absent.",
+                "Name <email> (URL)",
+                "requires --author",
+                "URL with its scheme",
+                "defaults to yaml (layer.yaml)",
                 "yaml, yml, toml, json, jsonc",
                 "Show help for hydragen init",
             ] {
                 assert!(prose.contains(fact), "missing {fact:?}: {text}");
+            }
+            for retired in [
+                "Included contacts may become public",
+                "GitHub email suggestions",
+                "older binaries",
+                "214 characters",
+                "project-declared authors first",
+            ] {
+                assert!(
+                    !prose.contains(retired),
+                    "retired reference detail: {retired}"
+                );
             }
             for option in [
                 "-n, --name <NAME>",
@@ -126,25 +141,36 @@ pub fn assert_help(text: &str, target: &str, width: u16) {
                 assert!(synopsis.contains('\n'), "add usage did not wrap: {text}");
             }
             for fact in [
-                "Records which other layers the current layer depends on in its layer manifest.",
-                "The current layer is identified by the nearest layer manifest in this directory or its parents.",
-                "Supply one or several local layer directories as sources.",
-                "Supply explicit local paths: ./, ../, or absolute paths.",
-                "Local references have no version and are stored unchanged.",
-                "through the filesystem root without stopping at Git boundaries.",
-                "Relative arguments resolve from that layer manifest's directory, NOT the invocation directory.",
-                "Adding published references (name@version) is not supported yet.",
-                "Bare names are not local paths.",
-                "does not copy files from added layers, fetch content, render files, or change Git.",
-                "Questions are required by default; source questions can declare optional: true.",
-                "Required answers cannot be empty strings.",
-                "map from requested layer names to question/value maps, without an answers wrapper.",
-                "Invalid inline JSON never falls back to a file.",
-                "Explicit answers are entirely prompt-free:",
-                "Missing optional answers are allowed; provided optional values are still validated.",
-                "Relative answer-file paths use the invocation directory, unlike source paths.",
-                "Files are read-only.",
-                "neither route is for secrets.",
+                "Records dependencies and their answers",
+                "without copying files",
+                "using ./, ../, or absolute paths.",
+                "References are stored unchanged.",
+                "nearest layer manifest in this directory or its parents",
+                "filesystem root without stopping at Git boundaries.",
+                "Relative source paths start from that layer manifest's directory, not the directory where you run the command.",
+                "Adding published layers (name@version) is not supported yet.",
+                "Add reuses valid saved answers.",
+                "stdin, stdout, and stderr are terminals, CI is disabled, and --non-interactive is absent.",
+                "Missing required answers fail when prompts are unavailable.",
+                "Optional questions may be skipped.",
+                "missing optional answers are allowed; every supplied value must still be valid.",
+                "strict JSON object or a file containing one, without prompts.",
+                "exact stored dependency path",
+                "with no answers wrapper.",
+                "only for explicitly requested sources.",
+                "Re-adding through another path keeps the stored answer key",
+                "first supplied path becomes its key.",
+                "Relative answer-file paths start from the directory where you run the command, unlike source paths.",
+                "Answer files are read-only.",
+                "A leading { after JSON whitespace selects inline JSON",
+                "Use ./ before a filename starting with {",
+                "Invalid inline JSON does not fall back to a file.",
+                "fail without follow-up questions.",
+                "Use a file for large input.",
+                "Do not supply secrets through either route.",
+                "saves dependencies and new answers together",
+                "reformats the destination layer manifest.",
+                "Comments are not retained",
                 "Show help for hydragen add",
             ] {
                 assert!(prose.contains(fact), "missing {fact:?}: {text}");
@@ -158,6 +184,35 @@ pub fn assert_help(text: &str, target: &str, width: u16) {
                 assert_next_line_description(text, option);
             }
         }
+        "remove" => {
+            assert_eq!(
+                words(before_usage),
+                "Remove dependencies from the current layer"
+            );
+            assert_eq!(words(synopsis), "hydragen remove [OPTIONS] <LAYER>...");
+            for fact in [
+                "Removes dependency entries from the current layer's layer manifest.",
+                "Source directories and content files are left alone.",
+                "Use a declared layer name",
+                "Use an exact entry from dependencies when sources are unavailable or names are ambiguous.",
+                "published name@version entries.",
+                "Stored paths must match exactly; equivalent path spellings are not resolved.",
+                "Unknown or ambiguous requests stop the whole batch without changes.",
+                "nearest layer manifest in this directory or its parents.",
+                "Removal is always prompt-free.",
+                "Removes the selected declarations and saved answer groups belonging only to them.",
+                "Shared or uncertain answer data is kept.",
+                "Removal does not validate the remaining configuration.",
+                "Reformats the destination layer manifest; comments are not retained.",
+                "Show help for hydragen remove",
+            ] {
+                assert!(prose.contains(fact), "missing {fact:?}: {text}");
+            }
+            for option in ["<LAYER>...", "--non-interactive", "-h, --help"] {
+                assert_next_line_description(text, option);
+            }
+            assert!(!text.contains("--answers"));
+        }
         _ => panic!("unknown help target {target}"),
     }
     if target != "root" {
@@ -166,6 +221,7 @@ pub fn assert_help(text: &str, target: &str, width: u16) {
         assert!(!prose.contains(HINT));
         assert!(!text.contains("--version"));
         assert_examples(text, target);
+        assert_authored_structure(text, target);
     }
 }
 
@@ -188,11 +244,17 @@ fn assert_examples(text: &str, target: &str) {
         .unwrap()
         .1
         .split("\n\n")
-        .next()
-        .unwrap();
+        .take_while(|block| block.starts_with("  "))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let section = section.as_str();
     let mut scripts = Vec::new();
     let mut current = String::new();
     for line in section.lines() {
+        if line.is_empty() {
+            assert!(current.is_empty(), "blank line splits a continued example");
+            continue;
+        }
         current.push_str(line.trim_start());
         current.push('\n');
         if !line.ends_with('\\') {
@@ -207,31 +269,24 @@ fn assert_examples(text: &str, target: &str) {
         vec![
             vec!["hydragen", "init"],
             vec!["hydragen", "init", "--name", "shared-rules"],
-            vec![
-                "hydragen",
-                "init",
-                "--name",
-                "shared-agent-rules",
-                "--author",
-                "Example team",
-                "--description",
-                "Shared agent rules.",
-            ],
-            vec!["hydragen", "init", "--non-interactive"],
             vec!["hydragen", "init", "--format", "json"],
+        ]
+    } else if target == "remove" {
+        vec![
+            vec!["hydragen", "remove", "shared-rules"],
+            vec!["hydragen", "remove", "../rules-source"],
+            vec!["hydragen", "remove", "shared-rules", "tooling"],
         ]
     } else {
         vec![
             vec!["hydragen", "add", "../shared-config"],
             vec!["hydragen", "add", "./rules", "../shared-tooling"],
-            vec!["hydragen", "--non-interactive", "add", "../ui"],
-            vec!["hydragen", "add", "../ui", "--answers", "answers.json"],
             vec![
                 "hydragen",
                 "add",
                 "../ui",
                 "--answers",
-                r#"{"ui":{"variant":"primary"}}"#,
+                r#"{"../ui":{"variant":"primary"}}"#,
             ],
         ]
     };
@@ -239,6 +294,45 @@ fn assert_examples(text: &str, target: &str) {
     #[cfg(unix)]
     for (script, expected) in scripts.iter().zip(expected) {
         assert_example_arguments(script, &expected);
+    }
+}
+
+fn assert_authored_structure(text: &str, target: &str) {
+    let examples = text.split_once("Examples:\n").unwrap().1;
+    assert!(examples.contains("\n\n  hydragen "), "{text}");
+    let heading = match target {
+        "init" => "Input:",
+        "remove" => "Selection:",
+        "add" => {
+            assert!(text.contains("\n\nQuestions:\n  Add reuses"), "{text}");
+            return;
+        }
+        _ => unreachable!(),
+    };
+    let list = text
+        .split_once(&format!("{heading}\n"))
+        .unwrap()
+        .1
+        .split_once("\n\n")
+        .unwrap()
+        .0;
+    assert_eq!(
+        list.lines().filter(|line| line.starts_with("  - ")).count(),
+        2
+    );
+    assert!(
+        list.lines().any(|line| line.starts_with("    ")),
+        "list must actually wrap: {list}"
+    );
+    for line in list.lines() {
+        assert!(
+            line.starts_with("  - ") || line.starts_with("    "),
+            "{line:?}"
+        );
+        assert!(
+            !line.starts_with("     "),
+            "continuation over-indented: {line:?}"
+        );
     }
 }
 
@@ -427,14 +521,15 @@ pub fn assert_styled(raw: &str, target: &str) {
     assert!(raw.replace('\r', "").ends_with(&format!("\n  {URL}\n")));
     let labels = match target {
         "root" => vec!["Commands:"],
-        "init" => vec!["Examples:", "Input:", "Author:", "Format:"],
+        "init" => vec!["Examples:", "Input:", "Defaults:"],
         "add" => vec![
             "Arguments:",
             "Examples:",
             "Sources:",
-            "Behaviour:",
+            "Questions:",
             "Answers:",
         ],
+        "remove" => vec!["Arguments:", "Examples:", "Selection:", "Changes:"],
         _ => unreachable!(),
     };
     for label in labels {
@@ -453,8 +548,10 @@ pub fn assert_styled(raw: &str, target: &str) {
             raw,
             if target == "init" {
                 "Creates a layer manifest,"
+            } else if target == "add" {
+                "Records dependencies"
             } else {
-                "Records which other layers"
+                "Removes dependency entries"
             },
             false,
             false,

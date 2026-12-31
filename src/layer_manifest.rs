@@ -130,22 +130,64 @@ pub struct LoadedLayerManifest {
     pub questions: crate::questions::schema::CompiledQuestions,
 }
 
+/// Guarded syntax observation, without a claim that metadata or content is valid.
+/// Only operation-specific code may decide which content facts it requires.
+#[derive(Clone, Debug)]
+pub struct DecodedLayerManifest {
+    pub path: PathBuf,
+    pub format: LayerManifestFormat,
+    pub document: Value,
+    pub source: String,
+}
+
+pub(crate) fn observe(
+    discovery: &LayerManifestDiscovery,
+) -> Result<DecodedLayerManifest, LayerManifestError> {
+    let (candidate, source) = read_selected(discovery)?;
+    observe_source(&candidate.path, candidate.format, source)
+}
+
+pub(crate) fn observe_source(
+    path: &Path,
+    format: LayerManifestFormat,
+    source: String,
+) -> Result<DecodedLayerManifest, LayerManifestError> {
+    let document =
+        decode::document(&source, format).map_err(|message| LayerManifestError::Decode {
+            path: path.to_owned(),
+            format,
+            message,
+        })?;
+    Ok(DecodedLayerManifest {
+        path: path.to_owned(),
+        format,
+        document,
+        source,
+    })
+}
+
 /// Read only the candidate selected by the original observation. Never retry a lower priority.
 pub fn load(discovery: &LayerManifestDiscovery) -> Result<LoadedLayerManifest, LayerManifestError> {
+    ensure_compatibility_ready(discovery)?;
+    let (candidate, text) = read_selected(discovery)?;
+    parse_source(&candidate.path, candidate.format, text)
+}
+
+fn ensure_compatibility_ready(
+    discovery: &LayerManifestDiscovery,
+) -> Result<(), LayerManifestError> {
     crate::compatibility::ensure_ready().map_err(|source| LayerManifestError::Metadata {
         path: discovery.selected().map_or_else(
             || discovery.directory.clone(),
             |candidate| candidate.path.clone(),
         ),
         source: MetadataError::Schema(source),
-    })?;
-    let (candidate, text) = read_selected_source(discovery)?;
-    parse_source(&candidate.path, candidate.format, text)
+    })
 }
 
 /// Shared selected-only I/O, without validation or eligibility policy.
 /// Callers prepare their required schema/runtime machinery before reading.
-fn read_selected_source(
+fn read_selected(
     discovery: &LayerManifestDiscovery,
 ) -> Result<(&LayerManifestCandidate, String), LayerManifestError> {
     let candidate = discovery
@@ -168,6 +210,43 @@ fn read_selected_source(
     Ok((candidate, text))
 }
 
+/// A source identity observation, not a fully loaded layer. Question definitions
+/// have not been compiled and no dependency relationships have been inspected.
+#[derive(Clone, Debug)]
+pub struct LayerIdentity {
+    pub path: PathBuf,
+    pub format: LayerManifestFormat,
+    pub name: String,
+}
+
+/// Read only the selected source, using guarded decoding, maintained structural
+/// validation, and offline answer associations. Deliberately excludes question
+/// compilation; normal `load`, `parse_source`, and public validation are unchanged.
+pub fn load_identity(
+    discovery: &LayerManifestDiscovery,
+) -> Result<LayerIdentity, LayerManifestError> {
+    ensure_compatibility_ready(discovery)?;
+    let (candidate, source) = read_selected(discovery)?;
+    let observed = observe_source(&candidate.path, candidate.format, source)?;
+    check_observed_compatibility(&observed)?;
+    let document = observed.document;
+    schema::validate_identity_content(&document).map_err(|source| {
+        LayerManifestError::Metadata {
+            path: candidate.path.clone(),
+            source: MetadataError::from(source),
+        }
+    })?;
+    let metadata = extract_metadata(&document).map_err(|source| LayerManifestError::Metadata {
+        path: candidate.path.clone(),
+        source,
+    })?;
+    Ok(LayerIdentity {
+        path: candidate.path.clone(),
+        format: candidate.format,
+        name: metadata.name,
+    })
+}
+
 /// Decode and operationally load in-memory source with exactly the loading rules.
 /// Compatibility is checked before complete content validation or source questions.
 /// The path is diagnostic context only: this operation never accesses the filesystem.
@@ -180,14 +259,9 @@ pub fn parse_source(
         path: path.to_owned(),
         source: MetadataError::Schema(source),
     })?;
-    let document = decode_source(path, format, &source)?;
-    crate::compatibility::check_document(&document).map_err(|source| {
-        LayerManifestError::Compatibility {
-            path: path.to_owned(),
-            name: validated_document_name(&document),
-            source,
-        }
-    })?;
+    let observed = observe_source(path, format, source)?;
+    check_observed_compatibility(&observed)?;
+    let document = observed.document;
     let (metadata, questions) = validate_content(path, &document)?;
     Ok(LoadedLayerManifest {
         path: path.to_owned(),
@@ -198,25 +272,14 @@ pub fn parse_source(
             .expect("validated hydragen declaration")
             .to_owned(),
         document,
-        source,
+        source: observed.source,
         questions,
     })
 }
 
-fn decode_source(
-    path: &Path,
-    format: LayerManifestFormat,
-    source: &str,
-) -> Result<Value, LayerManifestError> {
-    decode::document(source, format).map_err(|message| LayerManifestError::Decode {
-        path: path.to_owned(),
-        format,
-        message,
-    })
-}
-
 /// Complete content checks shared by operational loading (after eligibility)
-/// and reporting. Question compilation must not be skipped by either route.
+/// and reporting. Offline answer associations and question compilation must not
+/// be skipped by either route.
 fn validate_content(
     path: &Path,
     document: &Value,
@@ -231,6 +294,20 @@ fn validate_content(
         source,
     })?;
     Ok((metadata, questions))
+}
+
+/// Check operational eligibility without requiring unrelated metadata, questions,
+/// or answer associations to be valid. Raw observations remain content-only.
+pub fn check_observed_compatibility(
+    observed: &DecodedLayerManifest,
+) -> Result<(), LayerManifestError> {
+    crate::compatibility::check_document(&observed.document).map_err(|source| {
+        LayerManifestError::Compatibility {
+            path: observed.path.clone(),
+            name: validated_document_name(&observed.document),
+            source,
+        }
+    })
 }
 
 /// Early diagnostics may name only the current document's independently valid
@@ -546,6 +623,42 @@ mod compatibility_tests {
     use serde_json::json;
 
     #[test]
+    fn raw_observation_is_content_only_but_identity_loading_requires_eligibility() {
+        for document in [
+            json!({"name":"example"}),
+            json!({"name":"example","hydragen":"=99.0.0","author":false}),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("layer.json");
+            fs::write(&path, document.to_string()).unwrap();
+            let discovery = discover(root.path()).unwrap();
+            let observed = observe(&discovery).unwrap();
+            assert_eq!(observed.document, document);
+            assert!(matches!(
+                check_observed_compatibility(&observed),
+                Err(LayerManifestError::Compatibility { .. })
+            ));
+            assert!(matches!(
+                load_identity(&discovery),
+                Err(LayerManifestError::Compatibility { .. })
+            ));
+            assert!(matches!(
+                load(&discovery),
+                Err(LayerManifestError::Compatibility { .. })
+            ));
+            assert_eq!(fs::read_to_string(&path).unwrap(), document.to_string());
+        }
+        let observed = observe_source(
+            Path::new("layer.json"),
+            LayerManifestFormat::Json,
+            json!({"name":false,"hydragen":"=0.1.0","questions":[false]}).to_string(),
+        )
+        .unwrap();
+        check_observed_compatibility(&observed).unwrap();
+        assert!(validate_document(&observed.document).is_err());
+    }
+
+    #[test]
     fn all_operational_decoders_require_compatibility_without_repair() {
         for (format, source) in [
             (LayerManifestFormat::Yaml, "name: example\n"),
@@ -727,6 +840,7 @@ mod compatibility_tests {
         let document = json!({
             "name":"example",
             "hydragen":compatibility::init_requirement().unwrap(),
+            "dependencies":["example@1.0.0"],
             "author":{"name":"A","compatibility":literal},
             "questions":{"config":{
                 "type":"object",
@@ -754,7 +868,7 @@ mod compatibility_tests {
             let candidate = edit::append_dependencies(&loaded, &["../shared"]).unwrap();
             let updated = parse_source(Path::new(format.filename()), format, candidate).unwrap();
             let mut expected = document.clone();
-            expected["dependencies"] = json!(["../shared"]);
+            expected["dependencies"] = json!(["example@1.0.0", "../shared"]);
             assert_eq!(updated.document, expected);
             for field in ["author", "questions", "answers", "custom"] {
                 assert_eq!(updated.document[field], document[field]);

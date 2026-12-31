@@ -804,3 +804,54 @@ pins or publish tooling.
 Real public/private README rendering, PR workflow execution, and ruleset API
 acceptance have not been exercised. Fixtures must not be represented as that
 integration evidence.
+
+## Main integration — 31 December 2026
+
+The parent badge branch is integrating published `main` at
+`e495de245ebd37bfa328057f6cd7546bdafe6b56`, with the tested badge snapshot
+`de56e59a36258a223d33406cbb8c89624d6b3123` retained as the first merge parent.
+The integration preserves direct removal, reference-keyed answer associations,
+structured diagnostics, and revised help alongside the badge implementation.
+Retired assessment machinery remains deleted. Production distribution remains
+disabled: `production_distribution()` still returns `None`.
+
+Source review covered the conflict resolutions and subsequent renderer adapters.
+Badge failures retain their owning errors and known layer-root context through
+actual delivery. Native fixture drivers now call the same typed error renderer
+as production rather than flattening diagnostics into strings.
+
+The first two compile attempts failed on removed presentation calls and missing
+test match arms. The third compiled successfully and passed 240 library tests,
+872 ordinary binary tests, 35 author tests, the production-gate check, the
+physical-root check, four isolated badge terminal-suite parents, and one doctest.
+All 57 integration targets ran: 899 tests passed and one source-structure guard
+failed. That guard incorrectly joined adjacent lexical tokens when extracting a
+function body. A reviewed test-only correction preserves the original source
+slice and adds positive and negative adapter-boundary fixtures. These earlier
+attempts remain failed records, not passing full-run evidence.
+
+On the corrected frozen tree, stable formatting and Clippy, Rust 1.89.0 Windows
+GNU cross-target compilation including tests, MSRV helper/declaration checks, and
+strict badge OpenSpec validation passed. Clippy reported warnings; this is not a
+warning-free lint result. Cross-compilation does not establish Windows execution.
+The MSRV helper suite passed all 24 tests.
+
+The complete corrected split rerun (candidate 4) passed:
+
+- Rust 1.89.0 locked compilation of the library, binary, and all integration tests.
+- 240 library tests, 872 ordinary binary tests, and 35 author tests.
+- The physical-root check and all four isolated badge terminal-suite parents.
+- 901 integration tests across all 57 discovered targets, with no failures or
+  ignored integration tests, including the corrected guard and its new fixtures.
+- One doctest and the separately checked production-distribution gate.
+
+This totals 2,054 distinct Rust test passes including the doctest, without counting
+the production-gate test twice. It is split-run evidence, not a single unfiltered
+`cargo test` invocation. Native child-only drivers remain controlled by their
+bounded parents; passing test counts do not represent live hosted or desktop
+integration.
+
+These checks do not establish published distribution, hosted workflow or required
+rule acceptance, real clipboard behavior, or resolution of the previously
+accepted historical validation uncertainties. The seven external readiness tasks
+remain separate and open.

@@ -341,6 +341,9 @@ impl InitLocalFailure<'_> {
 }
 
 impl OwnedInitLocalFailure {
+    pub(crate) fn diagnostic_in(&self, paths: &crate::diagnostic_paths::PathContext) -> Diagnostic {
+        local_failure_diagnostic_in(&self.created_path, self.local_failure(), paths)
+    }
     pub(crate) fn created_path(&self) -> &Path {
         &self.created_path
     }
@@ -412,19 +415,35 @@ impl std::error::Error for OwnedInitLocalFailure {
 }
 
 fn local_failure_diagnostic(created_path: &Path, local: Option<&LocalFailure>) -> Diagnostic {
+    local_failure_diagnostic_in(
+        created_path,
+        local,
+        &crate::diagnostic_paths::PathContext::selected(created_path),
+    )
+}
+
+fn local_failure_diagnostic_in(
+    created_path: &Path,
+    local: Option<&LocalFailure>,
+    paths: &crate::diagnostic_paths::PathContext,
+) -> Diagnostic {
+    use crate::{diagnostic_body::DiagnosticText as Text, diagnostic_paths::PathRole};
     let mut diagnostic = match local {
-        Some(failure) => failure.diagnostic(),
+        Some(failure) => failure.diagnostic_in(paths),
         None => {
-            let mut diagnostic = Diagnostic::new("Support badge setup cancelled.");
-            diagnostic.state = Some(format!(
-                "Layer manifest already created: {}\nBadge installation writes were not attempted. Remote settings were not changed.",
-                hydragen::diagnostic_text::display(created_path.display()),
+            let mut diagnostic = Diagnostic::new(Text::prose("Support badge setup cancelled."));
+            diagnostic.details.field(
+                "Layer manifest already created:",
+                paths.path(created_path, PathRole::FileSystem),
+            );
+            diagnostic.state = Some(Text::prose(
+                "Badge installation writes were not attempted. Remote settings were not changed.",
             ));
             diagnostic
         }
     };
     diagnostic.correction = Some(
-        "Keep the created layer manifest and inspect retained files and any staging or cleanup paths. Use hydragen repo install badge to continue when ready; do not rerun init. Manual README edits were not undone.".into(),
+        Text::prose("Keep the created layer manifest and inspect retained files and any staging or cleanup paths. Use ").then_literal("hydragen repo install badge").then_prose(" to continue when ready; do not rerun init. Manual README edits were not undone."),
     );
     diagnostic
 }

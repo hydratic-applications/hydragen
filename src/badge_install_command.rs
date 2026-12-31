@@ -85,6 +85,29 @@ impl std::error::Error for InvocationError {
     }
 }
 impl InvocationError {
+    /// Use only retained verified operation facts, never the raw cwd argument.
+    pub(crate) fn diagnostic_root(&self) -> Option<&std::path::Path> {
+        match &self.cause {
+            InvocationCause::AfterLocal(failure) => Some(&failure.local.target.root),
+            InvocationCause::Local(failure) => {
+                if let Some(ledger) = failure.ledger() {
+                    let (install::LayerState::ReadOnly(path) | install::LayerState::Created(path)) =
+                        &ledger.layer_manifest;
+                    return path.parent();
+                }
+                failure
+                    .discoveries()
+                    .iter()
+                    .find_map(|discovery| discovery.selected()?.path.parent())
+            }
+            InvocationCause::Preparation(failure) => failure
+                .discoveries
+                .iter()
+                .find_map(|discovery| discovery.selected()?.path.parent()),
+            InvocationCause::CurrentDirectory(_) | InvocationCause::Interrupt(_) => None,
+        }
+    }
+
     pub(crate) fn warn_preparation_duplicates(
         &self,
         presentation: Presentation,
@@ -101,7 +124,13 @@ impl InvocationError {
                     continue;
                 }
                 warned.push(discovery.directory.clone());
-                crate::diagnostics::warn_duplicates(discovery, presentation, invocation);
+                crate::diagnostics::warn_duplicates_in(
+                    discovery,
+                    Some(&discovery.directory),
+                    &discovery.directory,
+                    presentation,
+                    invocation,
+                );
             }
         }
     }
@@ -378,6 +407,11 @@ impl Failure {
             && clean_cancellation(&self.cause)
     }
     pub(crate) fn diagnostic(&self) -> Diagnostic {
+        self.diagnostic_in(&crate::diagnostic_paths::PathContext::default())
+    }
+
+    pub(crate) fn diagnostic_in(&self, paths: &crate::diagnostic_paths::PathContext) -> Diagnostic {
+        use crate::diagnostic_body::DiagnosticText as Text;
         let headline = match &self.cause {
             Cause::Cancelled | Cause::Choice(choice::Failure::Cancelled { .. }) => {
                 if self.cancellation_feedback_failure.is_some() {
@@ -402,28 +436,28 @@ impl Failure {
             Cause::Enforcement { .. } => "Could not confirm required-check enforcement.",
             Cause::Completion { .. } => "Could not report the support badge installation result.",
         };
-        let mut diagnostic = Diagnostic::new(headline);
+        let mut diagnostic = Diagnostic::new(Text::prose(headline));
         match &self.cause {
             Cause::Readiness(error) => diagnostic
                 .details
-                .push(format!("Cause: {}", display(error))),
+                .field("Cause:", display(error).to_string()),
             Cause::Choice(error) => {
                 if let Some(source) = std::error::Error::source(error) {
                     diagnostic
                         .details
-                        .push(format!("Cause: {}", display(source)));
+                        .field("Cause:", display(source).to_string());
                 }
             }
-            Cause::Ownership(error) => diagnostic.details.push(interrupt_failure_text(error)),
+            Cause::Ownership(error) => diagnostic.details.push(interrupt_diagnostic_text(error)),
             Cause::Enforcement { outcome, stopped } => {
-                enforcement_details(outcome, &mut diagnostic.details);
+                enforcement_diagnostic_details(outcome, paths, &mut diagnostic.details);
                 match stopped {
                     InterruptDisposition::Uncertain => diagnostic.details.push(
-                        "Helper cleanup could not be confirmed; remote mutation state is reported separately.".into()),
+                        Text::prose("Helper cleanup could not be confirmed; remote mutation state is reported separately.")),
                     InterruptDisposition::ForeignEvidence => diagnostic.details.push(
-                        "The returned stop evidence did not belong to this enforcement phase.".into()),
+                        Text::prose("The returned stop evidence did not belong to this enforcement phase.")),
                     InterruptDisposition::Cancelled => diagnostic.details.push(
-                        "The invocation's retained OS-interrupt request was observed.".into()),
+                        Text::prose("The invocation's retained OS-interrupt request was observed.")),
                     InterruptDisposition::Ready => (),
                 }
             }
@@ -432,26 +466,33 @@ impl Failure {
                     CompletionChannel::StandardOutput => "standard output",
                     CompletionChannel::GuidedStandardError => "guided standard error",
                 };
-                diagnostic.details.push(format!("Output: {label}"));
+                diagnostic.details.field("Output:", Text::prose(label));
                 diagnostic
                     .details
-                    .push(format!("Cause: {}", display(source)));
+                    .field("Cause:", display(source).to_string());
             }
             Cause::Cancelled => (),
         }
         if let Some(source) = &self.cancellation_feedback_failure {
             diagnostic
                 .details
-                .push(format!("Cancellation feedback: {}", display(source)));
+                .field("Cancellation feedback:", display(source).to_string());
         }
         if let Some(EnforcementOutcome::Configured { ruleset_id, .. }) = &self.completed_enforcement
         {
             diagnostic
                 .details
-                .push(format!("Configured ruleset: {ruleset_id}"));
+                .field("Configured ruleset:", ruleset_id.to_string());
         }
-        diagnostic.state = Some(retained_state(&self.local.ready, self.remote));
-        diagnostic.correction = Some("Inspect the retained local files and reported remote state before retrying. Manual README edits were not undone.".into());
+        crate::diagnostics::badge_ledger_details(
+            &self.local.ready.installed().ledger,
+            paths,
+            &mut diagnostic.details,
+        );
+        diagnostic.state = Some(Text::prose(remote_state(self.remote)));
+        diagnostic.correction = Some(Text::prose(
+            "Inspect the retained local files and reported remote state before retrying. Manual README edits were not undone.",
+        ));
         diagnostic
     }
 }
@@ -813,7 +854,7 @@ fn fail_using(
                     writeln!(
                         stderr,
                         "{}",
-                        presentation.diagnostic(Severity::Error, &message)
+                        compact_cancellation(&local, remote, &cause, presentation)
                     )
                 })
                 .and_then(|()| stderr.flush())
@@ -831,6 +872,28 @@ fn fail_using(
         cancellation_feedback_failure,
         completed_enforcement: None,
     }
+}
+
+fn compact_cancellation(
+    local: &LocalCommand,
+    remote: RemoteCompletion,
+    cause: &Cause,
+    presentation: Presentation,
+) -> String {
+    use crate::{diagnostic_body::DiagnosticText as Text, diagnostic_paths::PathContext};
+    let paths = PathContext::new(Some(&local.target.root), None);
+    let mut model = Diagnostic::new(Text::prose("Support badge setup cancelled."));
+    if let Cause::Enforcement { outcome, .. } = cause {
+        enforcement_diagnostic_details(outcome, &paths, &mut model.details);
+    }
+    crate::diagnostics::badge_ledger_details(
+        &local.ready.installed().ledger,
+        &paths,
+        &mut model.details,
+    );
+    model.state =
+        Some(Text::prose(remote_state(remote)).then_prose(" Manual README edits were not undone."));
+    model.render(presentation)
 }
 
 fn clean_cancellation(cause: &Cause) -> bool {
@@ -863,25 +926,29 @@ fn local_changed(ready: &ReadyLocal) -> bool {
 }
 
 fn completion(ready: &ReadyLocal, remote: RemoteCompletion) -> (Severity, String) {
-    completion_with_verification(ready, remote, None)
+    let (severity, headline, supporting) = completion_with_verification(ready, remote, None);
+    let mut lines = vec![headline];
+    lines.extend(supporting);
+    (severity, lines.join("\n"))
 }
 
 fn completion_with_verification(
     ready: &ReadyLocal,
     remote: RemoteCompletion,
     latest: Option<&ReadmeVerification>,
-) -> (Severity, String) {
+) -> (Severity, String, Vec<String>) {
     let changed = local_changed(ready) || remote == RemoteCompletion::ConfiguredExecutionUnverified;
-    let mut lines: Vec<String> = vec![if changed {
+    let mut headline = if changed {
         "Support badge setup completed.".into()
     } else {
         "No changes needed: support badge setup is current.".into()
-    }];
+    };
+    let mut lines: Vec<String> = Vec::new();
     if let ReadmeVerification::Unverified { reason } =
         latest.unwrap_or_else(|| effective_verification(ready))
     {
         // A no-op is not evidence that README placement became verified.
-        lines[0] = if changed {
+        headline = if changed {
             "Support badge setup completed with README insertion unverified.".into()
         } else {
             "No files changed; README insertion remains unverified.".into()
@@ -917,7 +984,8 @@ fn completion_with_verification(
         } else {
             Severity::Info
         },
-        lines.join("\n"),
+        headline,
+        lines,
     )
 }
 
@@ -968,6 +1036,123 @@ fn retained_state(ready: &ReadyLocal, remote: RemoteCompletion) -> String {
     lines.join("\n")
 }
 
+fn remote_state(remote: RemoteCompletion) -> &'static str {
+    match remote {
+        RemoteCompletion::Uninspected => "Remote enforcement was not inspected or changed.",
+        RemoteCompletion::ConfiguredExecutionUnverified => {
+            "The required check was configured on GitHub; workflow execution remains unverified."
+        }
+        RemoteCompletion::ReusedExecutionUnverified => {
+            "The existing required-check configuration was reused; workflow execution remains unverified."
+        }
+        RemoteCompletion::Refused => {
+            "Required-check enforcement was refused before a configured remote change was established."
+        }
+        RemoteCompletion::PendingLocal => {
+            "Required-check enforcement remains pending local readiness; no configured remote change was made."
+        }
+        RemoteCompletion::CreationAcknowledgedUnverified => {
+            "GitHub acknowledged ruleset creation, but the resulting required-check configuration could not be verified. A remote change may already exist."
+        }
+        RemoteCompletion::MutationUncertain => {
+            "Remote mutation may have occurred. The resulting required-check configuration is uncertain; inspect remote state before retrying."
+        }
+    }
+}
+
+fn enforcement_diagnostic_details(
+    outcome: &Result<EnforcementOutcome, EnforcementEntryFailure>,
+    paths: &crate::diagnostic_paths::PathContext,
+    details: &mut crate::diagnostic_body::Supporting,
+) {
+    use crate::{diagnostic_body::DiagnosticText as Text, diagnostic_paths::PathRole};
+    match outcome {
+        Err(EnforcementEntryFailure::Ownership(error)) => {
+            details.push(interrupt_diagnostic_text(error))
+        }
+        Err(EnforcementEntryFailure::OriginStop(_)) => details.push(Text::prose(
+            "The fresh origin inspection did not supply clean phase-bound stop evidence.",
+        )),
+        Err(EnforcementEntryFailure::RootChanged { expected, observed }) => {
+            details.field("Prepared root:", paths.path(expected, PathRole::FileSystem));
+            details.field("Observed root:", paths.path(observed, PathRole::FileSystem));
+        }
+        Err(EnforcementEntryFailure::TargetChanged {
+            expected_owner,
+            expected_repository,
+            observed_owner,
+            observed_repository,
+        }) => {
+            details.field(
+                "Prepared repository:",
+                format!(
+                    "{}/{}",
+                    display(expected_owner),
+                    display(expected_repository)
+                ),
+            );
+            details.field(
+                "Observed origin:",
+                format!(
+                    "{}/{}",
+                    display(observed_owner),
+                    display(observed_repository)
+                ),
+            );
+            details.push(Text::prose("The origin changed after local preparation. No enforcement API request was opened for the new target."));
+        }
+        Err(EnforcementEntryFailure::Origin(error)) => details.push(origin_diagnostic_text(error)),
+        Ok(EnforcementOutcome::Uninspected) => {
+            details.push(Text::prose("No requested enforcement result was returned."))
+        }
+        Ok(EnforcementOutcome::PendingLocal { cause }) => match cause {
+            badge_enforcement::LocalSetupFailure::NotCompleted => {
+                details.push(Text::prose("Local badge installation did not complete."))
+            }
+            badge_enforcement::LocalSetupFailure::Managed(error) => {
+                details.field("Local readiness:", display(error).to_string())
+            }
+        },
+        Ok(
+            EnforcementOutcome::RefusedBeforeMutation { cause }
+            | EnforcementOutcome::MutationUncertain { cause, .. },
+        ) => enforcement_cause_details(cause, details),
+        Ok(EnforcementOutcome::CreationAcknowledgedUnverified {
+            cause, ruleset_id, ..
+        }) => {
+            enforcement_cause_details(cause, details);
+            if let Some(id) = ruleset_id {
+                details.field("Acknowledged ruleset:", id.to_string());
+            }
+        }
+        Ok(EnforcementOutcome::Configured { ruleset_id, .. }) => {
+            details.field("Configured ruleset:", ruleset_id.to_string());
+            details.push(Text::prose("Workflow execution remains unverified."));
+        }
+    }
+}
+
+fn enforcement_cause_details(
+    error: &EnforcementFailure,
+    details: &mut crate::diagnostic_body::Supporting,
+) {
+    use crate::diagnostic_body::DiagnosticText as Text;
+    match error {
+        EnforcementFailure::Context(source) => {
+            details.field("Repository context:", display(source).to_string())
+        }
+        EnforcementFailure::Evidence(source) => {
+            details.field("Required-check evidence:", display(source).to_string())
+        }
+        EnforcementFailure::Budget(limit) => details.push(
+            Text::prose("The enforcement phase exceeded its ")
+                .then_literal(display(limit).to_string())
+                .then_prose(" limit."),
+        ),
+        _ => details.push(Text::prose(enforcement_failure_text(error))),
+    }
+}
+
 /// Successful delivery consumes the continuation once. This must run only after
 /// a requested phase has returned both its outcome and accepted actual stop proof.
 fn finish(
@@ -995,9 +1180,14 @@ fn finish_using(
     stdout: &mut impl Write,
     guided: impl FnOnce(&GuidedSession, &str) -> io::Result<()>,
 ) -> Result<(), Failure> {
-    let (severity, message) =
+    let (severity, headline, supporting) =
         completion_with_verification(&local.ready, remote, local.remote_readme.as_ref());
-    let message = presentation.diagnostic(severity, &message);
+    let supporting = supporting
+        .iter()
+        .map(|line| format!("  {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let message = presentation.diagnostic_parts(severity, &[headline], &supporting);
     let channel = if local.ready.session_mut().is_some() {
         CompletionChannel::GuidedStandardError
     } else {
@@ -1060,6 +1250,35 @@ pub(crate) fn interrupt_failure_text(error: &InterruptSetupFailure) -> String {
         InterruptSetupFailure::Cancelled => {
             "The invocation's retained interrupt request prevents another helper phase.".into()
         }
+    }
+}
+
+pub(crate) fn interrupt_diagnostic_text(
+    error: &InterruptSetupFailure,
+) -> crate::diagnostic_body::DiagnosticText {
+    use crate::diagnostic_body::DiagnosticText as Text;
+    match error {
+        InterruptSetupFailure::Registration(source) => {
+            Text::prose("Interrupt registration failed: ").then_literal(display(source).to_string())
+        }
+        _ => Text::prose(interrupt_failure_text(error)),
+    }
+}
+
+pub(crate) fn origin_diagnostic_text(
+    error: &badge_repository::CancellableOriginError,
+) -> crate::diagnostic_body::DiagnosticText {
+    use crate::diagnostic_body::DiagnosticText as Text;
+    match error {
+        badge_repository::CancellableOriginError::Origin(source) => {
+            Text::prose("Could not inspect the repository origin: ")
+                .then_literal(display(source).to_string())
+        }
+        badge_repository::CancellableOriginError::Inspection {
+            source: crate::badge_root::CancellableInspectionError::Ownership(error),
+            ..
+        } => interrupt_diagnostic_text(error),
+        _ => Text::prose(origin_failure_text(error)),
     }
 }
 
@@ -1377,13 +1596,10 @@ mod tests {
             if !error.is_reported_cancellation() {
                 let mut stderr = io::stderr().lock();
                 invocation.begin(&mut stderr).unwrap();
-                writeln!(
+                write!(
                     stderr,
                     "{}",
-                    presentation.diagnostic(
-                        Severity::Error,
-                        &crate::diagnostics::badge_install_invocation(&error).body()
-                    )
+                    crate::diagnostics::render_error(&error, presentation)
                 )
                 .unwrap();
                 stderr.flush().unwrap();
@@ -1788,6 +2004,88 @@ mod tests {
             Err(io::ErrorKind::BrokenPipe.into())
         }
     }
+    #[test]
+    fn actual_dispatch_uses_retained_postlocal_root_without_rewriting_raw_data() {
+        let root = directory("# Example\n");
+        let owner = InvocationInterruptOwner::fixture();
+        let local = local_command(
+            root.path(),
+            Readme::AutomaticOnly,
+            install::RequireCheck::Omitted,
+            false,
+            &owner,
+            None,
+        );
+        let raw = "../raw stored ref/../source@1.2.3\nliteral";
+        let error = InvocationError {
+            owner: Some(owner),
+            cause: InvocationCause::AfterLocal(Failure {
+                local,
+                remote: RemoteCompletion::ConfiguredExecutionUnverified,
+                cause: Cause::Completion {
+                    channel: CompletionChannel::StandardOutput,
+                    source: io::Error::other(raw),
+                },
+                cancellation_delivered: false,
+                cancellation_feedback_failure: None,
+                completed_enforcement: None,
+            }),
+        };
+        let unwrapped = crate::diagnostics::render_error(&error, plain());
+        assert!(
+            unwrapped.contains("Layer manifest left unchanged: layer.yaml")
+                || unwrapped.contains("layer manifest left unchanged: layer.yaml"),
+            "{unwrapped}"
+        );
+        assert!(
+            unwrapped.contains("Already created: .github/workflows/"),
+            "{unwrapped}"
+        );
+        assert!(unwrapped.contains(&display(raw).to_string()), "{unwrapped}");
+        assert!(
+            !unwrapped.contains(&root.path().display().to_string()),
+            "{unwrapped}"
+        );
+        let styled = crate::diagnostics::render_error(
+            &error,
+            Presentation {
+                decorated: true,
+                basic: false,
+            },
+        );
+        assert!(styled.contains("\x1b["), "{styled}");
+        assert!(console::strip_ansi_codes(&styled).contains(&display(raw).to_string()));
+        let wrapped = crate::diagnostics::in_layer(Box::new(error), root.path(), root.path());
+        assert_eq!(
+            crate::diagnostics::render_error(wrapped.as_ref(), plain()),
+            unwrapped
+        );
+        let nested = root.path().join("nested");
+        let wrapped = crate::diagnostics::in_layer(wrapped, root.path(), &nested);
+        let contextual = crate::diagnostics::render_error(wrapped.as_ref(), plain());
+        assert!(
+            contextual.contains("Paths are relative to layer root"),
+            "{contextual}"
+        );
+        assert!(
+            contextual.contains("Already created: .github/workflows/"),
+            "{contextual}"
+        );
+        assert!(crate::diagnostics::original_error(wrapped.as_ref()).is::<InvocationError>());
+    }
+
+    #[test]
+    fn actual_dispatch_does_not_invent_a_root_for_preroot_failures() {
+        let error = InvocationError {
+            owner: None,
+            cause: InvocationCause::CurrentDirectory(io::Error::other("/unknown/cwd\nopaque")),
+        };
+        assert!(error.diagnostic_root().is_none());
+        let rendered = crate::diagnostics::render_error(&error, plain());
+        assert!(rendered.contains("/unknown/cwd\\nopaque"), "{rendered}");
+        assert!(!rendered.contains("Paths are relative"), "{rendered}");
+    }
+
     #[test]
     fn final_write_or_flush_failure_retains_local_and_remote_completed_facts() {
         for flush_only in [true, false] {

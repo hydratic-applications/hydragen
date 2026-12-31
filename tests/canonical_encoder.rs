@@ -23,12 +23,12 @@ fn yaml_layer_answers_use_visibly_nested_native_blocks() {
     let document = json!({
         "hydragen":"=0.1.0", "name":"app",
         "dependencies":["../layer-a"],
-        "answers":{"layer-a":{"button_variant":"primary"}}
+        "answers":{"../layer-a":{"button_variant":"primary"}}
     });
     for format in [F::Yaml, F::Yml] {
         assert_eq!(
             encode(&document, format),
-            "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../layer-a\nanswers:\n  layer-a:\n    button_variant: primary\n"
+            "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../layer-a\nanswers:\n  ../layer-a:\n    button_variant: primary\n"
         );
     }
 }
@@ -63,6 +63,7 @@ fn source_schema_aliases_literal_keys_and_array_order_are_data_not_normalization
         "$schema":"https://example.invalid/no-fetch",
         "hydragen":"=0.1.0",
         "name":"app",
+        "dependencies":["source@1.0.0"],
         "questions":{
             "variant":{
                 "prompt":"Choose a variant", "choices":["zulu","alpha"],
@@ -97,7 +98,7 @@ fn native_scalar_escaping_preserves_falsy_empty_multiline_special_keys_and_contr
     values[controls] = json!("control key");
     for format in [F::Yaml, F::Yml, F::Json, F::Jsonc] {
         encode(
-            &json!({"hydragen":"=0.1.0", "name":"app","answers":{"source":{"value":values}}}),
+            &json!({"hydragen":"=0.1.0", "name":"app","dependencies":["source@1.0.0"],"answers":{"source":{"value":values}}}),
             format,
         );
     }
@@ -108,7 +109,7 @@ fn toml_native_tables_keep_description_dependencies_and_extra_scalars_at_root() 
     let document = json!({
         "hydragen":"=0.1.0", "name":"app", "author":{"url":"urn:example:author","name":"Alex","email":"a@example.invalid"},
         "description":"root description", "dependencies":["../z","../a"],
-        "questions":{}, "answers":{"source":{"empty":{},"mixed":[false,1,"",{},[1.5,true]]}},
+        "questions":{}, "answers":{"../z":{"empty":{},"mixed":[false,1,"",{},[1.5,true]]}},
         "extra":true, "items":[{"nested":{}},{"nested":{"flag":false}}]
     });
     let text = encode(&document, F::Toml);
@@ -116,7 +117,7 @@ fn toml_native_tables_keep_description_dependencies_and_extra_scalars_at_root() 
         "name = \"app\"\ndescription = \"root description\"\nhydragen = \"=0.1.0\"\ndependencies = [\n    \"../z\",\n    \"../a\",\n]\nextra = true\n\n[author]\nname = \"Alex\"\nemail = \"a@example.invalid\"\nurl = \"urn:example:author\"\n"
     ), "{text}");
     assert!(text.contains("[questions]\n"));
-    assert!(text.contains("[answers.source.empty]\n"));
+    assert!(text.contains("[answers.\"../z\".empty]\n"));
     assert!(text.contains("[[items]]\n"));
     assert!(!text.contains("author = {"));
 }
@@ -134,7 +135,7 @@ fn toml_standard_pretty_handles_empty_singleton_mixed_nested_and_object_arrays()
         json!({"multiline":"a\nb\n","control":"a\0\u{85}\u{2028}b","crlf":"a\r\nb"}),
     ] {
         encode(
-            &json!({"hydragen":"=0.1.0", "name":"app","answers":{"source":{"value":value}}}),
+            &json!({"hydragen":"=0.1.0", "name":"app","dependencies":["source@1.0.0"],"answers":{"source":{"value":value}}}),
             F::Toml,
         );
     }

@@ -3,6 +3,7 @@ use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+use hydragen::diagnostic_text::display;
 use hydragen::layer_manifest::{LayerManifestError, LayerManifestFormat, edit::EditError, schema};
 use serde_json::json;
 
@@ -112,7 +113,10 @@ fn control_containing_native_target_resolves_and_is_stored_unchanged() {
         "{:?}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(safe_text(&output.stdout), "Added rules to app.\n");
+    assert_eq!(
+        safe_text(&output.stdout),
+        "Added ../real\\x1b[2J\\r\\n\\t\\x7f\\u{85}\\u{202e}\\u{2028} (rules) to app.\n"
+    );
     assert!(safe_text(&output.stderr).is_empty());
     let stored = fs::read_to_string(app.join("layer.json")).unwrap();
     let document: serde_json::Value = serde_json::from_str(&stored).unwrap();
@@ -128,7 +132,7 @@ fn control_containing_native_target_resolves_and_is_stored_unchanged() {
     );
     assert_eq!(
         safe_text(&repeat.stdout),
-        "No changes needed: rules is already a dependency of app.\n"
+        "No changes needed: ../real\\x1b[2J\\r\\n\\t\\x7f\\u{85}\\u{202e}\\u{2028} (rules) is already a dependency of app.\n"
     );
     assert!(safe_text(&repeat.stderr).is_empty());
     assert_eq!(fs::read_to_string(app.join("layer.json")).unwrap(), stored);
@@ -160,7 +164,14 @@ fn current_directory_duplicate_warnings_and_missing_paths_are_safe() {
     let output = run(&app, &["add", "./missing\u{1b}[2J\n"]);
     assert!(!output.status.success());
     let stderr = safe_text(&output.stderr);
-    assert!(stderr.contains(r"app\x1b[H\r\n\t"), "{stderr:?}");
+    assert!(
+        stderr.contains("Multiple layer manifests found in '.'"),
+        "{stderr:?}"
+    );
+    assert!(
+        !stderr.contains(r"app\x1b[H\r\n\t"),
+        "same-layer paths do not repeat their root: {stderr:?}"
+    );
     assert!(stderr.contains(r"./missing\x1b[2J\n"), "{stderr:?}");
     assert_eq!(stderr.matches("Warning:").count(), 1);
     assert!(stderr.find("Warning:").unwrap() < stderr.find("Error:").unwrap());
@@ -169,6 +180,23 @@ fn current_directory_duplicate_warnings_and_missing_paths_are_safe() {
     assert!(
         !stderr.contains("Paths are relative"),
         "same-directory base is redundant: {stderr}"
+    );
+    let nested = app.join("src");
+    fs::create_dir(&nested).unwrap();
+    let nested_output = run(&nested, &["add", "./missing\u{1b}[2J\n"]);
+    assert!(!nested_output.status.success());
+    let nested_error = safe_text(&nested_output.stderr);
+    assert!(
+        nested_error.contains(r"app\x1b[H\r\n\t"),
+        "{nested_error:?}"
+    );
+    assert!(
+        nested_error.contains(r"./missing\x1b[2J\n"),
+        "{nested_error:?}"
+    );
+    assert!(
+        nested_error.contains("Paths are relative to layer root"),
+        "{nested_error:?}"
     );
 }
 
@@ -200,21 +228,28 @@ fn representation_refusal_under_control_containing_directory_keeps_path_safe() {
     let root = tempfile::tempdir().unwrap();
     let app = root.path().join("app\u{1b}[2J\n\t");
     fs::create_dir(&app).unwrap();
-    let original = "name = 'app'\nhydragen = \"=0.1.0\"\n";
+    let nested = app.join("src");
+    fs::create_dir(&nested).unwrap();
+    let original = "name = 'app'\nhydragen = '=0.1.0'\n";
     fs::write(app.join("layer.toml"), original).unwrap();
     let rules = root.path().join("rules");
     fs::create_dir(&rules).unwrap();
     let source = r#"{"name":"rules","hydragen":"=0.1.0","questions":{"q":true}}"#;
     fs::write(rules.join("layer.json"), source).unwrap();
     let output = run(
-        &app,
-        &["add", "../rules", "--answers", r#"{"rules":{"q":null}}"#],
+        &nested,
+        &["add", "../rules", "--answers", r#"{"../rules":{"q":null}}"#],
     );
     assert!(!output.status.success());
     let stderr = safe_text(&output.stderr);
     assert!(stderr.contains("Could not safely edit toml layer manifest"));
-    assert!(stderr.contains("Cannot represent answer rules/q in toml"));
-    assert!(stderr.contains(r"app\x1b[2J\n\t/layer.toml"), "{stderr:?}");
+    assert!(stderr.contains("Cannot represent answer ../rules/q in toml"));
+    assert!(stderr.contains("layer manifest 'layer.toml'"), "{stderr:?}");
+    assert!(stderr.contains(r"app\x1b[2J\n\t"), "{stderr:?}");
+    assert!(
+        stderr.contains("Paths are relative to layer root"),
+        "{stderr:?}"
+    );
     assert!(stderr.contains("\n  No files were changed."));
     assert!(output.stdout.is_empty());
     assert_eq!(
@@ -225,6 +260,33 @@ fn representation_refusal_under_control_containing_directory_keeps_path_safe() {
         fs::read_to_string(rules.join("layer.json")).unwrap(),
         source
     );
+    assert_eq!(fs::read_dir(&app).unwrap().count(), 2);
+}
+
+#[test]
+fn answer_key_collision_references_are_inert_and_checked_without_opening_sources() {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app");
+    fs::create_dir(&app).unwrap();
+    let reference = "../missing\x1b[2J\n~\u{202e}";
+    let original =
+        serde_json::json!({"hydragen":"=0.1.0", "name":"app","dependencies":[reference,reference]})
+            .to_string();
+    let path = app.join("layer.json");
+    fs::write(&path, &original).unwrap();
+    let output = run(&app, &["add", "../another-missing"]);
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let stderr = safe_text(&output.stderr);
+    assert!(stderr.contains("Duplicate answer key:"), "{stderr}");
+    assert!(stderr.contains("/dependencies/0"), "{stderr}");
+    assert!(stderr.contains("/dependencies/1"), "{stderr}");
+    assert!(stderr.contains(&display(reference).to_string()), "{stderr}");
+    assert!(
+        !stderr.contains("Could not resolve local directory"),
+        "{stderr}"
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
     assert_eq!(fs::read_dir(&app).unwrap().count(), 1);
 }
 

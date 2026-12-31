@@ -147,6 +147,27 @@ fn declaration_content_errors_remain_distinct_from_delivery_limits() {
 }
 
 #[test]
+fn association_errors_keep_their_structured_kind_and_source() {
+    use std::error::Error as _;
+
+    let association = schema::AssociationError::Orphan {
+        instance_path: "/answers/orphan".into(),
+        key: "orphan".into(),
+        available_keys: Vec::new(),
+    };
+    let error = Error::from(schema::Error::Association(Box::new(association.clone())));
+    assert_eq!(error, Error::Association(Box::new(association.clone())));
+    assert_eq!(
+        error
+            .source()
+            .unwrap()
+            .downcast_ref::<schema::AssociationError>(),
+        Some(&association)
+    );
+    assert_eq!(error.to_string(), association.to_string());
+}
+
+#[test]
 fn unsafe_and_malformed_source_shapes_are_refused_without_network_probes() {
     for source in [
         "http://raw.example.com/layer.yaml",

@@ -12,7 +12,8 @@ use crate::{
     author_discovery,
     badge_install_execute::{RetainedContext, init as execution},
     badge_interrupt::{InterruptBaseline, InterruptSetupFailure, InvocationInterruptOwner},
-    diagnostic_body::Diagnostic,
+    diagnostic_body::{Diagnostic, DiagnosticText as Text, Supporting},
+    diagnostic_paths::{PathContext, PathRole},
     interaction::{
         self, GuidedSession, Mode,
         badge_init_flow::{self as input, Permission},
@@ -76,8 +77,43 @@ impl Error for InvocationError {
 }
 
 impl InvocationError {
+    pub(crate) fn diagnostic_root(&self) -> Option<&std::path::Path> {
+        self.failure
+            .created
+            .as_deref()
+            .and_then(std::path::Path::parent)
+    }
+
     pub(crate) fn diagnostic(&self) -> &Diagnostic {
         &self.failure.diagnostic
+    }
+
+    pub(crate) fn diagnostic_in(&self, paths: &PathContext) -> Diagnostic {
+        // Rebuild path-bearing owned failures from retained facts. Cached-only
+        // input failures keep their typed roles and literal/prose runs intact.
+        let mut model = match self.failure.source.as_deref() {
+            Some(source) if source.is::<super::Failure>() => source
+                .downcast_ref::<super::Failure>()
+                .unwrap()
+                .diagnostic_in(paths),
+            Some(source) if source.is::<execution::OwnedInitLocalFailure>() => source
+                .downcast_ref::<execution::OwnedInitLocalFailure>()
+                .unwrap()
+                .diagnostic_in(paths),
+            Some(source) if source.is::<hydragen::InitCreationError>() => {
+                crate::diagnostics::init_creation_in(
+                    source
+                        .downcast_ref::<hydragen::InitCreationError>()
+                        .unwrap(),
+                    paths,
+                )
+            }
+            _ => self.failure.diagnostic.clone(),
+        };
+        // The init-specific recovery is authored when detaching and must not be
+        // replaced by the explicit-install recovery used by its retained source.
+        model.correction = self.failure.diagnostic.correction.clone();
+        model
     }
 
     pub(crate) fn is_reported_cancellation(&self) -> bool {
@@ -136,12 +172,14 @@ fn route_using<P>(
             | InterruptSetupFailure::Blocked,
         ) => Ok(None),
         Err(cause) => {
-            let mut diagnostic = Diagnostic::new("Could not safely start layer initialisation.");
+            let mut diagnostic =
+                Diagnostic::new(Text::prose("Could not safely start layer initialisation."));
             diagnostic
                 .details
-                .push(super::interrupt_failure_text(&cause));
-            diagnostic.state =
-                Some("No files were changed. No author or badge helpers were started.".into());
+                .push(super::interrupt_diagnostic_text(&cause));
+            diagnostic.state = Some(Text::prose(
+                "No files were changed. No author or badge helpers were started.",
+            ));
             Err(InvocationError {
                 owner: None,
                 failure: DetachedFailure::before(diagnostic, None),
@@ -189,12 +227,13 @@ fn run_owned(
         let AuthorStartFailure::Source(source) = failure else {
             return cancelled_before(None);
         };
-        let mut diagnostic = Diagnostic::new("Could not prepare layer initialisation.");
-        diagnostic.details.push(format!(
-            "Cause: {}",
-            hydragen::diagnostic_text::display(&source)
-        ));
-        diagnostic.state = Some("No files were changed.".into());
+        let mut diagnostic =
+            Diagnostic::new(Text::prose("Could not prepare layer initialisation."));
+        diagnostic.details.field(
+            "Cause:",
+            hydragen::diagnostic_text::display(&source).to_string(),
+        );
+        diagnostic.state = Some(Text::prose("No files were changed."));
         let mut failure = DetachedFailure::before(diagnostic, None);
         failure.source = Some(Box::new(source));
         failure
@@ -210,17 +249,24 @@ fn run_owned(
     );
     let collected = match collected {
         Ok(collected) => collected,
-        Err(failure) => return Err(detach_input(failure, session)),
+        Err(failure) => {
+            return Err(detach_input_in(
+                failure,
+                session,
+                &PathContext::new(Some(prepared.directory()), Some(prepared.directory())),
+            ));
+        }
     };
     // This also observes cleanup failures on the successful input route before
     // any layer manifest or managed badge file can be created.
     if let Err(source) = author.1.close_and_snapshot() {
-        let mut diagnostic = Diagnostic::new("Could not confirm author helper cleanup.");
-        diagnostic.details.push(format!(
-            "Cause: {}",
-            hydragen::diagnostic_text::display(&source)
-        ));
-        diagnostic.state = Some("No files were changed.".into());
+        let mut diagnostic =
+            Diagnostic::new(Text::prose("Could not confirm author helper cleanup."));
+        diagnostic.details.field(
+            "Cause:",
+            hydragen::diagnostic_text::display(&source).to_string(),
+        );
+        diagnostic.state = Some(Text::prose("No files were changed."));
         let mut failure = DetachedFailure::before(diagnostic, Some(session));
         failure.source = Some(Box::new(source));
         return Err(failure);
@@ -372,8 +418,10 @@ fn run_collected_using<'inv, W: Write>(
         repository: badge.original_repository().repository().to_owned(),
     };
     let Some(used_decisions) = used_decisions else {
-        let mut diagnostic = Diagnostic::new("The badge plan is missing its recorded decisions.");
-        diagnostic.state = Some("No files were changed.".into());
+        let mut diagnostic = Diagnostic::new(Text::prose(
+            "The badge plan is missing its recorded decisions.",
+        ));
+        diagnostic.state = Some(Text::prose("No files were changed."));
         return Err(DetachedFailure::before(diagnostic, Some(session)));
     };
     let context = RetainedContext {
@@ -394,17 +442,17 @@ fn run_collected_using<'inv, W: Write>(
     ) {
         Ok(receipt) => receipt,
         Err(mut failure) => {
-            let mut diagnostic = Diagnostic::new(match failure.cause() {
+            let mut diagnostic = Diagnostic::new(Text::prose(match failure.cause() {
                 execution::PrecreationCause::Cancelled => "Layer initialisation cancelled.",
                 _ => "Could not disclose support badge setup before layer creation.",
-            });
+            }));
             if let execution::PrecreationCause::Disclosure(source) = failure.cause() {
-                diagnostic.details.push(format!(
-                    "Cause: {}",
-                    hydragen::diagnostic_text::display(source)
-                ));
+                diagnostic.details.field(
+                    "Cause:",
+                    hydragen::diagnostic_text::display(source).to_string(),
+                );
             }
-            diagnostic.state = Some("No files were changed.".into());
+            diagnostic.state = Some(Text::prose("No files were changed."));
             return Err(DetachedFailure::before(diagnostic, failure.take_session()));
         }
     };
@@ -457,13 +505,21 @@ fn creation_failure(
     invocation: &InvocationOutput,
 ) -> DetachedFailure {
     if let Some(discovery) = &source.discovery {
-        crate::diagnostics::warn_duplicates(discovery, presentation, invocation);
+        crate::diagnostics::warn_duplicates_in(
+            discovery,
+            Some(&discovery.directory),
+            &discovery.directory,
+            presentation,
+            invocation,
+        );
     }
     // Reuse the maintained typed init creation adapter, including partial-file
     // recovery; do not interpret its English to choose a write state.
     let mut diagnostic = crate::diagnostics::init_creation(&source);
     if source.state == hydragen::InitCreationState::PossiblyPartial {
-        diagnostic.correction = Some("Inspect the reported partial layer manifest and retain any useful content before continuing. Badge writes were not attempted; do not rerun init over that file.".into());
+        diagnostic.correction = Some(Text::prose(
+            "Inspect the reported partial layer manifest and retain any useful content before continuing. Badge writes were not attempted; do not rerun init over that file.",
+        ));
     }
     let mut failure = DetachedFailure::before(diagnostic, session);
     failure.source = Some(Box::new(source));
@@ -471,143 +527,174 @@ fn creation_failure(
 }
 
 fn cancelled_before(session: Option<GuidedSession>) -> DetachedFailure {
-    let mut diagnostic = Diagnostic::new("Layer initialisation cancelled.");
-    diagnostic.state = Some("No files were changed.".into());
+    let mut diagnostic = Diagnostic::new(Text::prose("Layer initialisation cancelled."));
+    diagnostic.state = Some(Text::prose("No files were changed."));
     DetachedFailure::before(diagnostic, session)
 }
 
+#[cfg(test)]
 fn detach_input(failure: input::InputFailure<'_>, session: GuidedSession) -> DetachedFailure {
-    let mut diagnostic = Diagnostic::new(if failure.is_cancellation() {
+    detach_input_in(failure, session, &PathContext::default())
+}
+
+fn detach_input_in(
+    failure: input::InputFailure<'_>,
+    session: GuidedSession,
+    paths: &PathContext,
+) -> DetachedFailure {
+    let mut diagnostic = Diagnostic::new(Text::prose(if failure.is_cancellation() {
         "Layer initialisation cancelled."
     } else {
         "Could not collect layer initialisation input."
-    });
+    }));
     if failure.cleanup_uncertain() {
-        diagnostic
-            .details
-            .push("Helper or terminal cleanup could not be confirmed.".into());
+        diagnostic.details.push(Text::prose(
+            "Helper or terminal cleanup could not be confirmed.",
+        ));
     }
     if let Some(source) = failure.indicator_clear_error() {
-        diagnostic.details.push(format!(
-            "Progress cleanup: {}",
-            hydragen::diagnostic_text::display(source)
-        ));
+        diagnostic.details.field(
+            "Progress cleanup:",
+            hydragen::diagnostic_text::display(source).to_string(),
+        );
     }
     if let Some(source) = failure.terminal_restore_error() {
-        diagnostic.details.push(format!(
-            "Terminal restoration: {}",
-            hydragen::diagnostic_text::display(source)
-        ));
+        diagnostic.details.field(
+            "Terminal restoration:",
+            hydragen::diagnostic_text::display(source).to_string(),
+        );
     }
     if let Some(source) = &failure.author_cleanup {
-        diagnostic.details.push(format!(
-            "Author cleanup: {}",
-            hydragen::diagnostic_text::display(source)
-        ));
+        diagnostic.details.field(
+            "Author cleanup:",
+            hydragen::diagnostic_text::display(source).to_string(),
+        );
     }
     match &failure.cause {
-        input::FailureCause::Native { source, .. } => diagnostic.details.push(format!(
-            "Input: {}",
-            hydragen::diagnostic_text::display(source)
-        )),
+        input::FailureCause::Native { source, .. } => diagnostic.details.field(
+            "Input:",
+            hydragen::diagnostic_text::display(source).to_string(),
+        ),
         input::FailureCause::Interrupt(error) => diagnostic
             .details
-            .push(super::interrupt_failure_text(error)),
-        input::FailureCause::Origin(error) => {
-            diagnostic.details.push(super::origin_failure_text(error))
+            .push(super::interrupt_diagnostic_text(error)),
+        input::FailureCause::Origin(error) => diagnostic
+            .details
+            .push(super::origin_diagnostic_text(error)),
+        input::FailureCause::MetadataValidation(error) => diagnostic.details.field(
+            "Metadata:",
+            hydragen::diagnostic_text::display(error).to_string(),
+        ),
+        input::FailureCause::Preflight(error) => {
+            append_preflight(error, paths, &mut diagnostic.details)
         }
-        input::FailureCause::MetadataValidation(error) => diagnostic.details.push(format!(
-            "Metadata: {}",
-            hydragen::diagnostic_text::display(error)
-        )),
-        input::FailureCause::Preflight(error) => diagnostic.details.push(format!(
-            "Badge preparation: {}",
-            crate::diagnostics::badge_install_preflight(error).body()
-        )),
         input::FailureCause::Start(error) => start_details(error, &mut diagnostic.details),
         input::FailureCause::Wait(error) => {
-            shared_input_details(error.cause(), &mut diagnostic.details)
+            shared_input_details_in(error.cause(), paths, &mut diagnostic.details)
         }
         input::FailureCause::Control(error) => {
-            shared_input_details(error.cause(), &mut diagnostic.details);
+            shared_input_details_in(error.cause(), paths, &mut diagnostic.details);
             if let Some(source) = error.cancellation_input_error() {
-                diagnostic.details.push(format!(
-                    "Cancellation input: {}",
-                    hydragen::diagnostic_text::display(source)
-                ));
+                diagnostic.details.field(
+                    "Cancellation input:",
+                    hydragen::diagnostic_text::display(source).to_string(),
+                );
             }
         }
         input::FailureCause::Inspection(
             crate::badge_install::init_plan::InspectionFailure::Origin(error),
-        ) => diagnostic.details.push(super::origin_failure_text(error)),
+        ) => diagnostic
+            .details
+            .push(super::origin_diagnostic_text(error)),
         input::FailureCause::Inspection(
             crate::badge_install::init_plan::InspectionFailure::Preflight(error),
-        ) => diagnostic.details.push(format!(
-            "Badge inspection: {}",
-            crate::diagnostics::badge_install_preflight(error).body()
+        ) => append_preflight(error, paths, &mut diagnostic.details),
+        input::FailureCause::FrozenRootMismatch => diagnostic.details.push(Text::prose(
+            "The prepared directory did not match the retained origin inspection.",
         )),
-        input::FailureCause::FrozenRootMismatch => diagnostic
-            .details
-            .push("The prepared directory did not match the retained origin inspection.".into()),
-        input::FailureCause::UnexpectedPreparationStop => diagnostic.details.push(
-            "Repository metadata preparation stopped without a user-cancellation observation."
-                .into(),
-        ),
-        input::FailureCause::InvalidTransition => diagnostic
-            .details
-            .push("Badge preparation returned an unexpected decision transition.".into()),
+        input::FailureCause::UnexpectedPreparationStop => diagnostic.details.push(Text::prose(
+            "Repository metadata preparation stopped without a user-cancellation observation.",
+        )),
+        input::FailureCause::InvalidTransition => diagnostic.details.push(Text::prose(
+            "Badge preparation returned an unexpected decision transition.",
+        )),
         _ => (),
     }
-    diagnostic.state = Some("No files were changed.".into());
+    diagnostic.state = Some(Text::prose("No files were changed."));
     let mut detached = DetachedFailure::before(diagnostic, Some(session));
     detached.input_cause = Some(failure.cause);
     detached
 }
 
-fn start_details(error: &crate::badge_preparation::StartFailure, details: &mut Vec<String>) {
+fn start_details(error: &crate::badge_preparation::StartFailure, details: &mut Supporting) {
     match error {
         crate::badge_preparation::StartFailure::Interrupt(error) => {
-            details.push(super::interrupt_failure_text(error))
+            details.push(super::interrupt_diagnostic_text(error))
         }
-        crate::badge_preparation::StartFailure::Worker(source) => details.push(format!(
-            "Could not start repository metadata preparation: {}",
-            hydragen::diagnostic_text::display(source),
-        )),
+        crate::badge_preparation::StartFailure::Worker(source) => {
+            details.push(Text::prose(
+                "Could not start repository metadata preparation.",
+            ));
+            details.field(
+                "Cause:",
+                hydragen::diagnostic_text::display(source).to_string(),
+            );
+        }
     }
 }
 
+#[cfg(test)]
 fn shared_input_details(
     cause: &crate::interaction::badge_install_flow::InputCause,
-    details: &mut Vec<String>,
+    details: &mut Supporting,
+) {
+    shared_input_details_in(cause, &PathContext::default(), details)
+}
+
+fn shared_input_details_in(
+    cause: &crate::interaction::badge_install_flow::InputCause,
+    paths: &PathContext,
+    details: &mut Supporting,
 ) {
     use crate::interaction::badge_install_flow::InputCause;
     match cause {
         InputCause::Cancelled(_) => (),
-        InputCause::Declined(_) => {
-            details.push("The required badge preparation choice was declined.".into())
-        }
-        InputCause::InteractionRequired(_) => {
-            details.push("Badge preparation requires an explicit terminal choice.".into())
-        }
-        InputCause::Interrupt(error) => details.push(super::interrupt_failure_text(error)),
-        InputCause::Origin(error) => details.push(super::origin_failure_text(error)),
+        InputCause::Declined(_) => details.push(Text::prose(
+            "The required badge preparation choice was declined.",
+        )),
+        InputCause::InteractionRequired(_) => details.push(Text::prose(
+            "Badge preparation requires an explicit terminal choice.",
+        )),
+        InputCause::Interrupt(error) => details.push(super::interrupt_diagnostic_text(error)),
+        InputCause::Origin(error) => details.push(super::origin_diagnostic_text(error)),
         InputCause::Start(error) => start_details(error, details),
-        InputCause::Preflight(error) => details.push(format!(
-            "Badge preparation: {}",
-            crate::diagnostics::badge_install_preflight(error).body()
+        InputCause::Preflight(error) => append_preflight(error, paths, details),
+        InputCause::Terminal { source, .. } => details.field(
+            "Terminal input or output:",
+            hydragen::diagnostic_text::display(source).to_string(),
+        ),
+        InputCause::CleanupUncertain => details.push(Text::prose(
+            "Repository helper cleanup could not be confirmed.",
         )),
-        InputCause::Terminal { source, .. } => details.push(format!(
-            "Terminal input or output: {}",
-            hydragen::diagnostic_text::display(source)
+        InputCause::UnexpectedPreparationStop => details.push(Text::prose(
+            "Repository metadata preparation stopped without a usable owned result.",
         )),
-        InputCause::CleanupUncertain => {
-            details.push("Repository helper cleanup could not be confirmed.".into())
-        }
-        InputCause::UnexpectedPreparationStop => details
-            .push("Repository metadata preparation stopped without a usable owned result.".into()),
-        InputCause::InvalidTransition => {
-            details.push("Badge preparation returned an unexpected decision transition.".into())
-        }
+        InputCause::InvalidTransition => details.push(Text::prose(
+            "Badge preparation returned an unexpected decision transition.",
+        )),
+    }
+}
+
+fn append_preflight(
+    error: &crate::badge_install::PreflightError,
+    paths: &PathContext,
+    details: &mut Supporting,
+) {
+    let model = crate::diagnostics::badge_install_preflight_in(error, paths);
+    details.push(model.summary);
+    details.extend(model.details);
+    if let Some(correction) = model.correction {
+        details.field("Recovery:", correction);
     }
 }
 
@@ -696,7 +783,7 @@ fn complete_local_using<W: Write>(
 
 fn after_local(failure: super::Failure, created: &CreatedLayerManifest) -> DetachedFailure {
     let mut diagnostic = failure.diagnostic();
-    diagnostic.correction = Some("Keep the created layer manifest and inspect retained local files and reported remote state before continuing with hydragen repo install badge. Do not rerun init. Manual README edits were not undone.".into());
+    diagnostic.correction = Some(Text::prose("Keep the created layer manifest and inspect retained local files and reported remote state before continuing with ").then_literal("hydragen repo install badge").then_prose(". Do not rerun init. Manual README edits were not undone."));
     let ledger = Some(failure.local().installed().ledger.clone());
     let reported_cancellation = failure.is_reported_cancellation();
     // The owned parent Failure retains its session and all semantic remote facts.
@@ -728,19 +815,23 @@ fn finish_layer_manifest_only(
 ) -> Result<(), DetachedFailure> {
     let result = choice::finish(
         &session,
-        &presentation.diagnostic(Severity::Success, &layer_manifest_message(created)),
+        &presentation.diagnostic_parts(Severity::Success, &[layer_manifest_message(created)], ""),
     );
     result.map_err(|source| {
-        let mut diagnostic = Diagnostic::new("Could not report the layer initialisation result.");
-        diagnostic.details.push(format!(
-            "Cause: {}",
-            hydragen::diagnostic_text::display(&source)
+        let mut diagnostic = Diagnostic::new(Text::prose(
+            "Could not report the layer initialisation result.",
         ));
-        diagnostic.state = Some(format!(
-            "Layer manifest already created: {}",
-            hydragen::diagnostic_text::display(created.path.display())
+        diagnostic.details.field(
+            "Cause:",
+            hydragen::diagnostic_text::display(&source).to_string(),
+        );
+        diagnostic.details.field(
+            "Layer manifest already created:",
+            PathContext::selected(&created.path).path(&created.path, PathRole::FileSystem),
+        );
+        diagnostic.correction = Some(Text::prose(
+            "Keep the created layer manifest; do not rerun init.",
         ));
-        diagnostic.correction = Some("Keep the created layer manifest; do not rerun init.".into());
         let mut failure = DetachedFailure::before(diagnostic, Some(session));
         failure.created = Some(created.path.clone());
         failure.source = Some(Box::new(source));
@@ -773,12 +864,15 @@ fn finish_local_using(
     presentation: Presentation,
     deliver: impl FnOnce(&GuidedSession, &str) -> io::Result<()>,
 ) -> Result<(), DetachedFailure> {
-    let message = init_completion(&local, remote, created);
+    let (headline, supporting) = init_completion(&local, remote, created);
+    let supporting = supporting
+        .iter()
+        .map(|line| format!("  {line}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let message = presentation.diagnostic_parts(Severity::Success, &[headline], &supporting);
     let result = match local.ready.session_mut() {
-        Some(session) => deliver(
-            session,
-            &presentation.diagnostic(Severity::Success, &message),
-        ),
+        Some(session) => deliver(session, &message),
         None => Err(io::Error::other("guided init lost its retained session")),
     };
     result.map_err(|source| {
@@ -801,8 +895,9 @@ fn init_completion(
     local: &LocalCommand,
     remote: RemoteCompletion,
     created: &CreatedLayerManifest,
-) -> String {
-    let mut lines = vec![layer_manifest_message(created)];
+) -> (String, Vec<String>) {
+    let headline = layer_manifest_message(created);
+    let mut lines = Vec::new();
     match local
         .remote_readme
         .as_ref()
@@ -830,7 +925,7 @@ fn init_completion(
         RemoteCompletion::ReusedExecutionUnverified => lines.push("The required check was already configured on GitHub. Workflow execution remains unverified.".into()),
         _ => unreachable!("failed remote outcomes cannot complete init successfully"),
     }
-    lines.join("\n")
+    (headline, lines)
 }
 
 #[cfg(test)]
@@ -1007,11 +1102,10 @@ mod tests {
             if !error.is_reported_cancellation() {
                 let mut stderr = io::stderr().lock();
                 invocation.begin(&mut stderr).unwrap();
-                writeln!(
+                write!(
                     stderr,
                     "{}",
-                    presentation
-                        .diagnostic(Severity::Error, &crate::diagnostics::error_message(&error),)
+                    crate::diagnostics::render_error(&error, presentation)
                 )
                 .unwrap();
                 stderr.flush().unwrap();
@@ -1902,7 +1996,7 @@ mod tests {
         };
         let expected = crate::diagnostics::badge_install_preflight(&error()).body();
         assert!(!expected.contains('\x1b'));
-        for (label, cause) in [
+        for (_label, cause) in [
             ("Badge preparation", input::FailureCause::Preflight(error())),
             (
                 "Badge inspection",
@@ -1919,10 +2013,11 @@ mod tests {
                 },
                 GuidedSession::install(plain()),
             );
-            assert_eq!(
-                detached.diagnostic.details,
-                [format!("{label}: {expected}")]
-            );
+            let nested = crate::diagnostics::badge_install_preflight(&error());
+            let mut expected_details = Supporting::default();
+            expected_details.push(nested.summary);
+            expected_details.extend(nested.details);
+            assert_eq!(detached.diagnostic.details, expected_details);
             assert!(
                 detached.input_cause.is_some(),
                 "retain the actual typed input failure"
@@ -1930,9 +2025,13 @@ mod tests {
             assert!(!detached.diagnostic.body().contains('\x1b'));
             assert!(!detached.diagnostic.body().contains("PreflightRefusal"));
         }
-        let mut details = Vec::new();
+        let mut details = Supporting::default();
         shared_input_details(&InputCause::Preflight(error()), &mut details);
-        assert_eq!(details, [format!("Badge preparation: {expected}")]);
+        let nested = crate::diagnostics::badge_install_preflight(&error());
+        let mut expected_details = Supporting::default();
+        expected_details.push(nested.summary);
+        expected_details.extend(nested.details);
+        assert_eq!(details, expected_details);
     }
 
     #[test]

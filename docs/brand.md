@@ -92,8 +92,8 @@ Use **Hydragen** for the product name in headings, branding, and prose, and
 `hydragen` for the executable in commands such as `hydragen init`.
 
 The CLI does not display logos or product/version banners. Guided sessions use
-a concise operation sentence, such as `Add layer-a to layer-b`; ordinary one-shot
-commands report their result without an extra introduction. Explicit help and
+a concise operation sentence, such as `Add ../layer-a (layer-a) to layer-b`.
+Ordinary one-shot commands report their result without an extra introduction. Explicit help and
 version remain available. The artwork linked above remains the product's visual identity,
 not a required terminal decoration.
 

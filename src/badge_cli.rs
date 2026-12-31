@@ -20,10 +20,12 @@ pub enum Error {
         reason: badge_root::Error,
     },
     Service {
+        confirmed_root: PathBuf,
         layer_manifest_discovery: Option<hydragen::LayerManifestDiscovery>,
         source: service::Error,
     },
     Completion {
+        confirmed_root: PathBuf,
         updated: bool,
         path: PathBuf,
         source: io::Error,
@@ -53,6 +55,18 @@ impl std::error::Error for Error {
         match self {
             Self::CurrentDirectory(e) | Self::Completion { source: e, .. } => Some(e),
             Self::Service { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
+impl Error {
+    /// Retained only after the command's root confirmation succeeded.
+    pub(crate) fn diagnostic_root(&self) -> Option<&Path> {
+        match self {
+            Self::Service { confirmed_root, .. } | Self::Completion { confirmed_root, .. } => {
+                Some(confirmed_root)
+            }
             _ => None,
         }
     }
@@ -92,9 +106,16 @@ fn run_confirmed(
         outcome.layer_manifest_discovery.as_ref(),
         outcome.result.as_ref().err(),
     ) {
-        diagnostics::warn_duplicates(discovery, presentation, invocation);
+        diagnostics::warn_duplicates_in(
+            discovery,
+            Some(directory),
+            directory,
+            presentation,
+            invocation,
+        );
     }
     let result = outcome.result.map_err(|source| Error::Service {
+        confirmed_root: directory.to_owned(),
         layer_manifest_discovery: outcome.layer_manifest_discovery,
         source,
     })?;
@@ -108,6 +129,7 @@ fn run_confirmed(
         .and_then(|()| writeln!(output, "{message}"))
         .and_then(|()| output.flush())
         .map_err(|source| Error::Completion {
+            confirmed_root: directory.to_owned(),
             updated,
             path: checked.readme_path,
             source,
@@ -161,13 +183,14 @@ fn completion(
     } else {
         format!("Support badge for {layer} matches the layer declaration.")
     };
-    presentation.diagnostic(
+    presentation.diagnostic_parts(
         if updated {
             Severity::Success
         } else {
             Severity::Info
         },
-        &text,
+        &[text],
+        "",
     )
 }
 
@@ -200,6 +223,121 @@ mod tests {
         );
         std::fs::write(root.path().join("README.md"), &readme).unwrap();
         (root, readme)
+    }
+
+    #[test]
+    fn actual_dispatch_keeps_confirmed_root_for_refresh_and_check_service_failures() {
+        for refresh in [false, true] {
+            let (root, _) = fixture("=9.0.0", "=8.0.0");
+            std::fs::write(root.path().join("README.md"), "# Example\n\nNo badge.\n").unwrap();
+            let mut output = Vec::new();
+            let error = run_confirmed(
+                root.path(),
+                refresh,
+                plain(),
+                &InvocationOutput::new(false),
+                &mut output,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(
+                    &error,
+                    Error::Service {
+                        source: service::Error::MissingBadge { .. },
+                        ..
+                    }
+                ),
+                "{error:?}"
+            );
+            assert_eq!(error.diagnostic_root(), Some(root.path()));
+            assert!(output.is_empty());
+            let unwrapped = diagnostics::render_error(&error, plain());
+            assert!(
+                unwrapped.contains("Layer manifest: layer.yaml"),
+                "{unwrapped}"
+            );
+            assert!(unwrapped.contains("README: README.md"), "{unwrapped}");
+            assert!(
+                !unwrapped.contains(&root.path().display().to_string()),
+                "{unwrapped}"
+            );
+            let styled = diagnostics::render_error(
+                &error,
+                Presentation {
+                    decorated: true,
+                    basic: false,
+                },
+            );
+            assert!(styled.contains("\x1b["), "{styled}");
+            assert!(console::strip_ansi_codes(&styled).contains("README: README.md"));
+            let wrapped = diagnostics::in_layer(Box::new(error), root.path(), root.path());
+            assert_eq!(
+                diagnostics::render_error(wrapped.as_ref(), plain()),
+                unwrapped
+            );
+        }
+    }
+
+    #[test]
+    fn actual_dispatch_preserves_raw_association_references_and_preroot_paths() {
+        let (root, _) = fixture("=9.0.0", "=8.0.0");
+        let reference = "./raw stored ref/../source";
+        let orphan = "../unmatched raw/group";
+        std::fs::write(
+            root.path().join("layer.yaml"),
+            format!("name: example\nhydragen: '=9.0.0'\ndependencies: ['{reference}']\nanswers:\n  '{orphan}': {{}}\n"),
+        ).unwrap();
+        for refresh in [false, true] {
+            let error = run_confirmed(
+                root.path(),
+                refresh,
+                plain(),
+                &InvocationOutput::new(false),
+                &mut Vec::new(),
+            )
+            .unwrap_err();
+            let rendered = diagnostics::render_error(&error, plain());
+            assert!(rendered.contains("layer.yaml"), "{rendered}");
+            assert!(rendered.contains(orphan), "{rendered}");
+            assert!(rendered.contains(reference), "{rendered}");
+            assert!(
+                !rendered.contains(&root.path().display().to_string()),
+                "{rendered}"
+            );
+            if let Error::Service {
+                source:
+                    service::Error::LayerManifest(hydragen::LayerManifestError::Metadata {
+                        source:
+                            hydragen::MetadataError::Schema(
+                                hydragen::layer_manifest::schema::Error::Association(_),
+                            ),
+                        ..
+                    }),
+                ..
+            } = &error
+            {
+                // The retained manifest bytes, including the path spelling,
+                // remain unchanged; diagnostics do not normalise references.
+                assert!(
+                    std::fs::read_to_string(root.path().join("layer.yaml"))
+                        .unwrap()
+                        .contains(reference)
+                );
+            } else {
+                panic!("expected the original typed association cause: {error:?}");
+            }
+        }
+        let error = Error::Root {
+            directory: PathBuf::from("/unconfirmed/raw/../directory"),
+            reason: badge_root::Error::NotRoot,
+        };
+        assert!(error.diagnostic_root().is_none());
+        let rendered = diagnostics::render_error(&error, plain());
+        assert!(
+            rendered.contains("Directory: /unconfirmed/raw/../directory"),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("Paths are relative"), "{rendered}");
     }
     #[test]
     fn stale_check_is_read_only_refresh_changes_only_message_and_repeat_is_info() {

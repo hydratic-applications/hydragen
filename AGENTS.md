@@ -158,36 +158,65 @@ overwhelming.
 
 ### Compatibility review
 
-Follow [the versioning policy](docs/versioning.md) for every implementation
-increment. Identify affected public contracts, the old and new consumer experience,
-impact, and concrete test/evidence references, including uncertainty. Relevant
-OpenSpec designs must include a `Compatibility Impact` section. Changes to
-implementation, maintained schemas, compatibility/check machinery, or support
-policy require a new schema-valid record under `changes/versioning/`; evidence
-references are data, not commands to execute. Pure documentation changes need no
-executable assessment unless they alter support policy.
+Follow [the versioning policy](docs/versioning.md). Before final 1.0.0, breaking
+changes are allowed without preserving or migrating historical formats and
+behaviour. Do not add per-increment compatibility assessments, require version
+bumps, or stop for approval solely because a development contract changes.
+Current correctness, data preservation within an operation, filesystem safety,
+and runtime layer-version checks still need tests.
 
-Pre-1.0 development has no historical preservation or migration obligation.
-Current correctness and safety still need tests. From final 1.0.0, patch/minor
-releases preserve supported contracts and breaking changes require a deliberate,
-reviewed major. Build and test stable safeguards during development; activation
-at 1.0 is automatic, not a future manual task.
+The top-level `changes/` directory and its versioning ledger are retired. Do not
+reintroduce that directory, assessment records, or historical-release evaluator
+machinery when implementing work or merging an older branch. Remove obsolete
+assessment files brought in by those branches. `openspec/changes/` is separate:
+keep using it for proposals and design decisions. Historical OpenSpec references
+describe the earlier implementation, not a requirement to restore it.
 
-If impact is uncertain or a protected expectation fails, surface the conflict
-and stop for a decision. Do not unilaterally bump a major, weaken expectations,
-delete historical cases, or narrow compatibility declarations to hide a
-regression. Historical test corrections require explicit reviewed evidence and a
-baseline correction decision. Stable expectations come from independently
-supplied immutable committed bytes, not candidate edits or dirty baseline files;
-same-major baselines retain accumulated cases and their expectations.
-
-The evaluator and ordinary CI checks are not a publishing barrier. Future release
-automation must integrate required checks, trusted baseline context, exact
-source/tag/artifact identity, and a restricted publishing path that refuses missing
-or failed evidence. Keep that release-workflow obligation pending until the
-publishing integration itself is implemented and reviewed.
+From final 1.0.0, patch/minor releases must preserve supported public contracts;
+deliberate breaking changes require a reviewed major. Establish appropriate
+compatibility tests and release safeguards before publishing final 1.0.0.
+The stable-release workflow remains pending, not implemented by current CI.
 
 ## Schemas and implementation assets
+
+### Operation-specific validation policy
+
+Follow the foundations' distinction between checking validity and requiring it
+for an operation. In new or revised command designs, identify the facts that must
+be valid to execute safely. Configuration issues outside those prerequisites
+do not automatically refuse the operation or produce warnings. Warn only about
+actual limitations or consequences relevant to the requested work, not unrelated
+pre-existing defects or incompleteness of an unrequested configuration audit.
+Issues that prevent safe interpretation, selection, preservation or execution
+remain blocking errors. Successful work must not certify unrelated configuration.
+
+Keep the maintained schema and shared validators authoritative; this policy
+changes the consequence of a finding, not its validity or the schema's acceptance
+rules. Do not silently skip required checks, normalize invalid values, migrate
+ambiguous answer groups, discard unrelated data, or bypass
+parse/resource/filesystem safety.
+When continuing with issues, preserve unrelated decoded values and distinguish
+existing findings from problems introduced by the planned change. Do not require
+a wholly valid final document merely as a proxy for proving a targeted safe edit.
+
+Relevant warnings should identify useful layer manifest/member locations without
+repeating the same path or completed-state paragraph. Once a dedicated checking
+command exists, point to its implemented command path for a complete report;
+until then, do not advertise a nonexistent command or settle its
+name here. Keep schema machinery/setup failures distinct from content findings.
+
+Remove has a bounded operation-specific contract described below and in the
+[removal prerequisite design](openspec/changes/validate-removal-prerequisites/design.md),
+with the implemented reporting/inspection refinement in
+[focus-operation-diagnostics](openspec/changes/focus-operation-diagnostics/design.md).
+Earlier prerequisite verification describes its own implementation snapshot,
+not evidence for the revised reporting behaviour.
+It is not a general tolerant-loading mode. Generic strict loading, identity,
+validation and encoding, plus add and init, retain their existing full-validity
+gates. Further operations need their own reviewed prerequisites, preservation
+proof and warning/error policy; do not use this direction as an unchecked bypass.
+
+### Maintained schema and assets
 
 Source code, tests, and build scripts must never load or embed files from
 `openspec/`. Required implementation assets, including schemas and test fixtures,
@@ -196,7 +225,9 @@ to OpenSpec specifications and planning decisions.
 
 Use `schemas/layer-manifest.schema.json` to determine layer manifest content validity
 for every parsed format (YAML/YML, TOML, JSON, and JSONC), flags, guided answers,
-directory-name defaults, and complete candidates before writing. Field validation
+directory-name defaults, and complete candidates before writing. For remove,
+schema findings inform the bounded prerequisite/proof policy below rather than
+requiring whole-document validity; all other strict contracts remain. Field validation
 must use definitions from that same schema, not duplicate constraints in ad hoc
 predicates or separate field schemas. This includes layer names, dependency
 references, and strict exact SemVer versions: do not add a second acceptance
@@ -269,8 +300,43 @@ schema machinery. Keep supported-dialect/reference and resource-limit refusals
 explicit rather than silently weakening validation or suppressing failures for
 optional questions.
 
-Apply the shared lowercase name policy to every loader, init flag, guided answer,
-and completed directory-derived candidate. Never trim, lowercase, or sanitise
+Derive answer keys through the shared schema-backed reference API: exact stored
+paths for local dependencies, classified versionless names including scopes for
+published dependencies. Keep keys separate from declared display names and
+resolved directory identity. Strict complete-document loading/validation and final
+candidates must run shared offline association checks, separate from structural
+schema and source-question validation: reject duplicate declaration-derived keys
+even without answers, and require every saved group, including empty groups, to
+match one direct declaration. Do not read sources to establish this association.
+Remove uses the same association facts with multiplicity retained to prove cleanup
+or preserve uncertain data; it does not require every association to be valid.
+Strict add and complete validation forbid saved orphan prerecording; remove's
+preserved legacy data and intentional retention do not make those values valid.
+Associated extra saved question IDs remain preserved unless their whole group is
+proven safe to delete during removal. Standalone
+answer maps use the same structural definitions without claiming declaration context.
+
+Use the same effective keys for saved, inline, file, prompted, and final-plan
+answers. Alias re-add uses the original retained reference's key; repeated new
+aliases use the first retained reference. Supplied groups must match explicitly
+requested effective keys, not alternative path spellings or unrequested
+declarations. Keep human-facing prompt names distinct from keys. Never assign
+association meaning to arbitrary nested answer data.
+
+This is a breaking format change: require manual outer-key conversion in saved
+and supplied maps, preserving nested IDs/values. Do not auto-migrate, fall back
+to local names, merge old/new groups, or discard orphan values. A legacy local
+name that matches a published declaration associates with that published
+dependency; do not promise detection of its earlier intent. A manual path change
+requires moving the group. Versionless published keys do not promise answer
+compatibility, published add/upgrade support, or rendering. See the
+[answer-key reference and migration guidance](docs/layer-questions.md#answer-keys-and-declaration-association).
+
+Apply the shared lowercase name policy to every strict loader, init flag, guided
+answer, completed directory-derived candidate and removal name projection.
+An invalid destination name is not a removal selection prerequisite or by itself
+a warning.
+Never trim, lowercase, or sanitise
 explicit names or names loaded from layer manifests. Directory names and path
 text are not layer names. Only omitted init names use the conservative suggestion
 transformation below; a supplied `--name` bypasses it and is validated unchanged.
@@ -313,13 +379,15 @@ Preserve tests demonstrating that input acceptance and leave archived artifacts
 unchanged.
 
 Hydragen owns the presentation of the complete destination layer manifest.
-Successful init/add output uses one native, readable canonical format with LF
+Successful init/add/remove output uses one native, readable canonical format with LF
 line endings and a final newline. Normalize hand-edited layout, comments,
 quoting and physical field order; do not retain a source-preserving edit engine
-or old compact-output branch. Preserve every decoded configuration value,
-including extra fields, existing answers, author representation and literal
+or old compact-output branch. Preserve every decoded configuration value outside
+explicitly planned semantic changes, including extra fields, unrelated answers,
+author representation and literal
 schema data/alias keys. Formatting is not schema normalization or answer
-replacement. JSONC canonical output may use the pretty JSON subset and discard
+replacement; remove's planned declaration and whole-group deletions are separate
+semantic changes. JSONC canonical output may use the pretty JSON subset and discard
 comments. Existing comments are accepted as input, not a reason to refuse an
 otherwise representable update.
 
@@ -350,8 +418,10 @@ diagnostic text.
 ### General CLI review
 
 Follow the [DX value](FOUNDATIONS.md#guiding-values): beauty, enjoyment,
-functionality, and ease of use are equally important CLI design goals. Review
-help, prompts, results, and errors together, including plain output. Consider
+functionality, and ease of use are equally important CLI design goals. Use the
+[CLI writing guide](docs/cli-writing.md) for direct, natural application-authored
+help, prompts, validation feedback, progress, results, warnings, errors, and tips.
+Review these outputs together, including plain output. Consider
 whether help is easy to scan, choices and defaults are clear, feedback is
 consistent, and errors explain what happened and how to proceed. Assess visual
 appeal and enjoyment explicitly; functional correctness alone does not complete
@@ -359,11 +429,12 @@ the review. No particular visual style or extra decoration is required. Preserve
 the interaction and safety rules below and the foundations' performance value;
 surface tradeoffs rather than silently demoting a goal.
 
-When adding or revising command or option help, write for a developer who is
-consulting it because they are unsure what to run. Lead each concise command
-summary with a familiar action verb, name what it acts on, and make its destination
-clear where that matters. Explain the user's task before internal checks or
-excluded work.
+When adding or revising command or option help, follow the
+[help authoring reference](docs/cli-help.md). Write for a developer who is unsure
+what to run: lead with a familiar action verb, name what it acts on, and make its
+destination clear where that matters. Explain the task before internal checks or
+excluded work. Keep essential invocation rules and meaningful consequences local;
+verify focused maintained references cover durable detail removed from help.
 Use "command" in user-facing help and application-owned diagnostics, consistent
 with the Commands heading. Reserve framework terms such as "subcommand" for
 internal APIs where needed; do not rewrite opaque diagnostic details to enforce
@@ -372,19 +443,23 @@ Use established Hydragen terms, but explain unfamiliar concepts locally when
 needed to use the command; do not require prior design discussions or a glossary
 lookup to understand its basic purpose.
 
-Use focused supporting guidance to explain what changes, required inputs, and
-important boundaries. Keep relevant examples, limitations, and safety information
-where they help the reader act correctly; do not remove them for brevity or pack
-them all into the summary. Describe implemented behaviour, not future goals.
-Avoid circular definitions, repeated caveats, and detail unrelated to the task.
-Review the command list and command-specific help together, including plain
-output: can a first-time reader choose the right command, identify its object
-and destination, and understand the result? Check whether wording misleadingly
-suggests repeatable creation, requires multiple items, or requires an argument
-that is actually optional. Make relevant distinctions clear without turning a
-summary into exhaustive usage instructions. Passing wording or layout assertions
-does not replace this review. Prefer clear, sufficient wording over an arbitrary
-word count or a mandatory list of things every command does not do.
+Use shared typed help composition in `src/help.rs`, not per-command spacing or
+parsing of finished English. Group related sentences into semantic paragraphs;
+use typed bullet lists for comparable rules or choices, with hanging indentation.
+Keep examples' argument boundaries, quoting, and continuations intact. Follow the
+reference's paragraph/list/example spacing while leaving native clap usage and
+argument/option layout authoritative. Describe implemented behaviour, not future
+goals; do not turn a summary into an exhaustive reference or repeat generic caveats.
+
+Review affected command pages alongside the root overview in both `-h` and
+`--help`, plain/styled output, and 40-, 80-, and 100-column layouts. Can a
+first-time reader choose the command, find inputs and defaults, and understand its
+destination and effects without source inspection? Check for misleading claims
+about repeatability, item counts, or optional arguments. Review complete output
+for natural wording and reading effort; passing copy/layout assertions does not
+prove readability. Record actual terminal observations and unavailable conditions.
+Do not impose identical headings, arbitrary word counts, or irrelevant exclusions
+on every command.
 
 For options and positional inputs, explain what they change or supply and what
 value the developer should pass. Make scope clear, including whether help is
@@ -416,10 +491,11 @@ and interactive feedback. Not every command needs prompts or decorative output.
 Choose guided interaction and status styling separately. No command displays
 a logo or product/version banner. Introduce guided work once with a concise
 operation sentence through native cliclack logging: init uses `Initialise a layer`;
-add uses `Add <requested names> to <destination name>` from the verified,
-deduplicated plan, in request order, not paths or unrequested dependencies.
-Batch names follow the shared inline-list grammar. This describes intent, not
-completed work.
+add uses `Add <requested dependency labels> to <destination name>` from the
+verified, deduplicated plan, in request order, never unrequested dependencies.
+Use the retained reference first, with the local declared name in parentheses,
+through the shared add/remove label composer. Batch labels follow the shared
+inline-list grammar. This describes intent, not completed work.
 One-shot actions use compact feedback without an extra introduction; preserve
 explicit help/version. Keep terminal presentation outside
 the layer manifest and filesystem logic, and use supported cliclack theme hooks
@@ -618,7 +694,7 @@ records the source, shorthand, representation, and privacy decisions.
 
 Keep Author, email, and URL candidates and actions aligned without added icons.
 Every visible candidate shows the same dimmed parenthesised source-family summary, such as
-`(Git, GitHub, local account)`, whether focused or not. Focus changes only the
+`(Git, GitHub, and local account)`, whether focused or not. Focus changes only the
 radio indicator and name styling: never swap descriptions, add a category suffix,
 or alter row text, spacing or wrapping. Basic and colour-disabled terminals retain
 the same source text. Do not guess an entity type from a name.
@@ -700,13 +776,79 @@ and a failure count, without redundant numbering. Prefer original reference
 spelling with base context when needed, retaining actionable file, field, conflict
 and staging/cleanup paths. For a missing current layer, retain the directory/parent
 search, recovery and accurate no-change result without the invocation path.
+In an established layer context, default diagnostic filesystem paths to that
+layer's root-relative spelling, not an absolute path or a nested invocation base.
+Share typed base/path-role facts across commands; distinguish displayed filesystem
+paths from unchanged stored/supplied references, answer keys and metadata.
+Use native path-component/known-identity relationships, never string-prefix
+shortening, extra canonicalization or English/ANSI parsing. Keep a meaningful
+base for outside paths and absolute paths where native volumes, ambiguity or
+real-path recovery require them. Do not force every path relative.
+Report primary completion before relevant post-write warnings across commands.
+Keep selection warnings before dependent failures, established streams/exits,
+best-effort diagnostics and invocation spacing. A returned completion write/flush
+failure retains fatal already-created/updated state and suppresses queued routine
+post-write warnings; ordering does not guarantee cross-stream receipt.
 Review families together in captured and bounded actual-terminal output; shared
 layout and passing snapshots alone do not establish clear, useful wording.
+
+For one known failure, keep the failed action and concise reason together in the
+logical severity headline; keep supporting paths, fields and opaque details
+neutral. Use typed facts and authored clauses, not punctuation removal, case
+changes or English parsing of a child message. Independent batch causes retain
+ordered source groups. Tips give concrete next actions in plain language, naming
+the actual file/field where useful. For unknown removal, say the requested layer
+is not a dependency and suggest checking the name or copying its entry from
+`dependencies` in the actual selected layer manifest filename. Do not replace
+that action with unexplained “exact stored dependency reference” jargon or
+unrelated single-failure batch/path rules. Preserve independently useful recovery
+and security facts when simplifying current tips.
+
+The implemented `clarify-and-wrap-diagnostics` design extends compact prose
+rendering; see its verification record for executed coverage and limitations.
+Keep a small explicit authored-prose/literal boundary: existing String/field
+values default to opaque preservation, with explicit migration at mixed authored
+sites. Literal paths, commands, identifiers and escaped values, including internal
+spaces, must not be split or rewritten. Escape raw leaves once, not assembled
+bodies or already-escaped values. Do not infer atoms from quotes, English or ANSI,
+or blanket-wrap finished bodies. Adopt authored compact prose across the finite
+current-family inventory, not only tips, with narrow native/opaque dispositions.
+
+Keep `.body()`/plain Display canonical and unwrapped, without terminal I/O.
+Actual rendering takes resolved width, using help's shared 100-cell cap/fallback
+and display-cell measurement independent of ANSI. Account for visible severity
+prefixes, base/group indentation, field/number/source labels and Tip hanging
+continuations under their text. Preserve semantic manual line/paragraph breaks,
+not fixed-column authored sentence breaks. Preserve separate logical headline/body
+roles through final rendering so every headline continuation stays severity-styled;
+do not insert wrapped summary lines into the old first-line-only presentation.
+Long literal/opaque atoms may overflow truthfully. Plain, NO_COLOR, basic and
+CI/redirected output use the same width-resolution/layout rules, with actual
+visible prefix costs and fallback when unavailable. Native usage/examples retain
+their own layout without double wrapping; prompts, provenance, controls and
+result statuses are not redesigned. Test deterministic 40/80/cap/fallback widths,
+wide/combining Unicode, literal spaces/escapes, long atoms, nested labels,
+paragraphs and actual delivery without weakening state/stream/safety assertions.
 
 Use green `✓` success, blue `ℹ` info for neutral outcomes, yellow `▲ Warning:`
 headlines, and red `✕ Error:` headlines where styled. Info has no automatic `Info:`
 prefix and does not imply failure or change an operation's stream or exit status.
-Keep ordinary supporting details and recovery guidance in the normal foreground.
+Keep ordinary supporting details, escaped values and recovery prose in the normal
+foreground. Application-authored context, choice, recovery and source-role labels
+use help's shared bold-cyan palette, including their authored delimiters; keep
+source identities and occurrence/field numbers normal. Compact result section
+labels share that palette with their existing dim counts. Compose explicit
+related rows and separate logical blocks; keep context before the final useful
+Tip and every source-group continuation indented within its group.
+Use static authored labels and typed counts, escaping raw external leaves exactly
+once before composition; already-escaped AnswerKey Display must not be escaped
+again. Do not infer roles from colons, English strings or ANSI. Keep structured
+roles through actual error and warning delivery rather than flattening `.body()`
+before styling. Plain Display and plain summary/value uses remain appropriate.
+Native controls/help/provenance and opaque payload contents retain their narrow
+boundaries; they do not exempt adjacent application labels. Follow the reference's
+construction conventions and maintained family matrix, and extend positive
+role-aware assertions and the bounded production-boundary guard for future fields.
 Trusted usage syntax shares help's neutral hierarchy: bold cyan labels, bold
 command syntax and dim placeholders, using native wrapping and one maintained
 metadata-derived presentation. Display the root overview with `[ARGS]` in help
@@ -856,15 +998,20 @@ only to these controls, not init's existing selections. Review actual init/add
 frames together, including `NO_COLOR`, without redesigning init.
 
 For dynamic question headers, lead with the question title and show quiet
-layer and question-ID context on a separate row underneath as `layer-name · question_id`.
-Use dim regular-weight text for the entire context line, including layer, separator and ID,
-not filled badges or a different palette per layer. If the title is absent or
-identical to the ID, use the ID as the main label and show only the layer beneath it,
-without a separator or duplicate ID.
+dependency and question-ID context on a separate row underneath as
+`retained-reference (local-name) · question_id`, using the shared dependency label.
+Use dim regular-weight text for the entire context line, including dependency,
+separator and ID, not filled badges or a different palette per layer. If the
+title is absent or identical to the ID, use the ID as the main label and show only
+the dependency label beneath it, without a separator or duplicate ID.
 Keep the optional annotation in init's style and avoid em dashes in these labels.
 Use typed context and supported cliclack header/theme hooks, not parsing labels
 or replacing native input/cursor handling. Escape metadata before styling and
 preserve answer payloads. Review active/error/completed and narrow/plain frames.
+Carry retained declaration facts explicitly through question attribution; do not
+reconstruct a reference from an answer key, incoming alias or formatted label.
+Unknown supplied answer keys remain key-attributed diagnostics without a guessed
+dependency. Keep field-specific layer names, keys, and raw source evidence intact.
 
 Do not persist a skip marker, substitute value, or empty answer group solely for
 a skip. Skipped optionals may be offered again when the source is explicitly
@@ -925,7 +1072,7 @@ dependency. Help/version, usage failures, failed validation and cancellation do
 not format or write files. Read-only loading has no formatting side effects;
 only the selected destination is rewritten, not source layers or answer files.
 
-For actual updates, write a hidden sibling staging file, preserve original file
+For actual add/remove updates, write a hidden sibling staging file, preserve original file
 permissions, synchronise and close it, then atomically replace the selected file.
 Do not truncate in place, use a non-atomic copy fallback, or repair permissions
 after replacement. Attempt cleanup on handled failures and report cleanup failures
@@ -943,10 +1090,16 @@ count. Choose from verified outcomes after deduplication, not argument count or
 unrequested declarations. Unchanged canonical all-repeat results use shared blue
 informational styling, including grouped no-ops; actual additions and mixed
 results retain green-check success styling.
-Single-result validated names use consistent bold emphasis in the status colour;
-plain output has no decoration or extra `Info:` label. Multiple or mixed results
-retain the destination headline and separate counted `Added` and `Already present` name
-lists, omitting empty groups and unrequested dependencies. `Already present` means
+Dependency labels use the unchanged retained reference and local declared name
+in parentheses, matching removal. Published references retain their full version
+without parentheses. Apply this to single and grouped outcomes, saved-answer
+results, guided intent and known-question identity. Escape each raw leaf once in
+the shared composer; use verified declarations and no extra display lookups.
+Single-result dependency labels and destination names use consistent bold
+emphasis in the status colour; plain output has no decoration or extra `Info:`
+label. Multiple or mixed results retain the destination headline and separate
+counted `Added` and `Already present` dependency lists, omitting empty groups and
+unrequested dependencies. `Already present` means
 present before invocation; repeated new sources belong only under `Added`.
 Only byte-identical canonical all-repeat success reports no changes needed.
 Formatting-only updates use green success and explicitly report that the layer
@@ -954,7 +1107,8 @@ manifest was formatted, without claiming a new dependency or answer. Keep this
 typed actual outcome separate from semantic dependency/answer counts.
 When references are added, keep the dependency result without an additional
 answer-saving summary, even if answers are saved for an already-present
-dependency. Answer-only updates use `Saved answers for <names> to <destination>.`
+dependency. Answer-only updates use
+`Saved answers for <dependency labels> to <destination>.`
 with only layers receiving new answers, once each in request order, joined with
 the shared inline-list grammar; omit reference outcome lists. Use green success
 and bold names where eligible. Never append a counted `Answers saved` block or
@@ -973,3 +1127,130 @@ selection remain deferred. Future published add must reject a different version
 of an already-declared layer, never overwrite it. Design the separate explicit
 upgrade/version-change workflow later; no command name or placeholder implementation
 is selected. Retrieval, rendering, and broader validation also remain separate work.
+
+### Direct dependency removal
+
+Require `hydragen remove <layer> [<layer> ...]`. Remove is always prompt-free:
+no confirmation, guided frame, introduction or spinner. Accept global
+`--non-interactive` on either side without changing eligible compact styling.
+Do not add `--all`, `--force`, answer-retention flags or an `rm` alias.
+
+Reuse add's enclosing-layer discovery and current-file safety policy, not its
+blanket direct-source verification or strict full-load gate. Obtain a guarded
+decoded observation of the actual selected layer manifest. Require an object
+root and, when present, an array of dependencies. Parse, duplicate-key, scalar,
+UTF-8, decode/edit-resource, schema machinery and filesystem failures remain
+blocking. Missing/empty dependencies make explicit requests unknown. Preserve
+unrelated invalid metadata, questions and answer shapes unchanged,
+not fabricated valid metadata or a blanket refusal.
+The required `hydragen` declaration is an operational prerequisite, not unrelated
+metadata: check current-layer eligibility immediately after decoding, before
+interpreting dependencies or answer associations. Exact selection does not bypass
+this gate. Keep raw observation content-only and use the shared compatibility
+check rather than introducing another acceptance policy.
+
+Compare each unchanged argument with exact stored string entries first. Select
+all occurrences of an identical raw string, including an invalid reference
+string, as one effective group. Do not trim, lowercase, expand home/environment
+syntax, normalise paths or match filesystem aliases. Mixed-array survivors remain
+unchanged, not filtered out of later proofs. All-exact selection and cleanup must
+not depend on reading dependency directories or source layer manifests;
+unavailable sources or colliding declared names cannot block this route.
+After successful plan preparation, optional completion metadata may inspect only
+selected valid local sources through the existing guarded name projection.
+Reuse names already established for selection, keep display metadata separate
+from selection/ownership, and discard display-only observations and failures
+without warnings. Never inspect unselected sources solely for display.
+
+Only arguments without exact matches need declared-name lookup. Classify
+published names offline, and establish every direct local identity through shared
+guarded read-only decoding and a schema-valid name projection from an object root,
+resolving stored paths from the selected layer manifest's directory. Required
+source-name projection also needs that source's compatibility eligibility;
+optional display enrichment may silently omit an ineligible source's name.
+Unrelated source structural/association findings do not invalidate that identity or
+automatically trigger warnings. Do not add warning-only source reads. Even a
+published-name request is uncertain while any declaration is unclassified or
+local identity is unknown. Identical references form one group; distinct
+references with the same name remain ambiguous, even for one resolved directory.
+Fail on an unavailable identity or ambiguous name with
+actual source context and exact-stored-reference recovery. Do not infer local
+names from basenames or answer keys, traverse chains, or compile source question
+schemas for identity lookup or deleted-answer validation.
+Not inspecting dynamic source questions is intentional name-only scope, not a
+known issue or curtailed intended check. Do not warn solely for that scope marker
+or use a broad report-completeness flag as the warning predicate. A valid named
+source with questions needs no scope-only warning; still do not certify it fully.
+
+Freeze a typed plan before preparing bytes. Reject the whole batch for any
+unknown/ambiguous request or other prerequisite failure, with independent failures
+in request order. Retain original occurrence indices, reference groups and
+declaration-to-key multiplicity, not a last-wins map. Deduplicate groups in
+first-request order. Delete a complete answers-object member only when at least
+one proven owner is selected, all known owners are selected and no unresolved
+surviving declaration could own it. This includes malformed/empty member values
+and obsolete question IDs; absence needs no cleanup. Never derive an answer key
+from an invalid string by text equality.
+
+Retain shared members with surviving owners. Unclassified survivors require
+preserving all answers; non-object answers remain opaque. Preserve unmatched/
+legacy members without migration, merging, guessed ownership or orphan sweeping.
+Unknown selected entries do not block independently proven cleanup. Preserve
+survivor order and every unrelated decoded value. Omit `dependencies` only when
+deletion empties its array; omit `answers` only when whole-member deletions empty
+its object. Preserve a pre-existing empty object if no member was deleted.
+Re-add cannot restore deleted answers; no backup fields or reset workflow are added.
+
+Reuse shared native canonical serialization, guarded decoding and the add/remove
+replacement lifecycle above. Construct the complete expected value from the
+immutable original and frozen deletion/retention plan. Recheck original and
+candidate compatibility eligibility as well as operation
+prerequisites and authoritative classification/ownership facts, then prove exact
+decoded equality to that expected value, allowing only planned deletions and
+specified empty-container cleanup. Whole validity, finding counts or shifted location strings are not a
+preservation proof. Refuse lossy/unrepresentable candidates before staging.
+Keep strict generic loading/encoding and add/init gates unchanged. A failed
+request, including a later already-removed request, must not format or write the
+destination. Removal changes
+only the exact selected layer manifest path, not source/content/project/workspace/
+contribution files. No fetch, registry, rendering, contribution capture, transitive
+pruning, Git mutation or lockfile. Do not certify remaining source relationships
+or promise contributions will still work.
+
+Report one effective selection as `Removed <dependency> from <destination>.`.
+For several, use `Removed layers from <destination>.` and one `Removed (N):`
+list in first-request order. Use unchanged stored references as the primary
+identity in both single and batch results. Append a local source's available
+declared name in parentheses, reusing required lookup evidence or the optional
+display-only lookup described above. Published references retain their full
+stored spelling, including version, without parentheses; invalid exact strings
+remain unchanged without a guessed name.
+Use the destination's schema-valid name or the actual selected layer manifest
+path when no valid name exists, using shared layer-context display. After successful
+replacement, attempt normal stdout completion write/flush first, then best-effort
+stderr warnings only for demonstrated selected-cleanup limitations. Warn when an
+existing object member at a selected schema-derived key has a proven selected
+owner, no known surviving owner, and unresolved surviving ownership prevents its
+otherwise permitted deletion. Describe uncertainty, not exclusive selected ownership.
+Unmatched legacy groups, shared groups still owned by survivors, opaque answers
+alone, unrelated source/destination metadata/questions and unrequested audit limits
+do not automatically warn. Opacity cannot establish a selected group or its owner.
+The legacy name-selection example reports only `Removed layer-a from layer-b.`
+without an orphan/retained-data warning.
+Remove broad advisory own-question/content audits used only to populate warnings,
+not required schema setup, guarded decoding, name projection, classification,
+association facts, representability or exact preservation checks. Keep shared
+validators authoritative and strict callers unchanged. Necessary checks finish or
+block. Bound relevant notices to 32 invocation-wide, with a relevant-consequence
+overflow summary, not a whole-configuration incompleteness claim.
+Each delivered warning independently identifies completed removal and the useful
+limitation/location without saved payloads, repeated success paragraphs or a
+nonexistent checking command. Do not report stale self-source observations or
+emit queued post-write warnings on failed preparation, replacement or completion.
+Failures lead with requested removal and the concrete obstacle, preserving
+no-change versus staging-leftover versus already-updated state and useful recovery.
+Complete once on stdout with shared green-success styling when eligible; warnings
+and errors use stderr. Extend trusted root/init/add/remove parser context and help
+targets through the diagnostic reference, not English error parsing. Returned
+completion write/flush failures after replacement remain fatal and say the layer
+manifest was already updated, without rollback or a no-change claim.

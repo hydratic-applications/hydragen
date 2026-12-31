@@ -44,6 +44,9 @@ impl Failure {
     pub(crate) fn diagnostic(&self) -> Diagnostic {
         self.0.diagnostic()
     }
+    pub(crate) fn diagnostic_in(&self, paths: &crate::diagnostic_paths::PathContext) -> Diagnostic {
+        self.0.diagnostic_in(paths)
+    }
     pub(crate) fn cancellation_feedback_delivered(&self) -> bool {
         self.0.cancellation_delivery() == badge_handoff::CancelDelivery::Delivered
     }

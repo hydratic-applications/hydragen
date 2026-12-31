@@ -220,8 +220,13 @@ impl LocalFailure {
         matches!(&self.cause, FailureCause::Handoff(error) if error.is_reported_cancellation())
     }
     pub(crate) fn diagnostic(&self) -> Diagnostic {
+        self.diagnostic_in(&crate::diagnostic_paths::PathContext::default())
+    }
+
+    pub(crate) fn diagnostic_in(&self, paths: &crate::diagnostic_paths::PathContext) -> Diagnostic {
+        use crate::diagnostic_body::DiagnosticText as Text;
         if let FailureCause::Handoff(error) = &self.cause {
-            return error.diagnostic();
+            return error.diagnostic_in(paths);
         }
         let (headline, cause) = match &self.cause {
             FailureCause::Disclosure(error) => (
@@ -229,34 +234,53 @@ impl LocalFailure {
                 Some(display(error).to_string()),
             ),
             FailureCause::CancelledBeforeExecution => ("Support badge setup cancelled.", None),
-            FailureCause::Execution(error) => (
-                "Could not finish local support badge installation.",
-                Some(display(error).to_string()),
-            ),
-            FailureCause::Verification { source, .. } => (
-                "Could not verify the best-effort README insertion.",
-                Some(display(source).to_string()),
-            ),
+            FailureCause::Execution(_) => {
+                ("Could not finish local support badge installation.", None)
+            }
+            FailureCause::Verification { .. } => {
+                ("Could not verify the best-effort README insertion.", None)
+            }
             FailureCause::ManualInteractionDisabled { .. } => (
                 "The executed manual README handoff requires guided interaction.",
                 None,
             ),
             FailureCause::Handoff(_) => unreachable!(),
         };
-        let mut diagnostic = Diagnostic::new(headline);
+        let mut diagnostic = Diagnostic::new(Text::prose(headline));
         if let Some(cause) = cause {
-            diagnostic.details.push(format!("Cause: {cause}"));
+            diagnostic.details.field("Cause:", cause);
+        }
+        let nested = match &self.cause {
+            FailureCause::Execution(error) => {
+                Some(crate::diagnostics::badge_execution_diagnostic(error, paths))
+            }
+            FailureCause::Verification { source, .. } => Some(
+                crate::diagnostics::badge_verification_diagnostic(source, paths),
+            ),
+            _ => None,
+        };
+        if let Some(nested) = nested {
+            diagnostic.details.push(nested.summary);
+            diagnostic.details.extend(nested.details);
+            if let Some(state) = nested.state {
+                diagnostic.details.push(state);
+            }
         }
         diagnostic.state = Some(match self.ledger() {
-            Some(ledger) => ledger_text(ledger),
-            None => {
-                "No installation writes were attempted. Remote settings were not changed.".into()
+            Some(ledger) => {
+                crate::diagnostics::badge_ledger_details(ledger, paths, &mut diagnostic.details);
+                Text::prose("Remote settings were not changed by this local step.")
             }
+            None => Text::prose(
+                "No installation writes were attempted. Remote settings were not changed.",
+            ),
         });
         diagnostic.correction = Some(if self.ledger().is_some() {
-            "Inspect the retained files and any reported staging or cleanup paths before retrying. Manual README edits were not undone.".into()
+            Text::prose(
+                "Inspect the retained files and any reported staging or cleanup paths before retrying. Manual README edits were not undone.",
+            )
         } else {
-            "Check the output destination and retry explicit installation when ready.".into()
+            Text::prose("Check the output destination and retry explicit installation when ready.")
         });
         diagnostic
     }
@@ -503,6 +527,7 @@ fn deliver_duplicate_warnings(
     invocation: &InvocationOutput,
     output: &mut impl Write,
 ) -> io::Result<bool> {
+    use crate::diagnostic_body::{DiagnosticText as Text, Row};
     let mut warned = Vec::new();
     // A later no-duplicate observation must not erase earlier duplicate evidence.
     for discovery in discoveries.iter().filter(|value| value.has_duplicates()) {
@@ -523,17 +548,28 @@ fn deliver_duplicate_warnings(
         let priority = hydragen::LayerManifestFormat::ALL
             .map(hydragen::LayerManifestFormat::filename)
             .join(" > ");
+        let mut warning = Diagnostic::new(
+            Text::prose("Multiple layer manifests found in '")
+                .then_literal(display(discovery.directory.display()).to_string())
+                .then_prose("': ")
+                .then_literal(And.join(&names))
+                .then_prose("."),
+        );
+        warning.details.rows(vec![
+            Row::Prose(
+                Text::literal(selected)
+                    .then_prose(" takes priority (priority: ")
+                    .then_literal(priority)
+                    .then_prose(")."),
+            ),
+            Row::Prose(Text::prose(
+                "Layer manifests are not merged; keep only the intended layer manifest.",
+            )),
+        ]);
         writeln!(
             output,
             "{}",
-            presentation.diagnostic(
-                Severity::Warning,
-                &format!(
-                    "Multiple layer manifests found in '{}': {}.\n{selected} takes priority (priority: {priority}).\nLayer manifests are not merged; keep only the intended layer manifest.",
-                    display(discovery.directory.display()),
-                    And.join(&names),
-                ),
-            )
+            warning.render_severity(presentation, Severity::Warning)
         )?;
     }
     Ok(!warned.is_empty())
@@ -548,117 +584,110 @@ fn deliver_disclosure_as(
     output: &mut impl Write,
     layer_manifest: LayerManifestDisclosure,
 ) -> io::Result<()> {
+    use crate::diagnostic_body::{DiagnosticText as Text, Row};
     deliver_duplicate_warnings(discoveries, presentation, invocation, output)?;
     invocation.begin(output)?;
-    let mut lines = vec![format!(
-        "Support badge installation for {}/{}.",
-        display(&disclosure.repository.owner),
-        display(&disclosure.repository.repository),
-    )];
-    lines.push(format!(
-        "Declared Hydragen support: {}",
-        display(declaration)
-    ));
-    lines.push(match disclosure.repository.visibility {
-        crate::badge_provider::Visibility::Public => "Repository visibility: public.".into(),
-        crate::badge_provider::Visibility::NonPublic => "Repository visibility: non-public.".into(),
-    });
+    let mut model = Diagnostic::new(
+        Text::prose("Support badge installation for ")
+            .then_literal(display(&disclosure.repository.owner).to_string())
+            .then_prose("/")
+            .then_literal(display(&disclosure.repository.repository).to_string())
+            .then_prose("."),
+    );
+    let mut rows = vec![
+        Row::field(
+            "Declared Hydragen support:",
+            display(declaration).to_string(),
+        ),
+        Row::field(
+            "Repository visibility:",
+            Text::prose(match disclosure.repository.visibility {
+                crate::badge_provider::Visibility::Public => "public.",
+                crate::badge_provider::Visibility::NonPublic => "non-public.",
+            }),
+        ),
+    ];
     match &disclosure.delivery {
         DeliveryDisclosure::Dynamic { source, reference } => {
-            lines.push(format!(
-                "Shields will read the public layer manifest at {}.",
-                display(source.as_url().as_str())
+            rows.push(Row::Prose(
+                Text::prose("Shields will read the public layer manifest at ")
+                    .then_literal(display(source.as_url().as_str()).to_string())
+                    .then_prose("."),
             ));
             let name = match reference {
                 PublicReference::ObservedDefaultBranch(name) => name,
                 PublicReference::ConfiguredFutureDefaultBranch(name) => {
-                    lines.push("The default branch is configured but not yet observed.".into());
+                    rows.push(Row::Prose(Text::prose(
+                        "The default branch is configured but not yet observed.",
+                    )));
                     name
                 }
             };
-            lines.push(format!("Default branch: {}.", display(name)));
-            lines.push("Commit and push the layer manifest for the image to reflect it; Shields caching can delay updates. No image or source URL was fetched. No consistency workflow is installed.".into());
+            rows.push(Row::field(
+                "Default branch:",
+                Text::literal(display(name).to_string()).then_prose("."),
+            ));
+            rows.push(Row::Prose(Text::prose("Commit and push the layer manifest for the image to reflect it; Shields caching can delay updates. No image or source URL was fetched. No consistency workflow is installed.")));
         }
         DeliveryDisclosure::StoredText { reason } => {
             if *reason == install::StoredTextReason::ExplicitlyAuthorisedPublicFallback {
-                lines.push("Explicit public fallback: a usable dynamic default-branch reference was unavailable.".into());
+                rows.push(Row::field(
+                    "Explicit public fallback:",
+                    Text::prose("a usable dynamic default-branch reference was unavailable."),
+                ));
             }
-            lines.push("The stored-text image sends the support declaration, icon, and style to Shields, not private source or credentials.".into());
-            lines.push("The managed workflow checks consistency read-only. Refresh the badge locally when the declaration changes; installed files do not prove CI execution.".into());
+            rows.push(Row::Prose(Text::prose("The stored-text image sends the support declaration, icon, and style to Shields, not private source or credentials.")));
+            rows.push(Row::Prose(Text::prose("The managed workflow checks consistency read-only. Refresh the badge locally when the declaration changes; installed files do not prove CI execution.")));
         }
     }
     for path in &disclosure.files.readme_paths {
-        lines.push(format!("README: {}", display(path.display())));
+        rows.push(Row::field("README:", display(path.display()).to_string()));
     }
     if let Some(path) = &disclosure.files.caller_path {
-        lines.push(format!("Consistency workflow: {}", display(path.display())));
+        rows.push(Row::field(
+            "Consistency workflow:",
+            display(path.display()).to_string(),
+        ));
     }
     if let Some(pin) = &disclosure.files.retained_caller_pin {
-        lines.push(format!("Existing caller pin retained: {}", display(pin)));
+        rows.push(Row::field(
+            "Existing caller pin retained:",
+            display(pin).to_string(),
+        ));
     }
     if disclosure.files.manual.is_some() {
-        lines.push("Managed setup completes before manual README editing; Hydragen will not insert the snippet automatically.".into());
+        rows.push(Row::Prose(Text::prose("Managed setup completes before manual README editing; Hydragen will not insert the snippet automatically.")));
     }
     if let Some(best_effort) = &disclosure.files.best_effort {
         match best_effort.projection.policy() {
-            placement::ProjectionPolicy::BeforeOpeningRootBlockquote => lines.push(
-                "Try adding it anyway: insert the linked badge before the opening root blockquote. Introductory presentation remains unverified and a duplicate badge is possible.".into()
-            ),
+            placement::ProjectionPolicy::BeforeOpeningRootBlockquote => rows.push(Row::field(
+                "Try adding it anyway:",
+                Text::prose("insert the linked badge before the opening root blockquote. Introductory presentation remains unverified and a duplicate badge is possible.")
+            )),
         }
-        lines.push(format!(
-            "Best-effort target: {}",
-            display(best_effort.path.display())
+        rows.push(Row::field(
+            "Best-effort target:",
+            display(best_effort.path.display()).to_string(),
         ));
-        lines.push(best_effort.projection.snippet().markdown.clone());
+        // The prepared Markdown is an immutable native snippet, not authored
+        // prose to wrap, escape again, or interpret for diagnostic roles.
+        rows.push(Row::Prose(Text::literal(
+            best_effort.projection.snippet().markdown.clone(),
+        )));
     }
-    lines.push(match layer_manifest {
+    rows.push(Row::Prose(Text::prose(match layer_manifest {
         LayerManifestDisclosure::Existing =>
-            "The existing layer manifest remains unchanged. This local step changes no Git state or remote settings.".into(),
+            "The existing layer manifest remains unchanged. This local step changes no Git state or remote settings.",
         LayerManifestDisclosure::Init =>
-            "The layer manifest will be created exclusively before badge writes. This local step changes no Git state or remote settings.".into(),
-    });
+            "The layer manifest will be created exclusively before badge writes. This local step changes no Git state or remote settings.",
+    })));
+    model.details.rows(rows);
     writeln!(
         output,
         "{}",
-        presentation.diagnostic(Severity::Info, &lines.join("\n"))
+        model.render_severity(presentation, Severity::Info)
     )?;
     output.flush()
-}
-
-fn ledger_text(ledger: &install::Ledger) -> String {
-    let mut lines = vec![match &ledger.layer_manifest {
-        install::LayerState::ReadOnly(path) => {
-            format!(
-                "Existing layer manifest left unchanged: {}",
-                display(path.display())
-            )
-        }
-        install::LayerState::Created(path) => {
-            format!(
-                "Layer manifest already created: {}",
-                display(path.display())
-            )
-        }
-    }];
-    for path in &ledger.created_directories {
-        lines.push(format!(
-            "Directory already created: {}",
-            display(path.display())
-        ));
-    }
-    for record in ledger.caller.iter().chain(&ledger.readme) {
-        let state = match record.state {
-            install::FileState::Pending => "Pending",
-            install::FileState::Current => "Already current",
-            install::FileState::Created => "Already created",
-            install::FileState::Updated => "Already updated",
-            install::FileState::Partial => "Partially created",
-            install::FileState::Manual => "Manual README insertion pending or unverified",
-        };
-        lines.push(format!("{state}: {}", display(record.path.display())));
-    }
-    lines.push("Remote settings were not changed by this local step.".into());
-    lines.join("\n")
 }
 
 #[cfg(test)]
@@ -986,6 +1015,63 @@ mod tests {
         assert!(text.contains("layer manifest will be created exclusively before badge writes"));
         assert!(!text.contains("existing layer manifest remains unchanged"));
         assert_eq!(output.flushes, 1);
+    }
+
+    #[test]
+    fn typed_disclosure_keeps_roles_full_footprint_and_literal_projected_snippet() {
+        let root = directory("> Opening quotation.\n");
+        let plan = local(root.path(), ExplicitReadmeChoice::TryAddingAnyway);
+        let best_effort = plan.disclosure.files.best_effort.as_ref().unwrap();
+        let snippet = &best_effort.projection.snippet().markdown;
+        for decorated in [false, true] {
+            let presentation = Presentation {
+                decorated,
+                basic: false,
+            };
+            let mut output = Counted::default();
+            deliver_disclosure(
+                &plan.disclosure,
+                plan.plan.declaration(),
+                &plan.context.discoveries,
+                presentation,
+                &InvocationOutput::new(false),
+                &mut output,
+            )
+            .unwrap();
+            assert_eq!(output.flushes, 1);
+            let rendered = String::from_utf8(output.bytes).unwrap();
+            let plain = console::strip_ansi_codes(&rendered);
+            assert!(
+                plain.contains("Support badge installation for team/repo."),
+                "{plain}"
+            );
+            assert!(
+                plain.contains(&format!(
+                    "README: {}",
+                    display(root.path().join("README.md").display())
+                )),
+                "{plain}"
+            );
+            assert!(
+                plain.contains(&format!(
+                    "Best-effort target: {}",
+                    display(best_effort.path.display())
+                )),
+                "{plain}"
+            );
+            for line in snippet.lines().filter(|line| !line.is_empty()) {
+                assert!(
+                    plain.contains(line),
+                    "immutable snippet line changed: {plain}"
+                );
+            }
+            assert!(rendered.contains(&crate::help::diagnostic_label(
+                "Declared Hydragen support:",
+                decorated
+            )));
+            assert!(rendered.contains(&crate::help::diagnostic_label("README:", decorated)));
+            assert!(!plain.contains("Error:"), "{plain}");
+        }
     }
 
     struct Broken {

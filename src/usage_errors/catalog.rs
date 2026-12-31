@@ -45,6 +45,13 @@ pub(super) struct Recovery {
 // Optional recovery content, never separate command-specific body templates.
 const RECOVERIES: &[Recovery] = &[
     Recovery {
+        path: "hydragen remove",
+        argument: "layers",
+        kind: ErrorKind::MissingRequiredArgument,
+        summary: Some("Remove requires at least one layer."),
+        example: "hydragen remove ../shared-config",
+    },
+    Recovery {
         path: "hydragen add",
         argument: "sources",
         kind: ErrorKind::MissingRequiredArgument,
@@ -298,8 +305,11 @@ mod tests {
                     .recovery(origin, ErrorKind::InvalidValue, "--format <FORMAT>")
                     .is_none()
             );
-            let model =
-                super::super::Diagnostic::for_usage("Invalid input.".into(), &catalog, origin);
+            let model = super::super::Diagnostic::for_usage(
+                crate::diagnostic_body::DiagnosticText::prose("Invalid input."),
+                &catalog,
+                origin,
+            );
             let body = model.body();
             assert!(body.contains("hydragen --help"));
             assert!(!body.contains("hydragen init --help"));
@@ -319,14 +329,30 @@ mod tests {
             .iter()
             .map(|entry| entry.path.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(paths.len(), 10);
-        assert!(paths.contains(&"hydragen repo install badge"));
-        assert!(paths.contains(&"hydragen repo refresh badge"));
-        assert!(paths.contains(&"hydragen repo check badge"));
+        assert_eq!(
+            paths,
+            [
+                "hydragen",
+                "hydragen init",
+                "hydragen add",
+                "hydragen remove",
+                "hydragen repo",
+                "hydragen repo install",
+                "hydragen repo install badge",
+                "hydragen repo refresh",
+                "hydragen repo refresh badge",
+                "hydragen repo check",
+                "hydragen repo check badge",
+            ]
+        );
         for (path, synopsis) in [
             ("hydragen", "Usage: hydragen [OPTIONS] <COMMAND>"),
             ("hydragen init", "Usage: hydragen init [OPTIONS]"),
             ("hydragen add", "Usage: hydragen add [OPTIONS] <SOURCE>..."),
+            (
+                "hydragen remove",
+                "Usage: hydragen remove [OPTIONS] <LAYER>...",
+            ),
         ] {
             let entry = catalog
                 .entries

@@ -6,7 +6,10 @@ use std::time::{Duration, Instant, SystemTime};
 use hydragen::LayerManifestFormat;
 use serde_json::{Value, json};
 
+mod diagnostic_assert_support;
 mod diagnostic_body_support;
+#[cfg(unix)]
+mod diagnostic_style_support;
 #[cfg(unix)]
 #[allow(dead_code)]
 mod question_pty_support;
@@ -151,6 +154,16 @@ fn refusal(output: &Output) -> String {
     text
 }
 
+fn contains_prose(text: &str, expected: &str) -> bool {
+    // Only authored prose is compared across wrapping. File paths, source
+    // identities, raw declaration values, and layout have separate assertions.
+    diagnostic_assert_support::contains(
+        text,
+        expected,
+        &["hydragen", "=VERSION", ">=LOWER <UPPER", "0.1.0", "=99.0.0"],
+    )
+}
+
 #[test]
 fn missing_type_syntax_bounds_and_mismatch_are_distinct_in_every_format_without_writes() {
     for format in LayerManifestFormat::ALL {
@@ -211,8 +224,11 @@ fn missing_type_syntax_bounds_and_mismatch_are_distinct_in_every_format_without_
             let output = fixture.run(&["add", "../rules"]);
             let text = refusal(&output);
             diagnostic_body_support::assert_compact(&text);
-            assert!(text.contains(headline), "{format}: {document}: {text}");
-            assert!(text.contains(correction), "{text}");
+            assert!(
+                contains_prose(&text, headline),
+                "{format}: {document}: {text}"
+            );
+            assert!(contains_prose(&text, correction), "{text}");
             assert!(
                 text.contains(
                     &Path::new("../rules")
@@ -276,7 +292,7 @@ fn former_key_only_and_invalid_new_declarations_refuse_without_cli_mutation_in_e
                 let text = refusal(&fixture.run(&["add", "../rules"]));
                 diagnostic_body_support::assert_compact(&text);
                 assert!(
-                    text.contains(headline),
+                    contains_prose(&text, headline),
                     "{format}: current={current}: {text}"
                 );
                 assert!(text.contains(format.filename()), "{text}");
@@ -307,7 +323,7 @@ fn unsupported_content_is_gated_before_invalid_names_authors_dependencies_and_qu
         let before = snapshot(fixture.root.path());
         let text = refusal(&fixture.run(&["add", "../rules"]));
         assert!(
-            text.contains("does not declare support for Hydragen 0.1.0"),
+            contains_prose(&text, "does not declare support for Hydragen 0.1.0"),
             "{text}"
         );
         assert!(
@@ -323,7 +339,7 @@ fn unsupported_content_is_gated_before_invalid_names_authors_dependencies_and_qu
             assert!(text.contains("Layer 'rules'"), "{text}");
         } else {
             assert!(
-                text.contains("The layer does not declare support"),
+                contains_prose(&text, "The layer does not declare support"),
                 "{text}"
             );
             assert!(!text.contains("Invalid-Name"), "{text}");
@@ -363,11 +379,9 @@ fn current_compatibility_failures_precede_unrelated_content_and_source_resolutio
         let before = snapshot(fixture.root.path());
         let text = refusal(&fixture.run(&["add", "../missing"]));
         diagnostic_body_support::assert_compact(&text);
-        assert!(text.contains(headline), "{text}");
-        assert!(
-            text.contains(&fs::canonicalize(path).unwrap().display().to_string()),
-            "{text}"
-        );
+        assert!(contains_prose(&text, headline), "{text}");
+        assert!(text.contains("Layer manifest: layer.json"), "{text}");
+        assert!(path.is_file());
         for absent in [
             "Could not resolve",
             "Source '../missing'",
@@ -487,7 +501,7 @@ fn duplicate_warnings_precede_current_or_requested_mismatch_without_lower_or_anc
             "{text}"
         );
         assert!(
-            text.contains("does not declare support for Hydragen 0.1.0"),
+            contains_prose(&text, "does not declare support for Hydragen 0.1.0"),
             "{text}"
         );
         assert_eq!(snapshot(fixture.root.path()), before);
@@ -522,7 +536,7 @@ fn semantic_repeats_and_answer_only_updates_cannot_bypass_current_or_existing_so
             }
             let text = refusal(&fixture.run(&arguments));
             assert!(
-                text.contains("does not declare support for Hydragen 0.1.0"),
+                contains_prose(&text, "does not declare support for Hydragen 0.1.0"),
                 "{text}"
             );
             assert_eq!(snapshot(fixture.root.path()), before);
@@ -545,14 +559,14 @@ fn unsupported_questionless_and_fully_answered_repeats_refuse_before_noop_or_for
                 });
                 if fully_answered {
                     source["questions"] = json!({"q":{"type":"boolean"}});
-                    destination["answers"] = json!({"rules":{"q":false}});
+                    destination["answers"] = json!({"../rules":{"q":false}});
                 }
                 fixture.source("rules", LayerManifestFormat::Json, &source);
 
                 // These inputs need neither dependencies nor answers inserted.
                 // Only the noncanonical variant would need a formatting update.
                 let answers = if fully_answered {
-                    ",\n  \"answers\": {\n    \"rules\": {\n      \"q\": false\n    }\n  }"
+                    ",\n  \"answers\": {\n    \"../rules\": {\n      \"q\": false\n    }\n  }"
                 } else {
                     ""
                 };
@@ -626,7 +640,7 @@ fn compatible_formatting_keeps_requirement_spelling_and_direct_only_scope_then_b
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         output.stdout,
-        b"No changes needed: rules is already a dependency of app.\n"
+        b"No changes needed: ../rules (rules) is already a dependency of app.\n"
     );
     assert!(output.stderr.is_empty());
     assert_eq!(snapshot(fixture.root.path()), before);
@@ -749,7 +763,7 @@ fn former_key_does_not_enable_guided_questions_when_hydragen_is_missing_or_inval
             let text = plain(&session.stderr);
             assert!(text.starts_with("\nError:"), "{text}");
             assert!(!session.stderr.contains(&b'\x1b'));
-            assert!(text.contains(headline), "{text}");
+            assert!(contains_prose(&text, headline), "{text}");
             assert_eq!(text.matches("No files were changed.").count(), 1, "{text}");
             for absent in [
                 "Must not ask",
@@ -809,13 +823,19 @@ fn eligible_split_stream_terminals_refuse_mismatch_without_prompts_in_styled_and
                     "exactly one terminal opening gap: {text:?}"
                 );
                 assert!(
-                    text.contains("does not declare support for Hydragen 0.1.0"),
+                    contains_prose(&text, "does not declare support for Hydragen 0.1.0"),
                     "{text}"
                 );
                 assert!(
                     text.contains("Supported Hydragen versions: =99.0.0"),
                     "{text}"
                 );
+                let selected = if current {
+                    PathBuf::from("layer.json")
+                } else {
+                    Path::new("../rules").join("layer.json")
+                };
+                assert!(text.contains(&selected.display().to_string()), "{text}");
                 assert_eq!(text.matches("No files were changed.").count(), 1, "{text}");
                 for absent in [
                     "Must not ask",
@@ -836,10 +856,7 @@ fn eligible_split_stream_terminals_refuse_mismatch_without_prompts_in_styled_and
                 if !no_color {
                     assert!(raw.lines().nth(1).unwrap().contains("\x1b[31m"), "{raw}");
                 }
-                assert!(
-                    raw.lines().skip(2).all(|line| !line.contains('\x1b')),
-                    "supporting details must remain neutral: {raw}"
-                );
+                diagnostic_style_support::assert_compact_roles(&raw, !no_color);
                 diagnostic_body_support::assert_compact(&text);
                 assert_eq!(snapshot(fixture.root.path()), before);
                 session.evidence(&format!(

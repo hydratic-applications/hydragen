@@ -85,6 +85,7 @@ pub enum DeliveryError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     Content(Box<schema::Violation>),
+    Association(Box<schema::AssociationError>),
     Setup(schema::Error),
     Delivery(DeliveryError),
     Resource(ResourceLimit),
@@ -94,6 +95,7 @@ impl From<schema::Error> for Error {
     fn from(error: schema::Error) -> Self {
         match error {
             schema::Error::Content(violation) => Self::Content(violation),
+            schema::Error::Association(error) => Self::Association(error),
             error @ schema::Error::Setup { .. } => Self::Setup(error),
         }
     }
@@ -108,6 +110,7 @@ impl fmt::Display for Error {
                 crate::diagnostic_text::display(&violation.message)
             ),
             Self::Setup(error) => error.fmt(formatter),
+            Self::Association(error) => error.fmt(formatter),
             Self::Delivery(DeliveryError::InvalidUrl) => {
                 formatter.write_str("The badge URL is not a valid encoded URL.")
             }
@@ -138,6 +141,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Setup(error) => Some(error),
+            Self::Association(error) => Some(error.as_ref()),
             _ => None,
         }
     }

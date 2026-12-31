@@ -11,128 +11,141 @@ use crate::presentation::Presentation;
 pub const ROOT_HINT: &str =
     "Run hydragen <COMMAND> --help for command-specific options and arguments.";
 pub const DOCUMENTATION_URL: &str = "https://github.com/hydratic-applications/hydragen#readme";
-pub const BADGE_INSTALL: &str = "Installation is not yet available in this build. This command fails without inspecting the repository or changing files or remote settings. Use a manually added linked support badge with the offline refresh/check commands.";
-pub const BADGE_REFRESH: &str = "Run at the Git working-tree root, including a linked worktree. Updates only the declaration in one existing stored-text README badge. No prompts, network access, workflow changes, or layer manifest edits. Missing or ambiguous badges require manual correction; installation is not yet available.";
-pub const BADGE_CHECK: &str = "Run at the Git working-tree root, including a linked worktree. Checks one existing stored-text README badge against the layer declaration, without writes, prompts, or network access. Does not verify remote rendering or tested compatibility. For stale text, run hydragen repo refresh badge.";
 
 enum Block {
     Heading(&'static str),
     Prose(&'static str),
+    Bullets(&'static [&'static str]),
     Example(&'static str),
 }
 
-use Block::{Example, Heading, Prose};
+use Block::{Bullets, Example, Heading, Prose};
+
+const BADGE_INSTALL: &[Block] = &[
+    Prose(
+        "Installation is not yet available in this build. It fails without inspecting the repository or changing files or remote settings.",
+    ),
+    Prose("Use a manually added linked support badge with the offline refresh/check commands."),
+];
+
+const BADGE_REFRESH: &[Block] = &[
+    Prose(
+        "Updates only the declaration in one existing stored-text README badge. Run at the Git working-tree root, including a linked worktree.",
+    ),
+    Prose("No prompts, network access, workflow changes, or layer manifest edits."),
+    Prose(
+        "Missing or ambiguous badges require manual correction; installation is not yet available.",
+    ),
+];
+
+const BADGE_CHECK: &[Block] = &[
+    Prose(
+        "Checks one existing stored-text README badge against the layer declaration. Run at the Git working-tree root, including a linked worktree.",
+    ),
+    Prose(
+        "No writes, prompts, or network access. Does not verify remote rendering or tested compatibility.",
+    ),
+    Prose("For stale text, run hydragen repo refresh badge."),
+];
 
 const INIT: &[Block] = &[
     Prose(
-        "Creates a layer manifest, the file identifying the layer, in the current directory. It will not overwrite an existing layer manifest or create a separate project directory.",
+        "Creates a layer manifest, the file identifying the layer, in this directory. Existing layer manifests are never overwritten.",
     ),
     Heading("Examples:"),
     Example("hydragen init"),
     Example("hydragen init --name shared-rules"),
-    Example(
-        "hydragen init \\\n    --name shared-agent-rules \\\n    --author \"Example team\" \\\n    --description \"Shared agent rules.\"",
-    ),
-    Example("hydragen init --non-interactive"),
     Example("hydragen init --format json"),
     Heading("Input:"),
+    Bullets(&[
+        "With no input flags, init asks for the layer details.",
+        "With any input flag, init runs without follow-up questions: --name, --author, --author-email, --author-url, --description, or --format.",
+    ]),
     Prose(
-        "No input flags: guided prompts only when stdin, stdout, and stderr are terminals and CI is disabled.",
+        "Prompts require stdin, stdout, and stderr to be terminals. CI or --non-interactive disables prompts.",
+    ),
+    Heading("Defaults:"),
+    Prose(
+        "If --name is omitted, init uses a safe suggestion from the current directory name when possible. You can edit it in guided input. Without a suggestion, enter a name at the prompt or supply --name. Explicit names are kept unchanged.",
     ),
     Prose(
-        "Any input flag: flag-only input; no follow-up questions. Input flags are --name, --author, --author-email, --author-url, --description, and --format.",
+        "Author and description are optional. Without input flags, prompts let you supply or skip them; otherwise, omitted metadata stays absent.",
     ),
     Prose(
-        "Name uses a safe suggestion from the current directory name: HT001 becomes ht001, My_Project becomes my-project, and café becomes cafe. Guided input lets you edit it; flag-only input uses the same suggestion.",
-    ),
-    Prose(
-        "Without a suggestion, guided input requires Name; flag-only input requires --name. Author and description are optional and omitted when not supplied.",
-    ),
-    Prose(
-        "Names use lowercase ASCII letters, digits, dots, underscores, and hyphens, optionally as @scope/name (214 characters maximum). Unscoped names and scopes cannot start with a dot or underscore.",
-    ),
-    Prose(
-        "Explicit names are validated unchanged, never rewritten. Suggestions do not rename directories.",
-    ),
-    Prose("--non-interactive always disables prompts."),
-    Heading("Author:"),
-    Prose(
-        "Author accepts a literal name or npm shorthand: Name <email> (URL), with either contact optional. URLs need an explicit scheme, such as 'https:'. Init always writes an author object; existing string authors remain readable, but older binaries may reject objects.",
-    ),
-    Prose(
-        "--author-email and --author-url require --author. Equal shorthand and flag contacts are accepted once; differing values are errors. Omitted contacts stay absent in flag-only input.",
-    ),
-    Prose(
-        "Guided Author offers project-declared authors first; other suggestions can come from Git, local accounts, and optional GitHub lookups, with grouped source hints. Choose a name, Enter another author, or Skip. With no suggestions or after Enter another author, use an empty optional input; empty text and Skip omit author.",
-    ),
-    Prose(
-        "Guided init asks unresolved Author email, then Author URL. Each offers associated suggestions, custom entry, and Skip, or empty optional text when none exist. Custom authors have no inferred contacts; skipping Author skips both contacts. Shorthand bypasses only supplied contact steps.",
-    ),
-    Prose(
-        "Optional GitHub requests use only existing gh authentication, never login or extra permissions. Offline use and use without gh are supported. Flag-only input performs no author discovery.",
-    ),
-    Prose(
-        "GitHub email suggestions use public profile and organisation email only. Included contacts may become public when the layer manifest is shared, including locally private Git email.",
-    ),
-    Heading("Format:"),
-    Prose(
-        "Format defaults to yaml (layer.yaml). --format selects only the newly created layer manifest, not read-time priority.",
-    ),
-    Heading("Compatibility:"),
-    Prose(
-        "Init generates the 'hydragen' declaration of supported CLI versions from this executable's version, without another question or flag. See docs/layer-compatibility.md for deliberate support changes.",
+        "The layer manifest defaults to yaml (layer.yaml). Init also records supported CLI versions from the running executable.",
     ),
 ];
 
 const ADD: &[Block] = &[
     Prose(
-        "Records which other layers the current layer depends on in its layer manifest. The current layer is identified by the nearest layer manifest in this directory or its parents. Supply one or several local layer directories as sources.",
+        "Records dependencies and their answers in the current layer's layer manifest, without copying files from those layers.",
     ),
     Heading("Examples:"),
     Example("hydragen add ../shared-config"),
     Example("hydragen add ./rules ../shared-tooling"),
-    Example("hydragen --non-interactive add \\\n    ../ui"),
-    Example("hydragen add ../ui \\\n    --answers answers.json"),
-    Example("hydragen add ../ui \\\n    --answers \\\n    '{\"ui\":{\"variant\":\"primary\"}}'"),
+    Example("hydragen add ../ui \\\n    --answers \\\n    '{\"../ui\":{\"variant\":\"primary\"}}'"),
     Heading("Sources:"),
     Prose(
-        "Supply explicit local paths: ./, ../, or absolute paths. Local references have no version and are stored unchanged.",
+        "Supply local directories using ./, ../, or absolute paths. References are stored unchanged. Adding published layers (name@version) is not supported yet.",
     ),
     Prose(
-        "Add searches upward for the nearest layer manifest, through the filesystem root without stopping at Git boundaries.",
+        "Add uses the nearest layer manifest in this directory or its parents. It searches to the filesystem root without stopping at Git boundaries. Relative source paths start from that layer manifest's directory, not the directory where you run the command.",
     ),
     Prose(
-        "Relative arguments resolve from that layer manifest's directory, NOT the invocation directory.",
+        "The whole batch is checked before updating. Repeated sources keep their existing reference.",
+    ),
+    Heading("Questions:"),
+    Prose(
+        "Add reuses valid saved answers. Without --answers, it asks for missing answers only when stdin, stdout, and stderr are terminals, CI is disabled, and --non-interactive is absent. Missing required answers fail when prompts are unavailable.",
     ),
     Prose(
-        "Adding published references (name@version) is not supported yet. Bare names are not local paths.",
-    ),
-    Heading("Behaviour:"),
-    Prose(
-        "Verifies the complete batch and existing direct dependencies before one update. Repeated sources are harmless.",
-    ),
-    Prose(
-        "Records dependencies and supplied answers together; does not copy files from added layers, fetch content, render files, or change Git.",
-    ),
-    Prose(
-        "Reuses valid saved answers. Without --answers, missing answers use native guided prompts only when stdin, stdout, and stderr are terminals, CI is disabled, and --non-interactive is absent.",
-    ),
-    Prose(
-        "Questions are required by default; source questions can declare optional: true. Required answers cannot be empty strings. Empty optional text or a native Skip choice omits that answer; unanswered optionals may be offered on explicit re-add.",
+        "Optional questions may be skipped. With --answers, missing optional answers are allowed; every supplied value must still be valid.",
     ),
     Heading("Answers:"),
     Prose(
-        "--answers VALUE accepts an inline strict-JSON object or a file containing the same map from requested layer names to question/value maps, without an answers wrapper.",
+        "--answers accepts a strict JSON object or a file containing one, without prompts. Group question/value pairs under the exact stored dependency path, as in the example above, with no answers wrapper. Supply answers only for explicitly requested sources.",
     ),
     Prose(
-        "A leading { after JSON whitespace selects inline JSON; otherwise VALUE is an unchanged native file path. Use ./ before a literal brace-prefixed filename. Invalid inline JSON never falls back to a file.",
+        "Re-adding through another path keeps the stored answer key; for a new dependency, the first supplied path becomes its key.",
     ),
     Prose(
-        "Explicit answers are entirely prompt-free: missing required answers or invalid input fail without follow-up questions. Missing optional answers are allowed; provided optional values are still validated.",
+        "Relative answer-file paths start from the directory where you run the command, unlike source paths. Answer files are read-only.",
     ),
     Prose(
-        "Relative answer-file paths use the invocation directory, unlike source paths. Files are read-only. Quote inline JSON for your shell; arguments may appear in shell history and process lists and are size-limited. Prefer files for larger input; neither route is for secrets.",
+        "A leading { after JSON whitespace selects inline JSON; otherwise the value is a file path. Use ./ before a filename starting with { to treat it as a file. Invalid inline JSON does not fall back to a file.",
     ),
+    Prose(
+        "Missing required answers or invalid explicit input fail without follow-up questions. Use a file for large input. Do not supply secrets through either route.",
+    ),
+    Prose(
+        "Add saves dependencies and new answers together, then reformats the destination layer manifest. Comments are not retained, even when a repeated dependency only needs formatting.",
+    ),
+];
+
+const REMOVE: &[Block] = &[
+    Prose(
+        "Removes dependency entries from the current layer's layer manifest. Source directories and content files are left alone.",
+    ),
+    Heading("Examples:"),
+    Example("hydragen remove shared-rules"),
+    Example("hydragen remove ../rules-source"),
+    Example("hydragen remove shared-rules tooling"),
+    Heading("Selection:"),
+    Bullets(&[
+        "Use a declared layer name when source names can be resolved.",
+        "Use an exact entry from dependencies when sources are unavailable or names are ambiguous. This also accepts published name@version entries.",
+    ]),
+    Prose(
+        "Stored paths must match exactly; equivalent path spellings are not resolved. Unknown or ambiguous requests stop the whole batch without changes.",
+    ),
+    Prose(
+        "Remove uses the nearest layer manifest in this directory or its parents. Removal is always prompt-free.",
+    ),
+    Heading("Changes:"),
+    Prose(
+        "Removes the selected declarations and saved answer groups belonging only to them. Shared or uncertain answer data is kept. Removal does not validate the remaining configuration.",
+    ),
+    Prose("Reformats the destination layer manifest; comments are not retained."),
 ];
 
 fn palette() -> Styles {
@@ -180,6 +193,7 @@ fn usage_content(command: &Command, root: bool, decorated: bool) -> StyledStr {
 }
 
 /// Constructed only from a catalog's verified static command, never error text.
+#[derive(Clone)]
 pub(crate) struct UsageSyntax {
     command: Command,
     root: bool,
@@ -194,6 +208,10 @@ impl UsageSyntax {
     }
 
     pub fn render(&self, decorated: bool, width: usize) -> String {
+        self.render_indented(decorated, width, 2)
+    }
+
+    pub fn render_indented(&self, decorated: bool, width: usize, indent: usize) -> String {
         // Use styled wrapping in both modes so style boundaries cannot change
         // line breaks. The outer diagnostic supplies two columns of indentation.
         let usage = usage_only(&self.command, self.root, true);
@@ -202,7 +220,7 @@ impl UsageSyntax {
             .clone()
             .help_template("{before-help}")
             .before_help(usage)
-            .term_width(width.saturating_sub(2).max(1))
+            .term_width(width.saturating_sub(indent).max(1))
             .render_help();
         let rendered = trim_line_ends(document);
         let rendered = rendered.trim_end_matches('\n');
@@ -215,25 +233,93 @@ impl UsageSyntax {
 }
 
 pub(crate) fn diagnostic_width() -> usize {
-    let width = console::Term::stderr().size().1 as usize;
+    // `size()` supplies console's own default when detection fails. Keep our
+    // explicit 100-cell fallback instead of accidentally inheriting that value.
+    let width = console::Term::stderr()
+        .size_checked()
+        .map_or(0, |(_, columns)| columns as usize);
+    resolved_diagnostic_width(width)
+}
+
+pub(crate) fn resolved_diagnostic_width(width: usize) -> usize {
     if width == 0 { 100 } else { width.min(100) }
 }
 
-fn authored(blocks: &[Block], decorated: bool) -> StyledStr {
+/// Authored examples are trusted command text, never diagnostic input data.
+pub(crate) fn diagnostic_example(text: &'static str, decorated: bool) -> String {
+    let styles = styles(decorated);
+    let command = styles.get_literal();
+    let label = diagnostic_label("Example:", decorated);
+    format!("{label} {command}{text}{command:#}")
+}
+
+pub(crate) fn diagnostic_label(text: &'static str, decorated: bool) -> String {
+    let styles = styles(decorated);
+    let heading = styles.get_header();
+    format!("{heading}{text}{heading:#}")
+}
+
+/// Neutral authored section title with a typed, secondary count. Values never
+/// enter the label style; callers choose punctuation after the complete heading.
+pub(crate) fn diagnostic_counted_label(
+    text: &'static str,
+    count: usize,
+    decorated: bool,
+) -> String {
+    let label = diagnostic_label(text, decorated);
+    let styles = styles(decorated);
+    let secondary = styles.get_placeholder();
+    format!("{label} {secondary}({count}){secondary:#}")
+}
+
+/// Let the same native renderer wrap list text with its continuation indent.
+/// Replacing only the first four spaces adds a marker without changing width.
+/// This operates on a typed item, never on a finished help page or English.
+fn bullet(text: &'static str, command: Option<&Command>) -> String {
+    let indented = format!("    {text}");
+    let wrapped = match command {
+        Some(command) => command
+            .clone()
+            .help_template("{after-help}")
+            .after_help(indented)
+            .render_help()
+            .to_string()
+            .trim_start_matches('\n')
+            .trim_end_matches('\n')
+            .to_owned(),
+        None => indented,
+    };
+    format!(
+        "  - {}",
+        wrapped.strip_prefix("    ").expect("native item indent")
+    )
+}
+
+fn authored_at(blocks: &[Block], decorated: bool, command: Option<&Command>) -> StyledStr {
     let styles = styles(decorated);
     let heading = styles.get_header();
     let example = styles.get_literal();
     let mut output = StyledStr::new();
     for (index, block) in blocks.iter().enumerate() {
         if index != 0 {
-            output.push_str(match block {
-                Heading(_) => "\n\n",
-                _ => "\n",
+            output.push_str(if matches!(blocks[index - 1], Heading(_)) {
+                "\n"
+            } else {
+                "\n\n"
             });
         }
         match block {
             Heading(text) => write!(output, "{heading}{text}{heading:#}"),
             Prose(text) => write!(output, "  {text}"),
+            Block::Bullets(items) => {
+                for (index, text) in items.iter().enumerate() {
+                    if index != 0 {
+                        output.push_str("\n");
+                    }
+                    output.push_str(&bullet(text, command));
+                }
+                Ok(())
+            }
             Example(text) => write!(output, "  {example}{text}{example:#}"),
         }
         .expect("writing help to a string cannot fail");
@@ -249,12 +335,32 @@ fn authored(blocks: &[Block], decorated: bool) -> StyledStr {
     output
 }
 
+fn authored(blocks: &[Block], decorated: bool) -> StyledStr {
+    authored_at(blocks, decorated, None)
+}
+
 pub fn init() -> StyledStr {
     authored(INIT, false)
 }
 
 pub fn add() -> StyledStr {
     authored(ADD, false)
+}
+
+pub fn remove() -> StyledStr {
+    authored(REMOVE, false)
+}
+
+pub fn badge_install() -> StyledStr {
+    authored(BADGE_INSTALL, false)
+}
+
+pub fn badge_refresh() -> StyledStr {
+    authored(BADGE_REFRESH, false)
+}
+
+pub fn badge_check() -> StyledStr {
+    authored(BADGE_CHECK, false)
 }
 
 pub fn documentation() -> StyledStr {
@@ -324,9 +430,17 @@ fn styled(mut command: Command) -> Command {
     // Compare complete authored values, never infer roles from rendered prose.
     if let Some(content) = command.get_after_help() {
         let replacement = if content == &init() {
-            Some(authored(INIT, true))
+            Some(authored_at(INIT, true, Some(&command)))
         } else if content == &add() {
-            Some(authored(ADD, true))
+            Some(authored_at(ADD, true, Some(&command)))
+        } else if content == &remove() {
+            Some(authored_at(REMOVE, true, Some(&command)))
+        } else if content == &badge_install() {
+            Some(authored_at(BADGE_INSTALL, true, Some(&command)))
+        } else if content == &badge_refresh() {
+            Some(authored_at(BADGE_REFRESH, true, Some(&command)))
+        } else if content == &badge_check() {
+            Some(authored_at(BADGE_CHECK, true, Some(&command)))
         } else if content == &documentation() {
             Some(authored(&[], true))
         } else {
@@ -426,6 +540,27 @@ pub fn explicit(plain: String, command: &Command, presentation: Presentation) ->
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn diagnostic_width_resolution_shares_cap_and_zero_fallback() {
+        for (input, expected) in [(0, 100), (1, 1), (40, 40), (80, 80), (100, 100), (200, 100)] {
+            assert_eq!(super::resolved_diagnostic_width(input), expected);
+        }
+    }
+
+    #[test]
+    fn neutral_counted_headings_accent_authored_labels_and_dim_only_the_count() {
+        for label in ["Added", "Already present", "Removed", "Answers saved"] {
+            assert_eq!(
+                super::diagnostic_counted_label(label, 3, false),
+                format!("{label} (3)")
+            );
+            let styled = super::diagnostic_counted_label(label, 3, true);
+            assert_eq!(console::strip_ansi_codes(&styled), format!("{label} (3)"));
+            assert!(styled.contains(&format!("\x1b[1m\x1b[36m{label}\x1b[0m")));
+            assert!(styled.ends_with("\x1b[2m(3)\x1b[0m"));
+        }
+    }
+
     use super::*;
     use clap::{Arg, ArgAction, CommandFactory};
 
@@ -460,9 +595,37 @@ mod tests {
                     let trusted = render(&command, variant).to_string();
                     let output =
                         recover(&trusted, &root).expect("nested help resolves through graph");
-                    assert_eq!(strip(&output), trusted);
+                    assert_eq!(
+                        strip(&output),
+                        explicit(
+                            trusted.clone(),
+                            &root,
+                            Presentation {
+                                decorated: false,
+                                basic: false
+                            },
+                        ),
+                    );
                     assert!(output.contains("\x1b[36mUsage:"));
-                    for line in trusted.lines() {
+                    let plain = strip(&output);
+                    let words = prose(&plain);
+                    let path = command.get_bin_name().unwrap();
+                    assert!(words.contains(&format!("Show help for {path}")), "{plain}");
+                    assert_eq!(plain.matches("Documentation:").count(), 1);
+                    assert!(plain.ends_with(&format!("  {DOCUMENTATION_URL}\n")));
+                    assert!(command.find_subcommand("help").is_none());
+                    let blocks = match path {
+                        "hydragen repo install badge" => BADGE_INSTALL,
+                        "hydragen repo refresh badge" => BADGE_REFRESH,
+                        "hydragen repo check badge" => BADGE_CHECK,
+                        _ => &[],
+                    };
+                    for block in blocks {
+                        if let Prose(text) = block {
+                            assert!(words.contains(&prose(text)), "{text}: {plain}");
+                        }
+                    }
+                    for line in strip(&output).lines() {
                         assert!(
                             line.trim() == DOCUMENTATION_URL
                                 || console::measure_text_width(line) <= width,
@@ -475,6 +638,63 @@ mod tests {
                         syntax.render(false, width)
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn typed_bullets_wrap_beneath_text_through_native_renderer_in_every_variant() {
+        const ITEM: &str = "A deliberately long parallel rule with enough ordinary words to require several wrapped continuation lines even at the widest reviewed terminal width of one hundred columns.";
+        const BLOCKS: &[Block] = &[
+            Heading("Input:"),
+            Block::Bullets(&[ITEM, "A second short rule."]),
+            Prose("A separate paragraph."),
+            Prose("Another paragraph."),
+            Heading("Examples:"),
+            Example("hydragen init"),
+            Example("hydragen init --name rules"),
+        ];
+        for width in [40, 80, 100] {
+            let command = Command::new("proof").term_width(width);
+            for variant in [Variant::Short, Variant::Long] {
+                let mut layouts = Vec::new();
+                for decorated in [false, true] {
+                    let content = authored_at(BLOCKS, decorated, Some(&command));
+                    let output = trim_line_ends(render(
+                        &command
+                            .clone()
+                            .help_template("{after-help}")
+                            .after_help(content),
+                        variant,
+                    ));
+                    let plain = strip(&output);
+                    let list = plain
+                        .split_once("  - ")
+                        .unwrap()
+                        .1
+                        .split_once("\n  - A second")
+                        .unwrap()
+                        .0;
+                    let lines = list.lines().collect::<Vec<_>>();
+                    assert!(lines.len() > 1, "{width}: bullet must actually wrap");
+                    assert_eq!(prose(list), ITEM);
+                    for continuation in &lines[1..] {
+                        assert!(continuation.starts_with("    "), "{width}: {plain}");
+                        assert!(!continuation.starts_with("     "), "{width}: {plain}");
+                    }
+                    assert!(plain.contains("\n  - A second short rule.\n\n  A separate"));
+                    assert!(plain.contains("paragraph.\n\n  Another"));
+                    assert!(plain.contains("Examples:\n  hydragen init\n\n  hydragen"));
+                    for line in plain.lines() {
+                        assert!(
+                            line.trim() == DOCUMENTATION_URL
+                                || console::measure_text_width(line) <= width,
+                            "{width}: {line}"
+                        );
+                    }
+                    layouts.push(plain);
+                }
+                assert_eq!(layouts[0], layouts[1]);
             }
         }
     }
@@ -564,6 +784,7 @@ mod tests {
                 let blocks = match command.get_name() {
                     "init" => INIT,
                     "add" => ADD,
+                    "remove" => REMOVE,
                     _ => &[],
                 };
                 for block in blocks {
@@ -574,7 +795,7 @@ mod tests {
                         Example(text) => {
                             assert!(output.contains(&format!("{literal}{text}{literal:#}")));
                         }
-                        Prose(_) => {}
+                        Prose(_) | Block::Bullets(_) => {}
                     }
                 }
                 // Normal prose has no leading style and follows native wrapping.
@@ -614,6 +835,7 @@ mod tests {
                     let blocks = match command.get_name() {
                         "init" => INIT,
                         "add" => ADD,
+                        "remove" => REMOVE,
                         _ => &[],
                     };
                     let words = prose(&plain);
@@ -628,6 +850,11 @@ mod tests {
                                         console::measure_text_width(line) + indent <= 40,
                                         "{line:?}"
                                     );
+                                }
+                            }
+                            Block::Bullets(items) => {
+                                for text in *items {
+                                    assert!(words.contains(&prose(text)), "{text}: {plain}");
                                 }
                             }
                             Heading(_) => {}
@@ -758,6 +985,7 @@ mod tests {
         for (name, summary) in [
             ("init", "Set up the current directory as a layer"),
             ("add", "Add one or more layers to the current layer"),
+            ("remove", "Remove dependencies from the current layer"),
         ] {
             assert_eq!(
                 root.find_subcommand(name)
@@ -831,10 +1059,8 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(examples.contains(&"hydragen add ../shared-config".to_owned()));
         assert!(examples.contains(&"hydragen add ./rules ../shared-tooling".to_owned()));
-        assert!(examples.contains(&"hydragen --non-interactive add ../ui".to_owned()));
-        assert!(examples.contains(&"hydragen add ../ui --answers answers.json".to_owned()));
         assert!(examples.contains(
-            &"hydragen add ../ui --answers '{\"ui\":{\"variant\":\"primary\"}}'".to_owned()
+            &"hydragen add ../ui --answers '{\"../ui\":{\"variant\":\"primary\"}}'".to_owned()
         ));
     }
 

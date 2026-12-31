@@ -123,10 +123,24 @@ To recover:
 
 For `add`, checks cover the current layer, all existing direct local dependencies,
 and all requested local targets, including repeats, answer-only updates, and
-formatting-only updates. One failed check prevents the entire update. Add does
-not traverse dependency chains for compatibility or fetch published sources;
-offline acceptance of a published reference establishes neither its existence nor
-its compatibility. Future operations must check the layers they actually process.
+formatting-only updates. One failed check prevents the entire update.
+Genuinely new local relationships also check for a path back to the destination,
+including compatibility of transitive local layers that must be read for that
+check. Re-adds and answer-only/formatting-only updates do not gain a transitive
+audit. Published sources are not fetched; offline acceptance of a published
+reference establishes neither its existence nor its compatibility.
+
+For `remove`, check the selected current layer before interpreting dependencies
+or answers, and preserve its accepted declaration text through the candidate
+proof and update. Name-based selection also needs compatibility for every local
+source whose identity is required. Exact-reference selection and cleanup do not
+depend on source identity or eligibility. An optional selected-source lookup for
+the supplementary display name may silently fall back to the reference alone
+when that source is ineligible. This does not bypass the current-layer gate or
+allow unrelated invalid data to change.
+See the [removal integration decision](../openspec/changes/integrate-main-removal/design.md)
+for the operation-specific boundary. Future operations must check the layers
+they actually process.
 
 ## Maintaining the declaration
 

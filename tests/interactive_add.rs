@@ -1,11 +1,13 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 mod add_diagnostic_support;
 mod add_pty_support;
+mod diagnostic_assert_support;
 mod diagnostic_body_support;
+mod diagnostic_style_support;
 mod permission_support;
 use add_pty_support::{Output, Settings, run};
 
@@ -33,7 +35,7 @@ fn verification_family_at_review_widths_uses_same_public_contract_as_captured_ou
             .map(String::as_str)
             .collect::<Vec<_>>();
         for width in [40, 80, 100, 120] {
-            let mut graph_file_body = None;
+            let mut graph_file_body: Option<String> = None;
             for (mode, environment) in [("styled", &[][..]), ("plain", &[("NO_COLOR", "1")][..])] {
                 let output = run(
                     &case.invocation,
@@ -56,15 +58,7 @@ fn verification_family_at_review_widths_uses_same_public_contract_as_captured_ou
                     assert!(!output.raw.contains('\x1b'), "{}", output.raw);
                     assert!(output.plain().starts_with("\nError:"));
                 }
-                assert!(
-                    output
-                        .raw
-                        .lines()
-                        .skip(2)
-                        .all(|line| !line.contains('\x1b')),
-                    "details must remain neutral: {}",
-                    output.raw
-                );
+                diagnostic_style_support::assert_compact_roles(&output.raw, mode == "styled");
                 case.assert_diagnostic(&output.plain());
                 if *label == "graph-file" {
                     let plain = output.plain();
@@ -73,10 +67,12 @@ fn verification_family_at_review_widths_uses_same_public_contract_as_captured_ou
                         .or_else(|| plain.strip_prefix('\n'))
                         .unwrap();
                     if let Some(styled_body) = &graph_file_body {
-                        assert_eq!(
-                            body, styled_body,
-                            "transitive file cause changed with styling at width {width}"
-                        );
+                        // Severity icons consume different headline widths.
+                        // Supporting fields, inner-edge paths, and the cause
+                        // still have to match byte-for-byte across modes.
+                        let atoms = case.literal_atoms();
+                        let literals = atoms.iter().map(String::as_str).collect::<Vec<_>>();
+                        diagnostic_assert_support::same_width_modes(body, styled_body, &literals);
                     } else {
                         graph_file_body = Some(body.to_owned());
                     }
@@ -113,7 +109,8 @@ fn terminal_alias_noop_preserves_stored_reference_inode_mtime_and_symlink_target
                 },
             );
             assert!(output.status.success(), "{}", output.plain());
-            let expected = "No changes needed: rules is already a dependency of app.\n";
+            let expected =
+                "No changes needed: ../rules-link (rules) is already a dependency of app.\n";
             assert_eq!(
                 output.plain(),
                 if mode == "styled" {
@@ -181,7 +178,7 @@ fn formatting_only_terminal_result_is_green_then_canonical_repeat_is_blue() {
                 let message = if formatted {
                     "Formatted layer manifest for app.\n"
                 } else {
-                    "No changes needed: rules is already a dependency of app.\n"
+                    "No changes needed: ../rules (rules) is already a dependency of app.\n"
                 };
                 assert_eq!(
                     output.plain(),
@@ -330,7 +327,8 @@ fn single_results_at_review_widths_cover_names_repeats_aliases_and_unrequested_d
                     } else {
                         ("Added ", " to ")
                     };
-                    let sentence = format!("{prefix}{name}{relation}{destination}.\n");
+                    let dependency = format!("{reference} ({name})");
+                    let sentence = format!("{prefix}{dependency}{relation}{destination}.\n");
                     if mode == "styled" {
                         let symbol = if already_present { "ℹ" } else { "✓" };
                         assert_eq!(output.plain(), format!("\n{symbol} {sentence}"));
@@ -345,7 +343,7 @@ fn single_results_at_review_widths_cover_names_repeats_aliases_and_unrequested_d
                             format!(
                                 "\n{}{}{}{}{}\n",
                                 text.apply_to(format!("{symbol} {prefix}")),
-                                names.apply_to(name),
+                                names.apply_to(&dependency),
                                 text.apply_to(relation),
                                 names.apply_to(destination),
                                 text.apply_to(".")
@@ -402,17 +400,17 @@ fn two_effective_results_at_review_widths_keep_grouping_including_one_added_one_
                 (
                     "added",
                     "[]",
-                    "Dependencies updated for app.\n\nAdded (2)\n  tooling\n  rules\n",
+                    "Dependencies updated for app.\n\nAdded (2)\n  ../tooling (tooling)\n  ../rules (rules)\n",
                 ),
                 (
                     "present",
                     "\n  - ../rules\n  - ../tooling\n  - ../unrequested",
-                    "No changes needed for app.\n\nAlready present (2)\n  tooling\n  rules\n",
+                    "No changes needed for app.\n\nAlready present (2)\n  ../tooling (tooling)\n  ../rules (rules)\n",
                 ),
                 (
                     "mixed",
                     "[../rules, ../unrequested]",
-                    "Dependencies updated for app.\n\nAdded (1)\n  tooling\n\nAlready present (1)\n  rules\n",
+                    "Dependencies updated for app.\n\nAdded (1)\n  ../tooling (tooling)\n\nAlready present (1)\n  ../rules (rules)\n",
                 ),
             ] {
                 let fixture = Fixture::new();
@@ -517,7 +515,7 @@ fn all_terminal_mixed_success_and_noop_are_compact_with_normal_foreground_detail
                     line.trim_end_matches('\r'),
                     format!(
                         "{} {}",
-                        style.clone().bold().apply_to(label),
+                        diagnostic_style_support::authored_label(label),
                         style.clone().dim().apply_to(format!("({count}"))
                     )
                 );
@@ -531,12 +529,12 @@ fn all_terminal_mixed_success_and_noop_are_compact_with_normal_foreground_detail
         if label.starts_with("mixed") {
             assert_eq!(
                 plain,
-                "\n✓ Dependencies updated for app.\n\nAdded (2)\n  @example/shared-rules\n  tooling\n\nAlready present (1)\n  old\n"
+                "\n✓ Dependencies updated for app.\n\nAdded (2)\n  ../rules (@example/shared-rules)\n  ../tooling (tooling)\n\nAlready present (1)\n  ../old (old)\n"
             );
         } else {
             assert_eq!(
                 plain,
-                "\nℹ No changes needed for app.\n\nAlready present (2)\n  @example/shared-rules\n  old\n"
+                "\nℹ No changes needed for app.\n\nAlready present (2)\n  ../rules (@example/shared-rules)\n  ../old (old)\n"
             );
         }
         output.evidence(label);
@@ -553,7 +551,7 @@ fn grouped_noop_info_obeys_plain_controls_without_writes_or_stderr_output() {
     let original = "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../rules\n  - ../tooling\n";
     fs::write(&path, original).unwrap();
     let before = fs::metadata(&path).unwrap();
-    let expected = "No changes needed for app.\n\nAlready present (2)\n  tooling\n  rules\n";
+    let expected = "No changes needed for app.\n\nAlready present (2)\n  ../tooling (tooling)\n  ../rules (rules)\n";
     for control in [
         "no-color",
         "clicolor-zero",
@@ -656,23 +654,25 @@ fn missing_current_layer_is_concise_in_styled_and_plain_terminals() {
             );
             assert_eq!(output.status.exit_code(), 1);
             let plain = output.plain();
+            assert_eq!(plain.starts_with('\n'), mode != "ci", "{plain:?}");
+            assert!(!plain.starts_with("\n\n"), "{plain:?}");
             if mode == "styled" {
-                assert_eq!(plain, format!("\n✕ {expected}"));
+                diagnostic_assert_support::equivalent(
+                    &plain,
+                    &format!("\n✕ {expected}"),
+                    &["hydragen init"],
+                );
                 assert!(output.raw.lines().nth(1).unwrap().contains("\x1b[31m"));
-                for line in output.raw.lines().skip(2) {
-                    assert!(
-                        !line.contains('\x1b'),
-                        "details must stay neutral: {line:?}"
-                    );
-                }
+                diagnostic_style_support::assert_compact_roles(&output.raw, true);
             } else {
-                assert_eq!(
-                    plain,
-                    if mode == "ci" {
-                        expected.into()
+                diagnostic_assert_support::equivalent(
+                    &plain,
+                    &if mode == "ci" {
+                        expected.to_owned()
                     } else {
                         format!("\n{expected}")
-                    }
+                    },
+                    &["hydragen init"],
                 );
                 assert!(!output.raw.contains('\x1b'));
             }
@@ -704,9 +704,7 @@ fn all_terminal_errors_are_grouped_in_order_and_only_the_headline_is_red() {
         plain.starts_with("\n✕ Error: Dependency checks failed (4 errors).\n"),
         "{plain}"
     );
-    for line in output.raw.lines().skip(2) {
-        assert!(!line.contains('\x1b'));
-    }
+    diagnostic_style_support::assert_compact_roles(&output.raw, true);
     let mut last = 0;
     for phrase in [
         "Source '../missing'",
@@ -768,9 +766,9 @@ fn explicit_disables_ci_and_dumb_term_win_over_forced_colour_on_real_terminals()
             assert_eq!(
                 output.plain(),
                 if label == "ci-force" {
-                    "Added rules to app.\n"
+                    "Added ../rules (rules) to app.\n"
                 } else {
-                    "\nAdded rules to app.\n"
+                    "\nAdded ../rules (rules) to app.\n"
                 }
             );
             output.evidence(&format!("single-{label}-added-{width}"));
@@ -786,9 +784,9 @@ fn explicit_disables_ci_and_dumb_term_win_over_forced_colour_on_real_terminals()
             assert_eq!(
                 output.plain(),
                 if label == "ci-force" {
-                    "No changes needed: rules is already a dependency of app.\n"
+                    "No changes needed: ../rules (rules) is already a dependency of app.\n"
                 } else {
-                    "\nNo changes needed: rules is already a dependency of app.\n"
+                    "\nNo changes needed: ../rules (rules) is already a dependency of app.\n"
                 }
             );
             assert!(!output.raw.contains('\x1b'));
@@ -829,7 +827,10 @@ fn mixed_stream_redirection_stays_plain_despite_force_and_does_not_prompt() {
             let file = fs::read_to_string(&capture).unwrap_or_default();
             let combined = format!("{}{file}", output.raw);
             assert!(!combined.contains('\x1b'), "{stream}: {combined}");
-            assert_eq!(combined.replace('\r', ""), "Added rules to app.\n");
+            assert_eq!(
+                combined.replace('\r', ""),
+                "Added ../rules (rules) to app.\n"
+            );
             assert!(!combined.contains(['✓', 'ℹ']));
             output.evidence(&format!("single-redirect-{stream}-added-{width}"));
             let output = fixture.run(
@@ -841,7 +842,7 @@ fn mixed_stream_redirection_stays_plain_despite_force_and_does_not_prompt() {
             let combined = format!("{}{file}", output.raw);
             assert_eq!(
                 combined.replace('\r', ""),
-                "No changes needed: rules is already a dependency of app.\n"
+                "No changes needed: ../rules (rules) is already a dependency of app.\n"
             );
             output.evidence(&format!("single-redirect-{stream}-present-{width}"));
             let output = fixture.run(&["add", "../missing"], settings());
@@ -849,7 +850,11 @@ fn mixed_stream_redirection_stays_plain_despite_force_and_does_not_prompt() {
             let file = fs::read_to_string(&capture).unwrap_or_default();
             let combined = format!("{}{file}", output.raw);
             assert!(!combined.contains('\x1b'));
-            assert!(combined.contains("Error: Could not resolve local directory '../missing'."));
+            assert!(diagnostic_assert_support::contains(
+                &combined,
+                "Error: Could not resolve local directory '../missing'.",
+                &["../missing"]
+            ));
         }
     }
 }
@@ -885,26 +890,18 @@ fn terminal_help_and_usage_failures_share_style_gates_without_discovery() {
             assert_eq!(output.status.exit_code(), 2);
             assert!(output.raw.contains("\x1b[31m"), "{}", output.raw);
             assert!(output.plain().starts_with("\n✕ Error:"));
-            let mut syntax = false;
-            for line in output.raw.lines().skip(2) {
-                let plain = console::strip_ansi_codes(line);
-                if plain.trim_start().starts_with("Usage:") {
-                    syntax = true;
-                }
-                if plain.trim().is_empty() || plain.trim_start().starts_with("Example:") {
-                    syntax = false;
-                }
-                if syntax {
-                    assert!(!line.contains("\x1b[31m"), "{line:?}");
-                } else {
-                    assert!(!line.contains('\x1b'), "{line:?}");
-                }
-            }
+            diagnostic_style_support::assert_compact_roles(&output.raw, true);
         }
         assert!(!output.plain().contains("Warning:"));
         assert!(!output.plain().contains("Could not add dependencies"));
         if label == "missing-args-40" {
-            assert!(output.plain().contains("Add requires at least one source."));
+            let plain = output.plain();
+            let headline = plain.trim_start_matches('\n').split("\n\n").next().unwrap();
+            diagnostic_assert_support::equivalent(
+                headline,
+                "✕ Error: Add requires at least one source.",
+                &[],
+            );
             assert!(output.plain().contains("<SOURCE>..."));
         }
         output.evidence(label);
@@ -928,14 +925,34 @@ fn narrow_terminals_and_long_scoped_names_keep_compact_results_and_full_names() 
         },
     );
     assert!(output.status.success());
-    assert_eq!(output.plain(), format!("\n✓ Added {name} to app.\n"));
+    assert_eq!(
+        output.plain(),
+        format!("\n✓ Added ../rules ({name}) to app.\n")
+    );
     assert_eq!(output.plain().matches(&name).count(), 1);
     output.evidence("long-scoped-name-32");
     fixture.layer("conflict", &name);
     let existing = fs::canonicalize(fixture.root.path().join("rules")).unwrap();
     let requested = fs::canonicalize(fixture.root.path().join("conflict")).unwrap();
-    let existing_label = format!("Existing source path: {}", existing.display());
-    let requested_label = format!("Requested source path: {}", requested.display());
+    let parent = fixture
+        .app
+        .canonicalize()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_owned();
+    let existing_label = format!(
+        "Existing source path: {}",
+        Path::new("..")
+            .join(existing.strip_prefix(&parent).unwrap())
+            .display()
+    );
+    let requested_label = format!(
+        "Requested source path: {}",
+        Path::new("..")
+            .join(requested.strip_prefix(&parent).unwrap())
+            .display()
+    );
     let original = fs::read(fixture.app.join("layer.yaml")).unwrap();
     for width in [32, 80] {
         let output = fixture.run(
@@ -973,14 +990,33 @@ fn duplicate_warning_uses_shared_yellow_headline_once_before_red_errors() {
         "{\"name\":\"ignored\",\"hydragen\":\"=0.1.0\"}",
     )
     .unwrap();
-    let output = fixture.run(&["add", "../rules", "../rules"], Settings::default());
-    let plain = output.plain();
-    assert!(!output.status.success());
-    assert!(output.raw.contains("\x1b[33m"));
-    assert!(output.raw.contains("\x1b[31m"));
-    assert_eq!(plain.matches("▲ Warning:").count(), 1);
-    assert!(plain.find("▲ Warning:").unwrap() < plain.find("✕ Error:").unwrap());
-    assert!(plain.contains("layer.yaml and layer.json."));
-    assert!(plain.contains("layer.yaml takes priority"));
-    output.evidence("warning-before-errors-80");
+    for width in [20, 40, 80] {
+        let output = fixture.run(
+            &["add", "../rules", "../rules"],
+            Settings {
+                width,
+                ..Settings::default()
+            },
+        );
+        let plain = output.plain();
+        assert!(!output.status.success());
+        assert!(output.raw.contains("\x1b[33m"));
+        assert!(output.raw.contains("\x1b[31m"));
+        assert_eq!(plain.matches("▲ Warning:").count(), 1);
+        assert!(plain.find("▲ Warning:").unwrap() < plain.find("✕ Error:").unwrap());
+        // Paths differ in length between hosts, so authored prose may wrap at
+        // different words. Filenames must remain intact, not merely equivalent
+        // after whitespace normalization.
+        let filenames = ["layer.yaml", "layer.json"];
+        assert!(
+            diagnostic_assert_support::contains(&plain, "layer.yaml and layer.json.", &filenames),
+            "{plain}"
+        );
+        assert!(
+            diagnostic_assert_support::contains(&plain, "layer.yaml takes priority", &filenames),
+            "{plain}"
+        );
+        diagnostic_style_support::assert_compact_roles(&output.raw, true);
+        output.evidence(&format!("warning-before-errors-{width}"));
+    }
 }

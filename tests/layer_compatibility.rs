@@ -403,7 +403,7 @@ fn accepted_multispace_requirements_survive_combined_answer_only_and_formatting_
                 expected["dependencies"] = json!(["../source"]);
             }
             if mode == "formatting-only" {
-                expected["answers"] = json!({"source":{"q":false}});
+                expected["answers"] = json!({"../source":{"q":false}});
             }
             let (path, original) = write(&app, &expected, format);
             let plan = prepare_add(&app, &["../source".into()]).unwrap();
@@ -411,7 +411,7 @@ fn accepted_multispace_requirements_survive_combined_answer_only_and_formatting_
             let questions = prepare_questions(&plan).unwrap();
             let answers = questions
                 .complete(
-                    &SuppliedAnswers::from_value(json!({"source":{"q":false}}), None).unwrap(),
+                    &SuppliedAnswers::from_value(json!({"../source":{"q":false}}), None).unwrap(),
                 )
                 .unwrap();
             assert_eq!(
@@ -425,7 +425,7 @@ fn accepted_multispace_requirements_survive_combined_answer_only_and_formatting_
             )
             .unwrap();
             expected["dependencies"] = json!(["../source"]);
-            expected["answers"] = json!({"source":{"q":false}});
+            expected["answers"] = json!({"../source":{"q":false}});
             let decoded = parse_source(&path, format, candidate.clone()).unwrap();
             assert_eq!(decoded.document, expected);
             assert_eq!(decoded.compatibility, REQUIREMENT);
@@ -510,7 +510,7 @@ fn repeats_recheck_current_and_existing_direct_source_support_before_noop_or_que
             &app,
             &json!({
                 "name":"app","hydragen":if unsupported_current { "=9.0.0" } else { "=0.1.0" },
-                "dependencies":["../source"],"answers":{"source":{"q":false}}
+                "dependencies":["../source"],"answers":{"../source":{"q":false}}
             }),
             F::Json,
         );

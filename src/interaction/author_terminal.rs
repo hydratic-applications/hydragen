@@ -368,13 +368,10 @@ fn terminal_driver() {
             )
             .unwrap();
             if !is_reported_cancellation(&error) {
-                writeln!(
+                write!(
                     io::stderr().lock(),
                     "{}",
-                    presentation.diagnostic(
-                        crate::presentation::Severity::Error,
-                        &crate::diagnostics::error_message(&error),
-                    )
+                    crate::diagnostics::render_error(&error, presentation)
                 )
                 .unwrap();
             }

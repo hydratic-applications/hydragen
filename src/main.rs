@@ -12,6 +12,8 @@ mod badge_provider;
 mod badge_repository;
 mod badge_root;
 mod diagnostic_body;
+mod diagnostic_layout;
+mod diagnostic_paths;
 mod diagnostics;
 mod help;
 mod interaction;
@@ -75,6 +77,8 @@ enum Command {
     Init(InitArgs),
     /// Add one or more layers to the current layer
     Add(AddArgs),
+    /// Remove dependencies from the current layer
+    Remove(RemoveArgs),
     /// Maintain repository support badges
     Repo(RepoArgs),
 }
@@ -106,7 +110,7 @@ struct InstallArgs {
 #[derive(Subcommand)]
 enum InstallCommand {
     /// Install a support badge (not yet available)
-    #[command(after_help = help::BADGE_INSTALL)]
+    #[command(after_help = help::badge_install())]
     Badge {
         /// Request required-check enforcement after installation (not yet available)
         #[arg(long)]
@@ -124,7 +128,7 @@ struct RefreshArgs {
 #[derive(Subcommand)]
 enum RefreshCommand {
     /// Refresh an existing stored-text support badge from the layer declaration
-    #[command(after_help = help::BADGE_REFRESH)]
+    #[command(after_help = help::badge_refresh())]
     Badge,
 }
 
@@ -138,8 +142,21 @@ struct CheckArgs {
 #[derive(Subcommand)]
 enum CheckCommand {
     /// Check that a stored-text support badge matches the layer declaration
-    #[command(after_help = help::BADGE_CHECK)]
+    #[command(after_help = help::badge_check())]
     Badge,
+}
+
+#[derive(Args)]
+#[command(
+    next_line_help = true,
+    help_template = help::usage_template(),
+    before_help = "",
+    after_help = help::remove()
+)]
+struct RemoveArgs {
+    /// Select declared layer names or exact stored dependency references
+    #[arg(value_name = "LAYER", required = true, num_args = 1..)]
+    layers: Vec<String>,
 }
 
 #[derive(Args)]
@@ -171,7 +188,7 @@ struct InitArgs {
     #[arg(short = 'n', long)]
     name: Option<String>,
 
-    /// Credit a person or organisation: a name or Name <email> (URL)
+    /// Credit a person or organisation: a name or Name <email> (URL); contacts optional
     #[arg(short = 'a', long)]
     author: Option<String>,
 
@@ -211,14 +228,18 @@ fn main() -> ExitCode {
     match run(cli, presentation, &invocation) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            if let Some(install) = error.downcast_ref::<badge_install_command::InvocationError>() {
+            // Borrow through typed layer-context wrappers without dropping the
+            // error that owns the badge session and interrupt registration.
+            let original = diagnostics::original_error(error.as_ref());
+            if let Some(install) = original.downcast_ref::<badge_install_command::InvocationError>()
+            {
                 install.warn_preparation_duplicates(presentation, &invocation);
             }
-            if !interaction::is_reported_cancellation(error.as_ref())
-                && !error
+            if !interaction::is_reported_cancellation(original)
+                && !original
                     .downcast_ref::<badge_install_command::InvocationError>()
                     .is_some_and(badge_install_command::InvocationError::is_reported_cancellation)
-                && !error
+                && !original
                     .downcast_ref::<badge_install_command::init::InvocationError>()
                     .is_some_and(
                         badge_install_command::init::InvocationError::is_reported_cancellation,
@@ -226,13 +247,10 @@ fn main() -> ExitCode {
             {
                 let mut stderr = io::stderr().lock();
                 let _ = invocation.begin(&mut stderr).and_then(|()| {
-                    writeln!(
+                    write!(
                         stderr,
                         "{}",
-                        presentation.diagnostic(
-                            presentation::Severity::Error,
-                            &diagnostics::error_message(error.as_ref())
-                        )
+                        diagnostics::render_error(error.as_ref(), presentation)
                     )
                 });
             }
@@ -336,6 +354,12 @@ fn run(
         Command::Add(_) => {
             std::env::current_dir().map_err(diagnostics::AddCommandError::CurrentDirectory)?
         }
+        Command::Remove(arguments) => std::env::current_dir().map_err(|source| {
+            diagnostics::RemoveCommandError::CurrentDirectory {
+                source,
+                requests: arguments.layers.clone(),
+            }
+        })?,
         Command::Init(_) => std::env::current_dir()
             .map_err(|source| diagnostics::CliIoError::CurrentDirectory { source }.into_io())?,
         Command::Repo(_) => std::env::current_dir().map_err(badge_cli::Error::CurrentDirectory)?,
@@ -411,115 +435,299 @@ fn run_in_with(
         &author_discovery::Preparation,
     ) -> io::Result<interaction::InitInput>,
 ) -> Result<(), Box<dyn Error>> {
-    match cli.command {
-        Command::Init(arguments) => {
-            let input_flags = arguments.name.is_some()
-                || arguments.author.is_some()
-                || arguments.author_email.is_some()
-                || arguments.author_url.is_some()
-                || arguments.description.is_some()
-                || arguments.format.is_some();
-            let mode = select_mode(input_flags, cli.non_interactive);
-            let inspection = inspect_init(directory)?;
-            diagnostics::warn_duplicates(inspection.discovery(), presentation, invocation);
-            let prepared = inspection.prepare()?;
-            // Availability and baseline refusal leave the ordinary injected
-            // author/input route intact. Only an enabled guided route owns OS
-            // interrupts, and it must do so before author workers can start.
-            hydragen::compatibility::ensure_ready()?;
-            if let Some(route) = badge_install_command::init::route(mode)? {
-                return badge_install_command::init::run(
-                    route,
-                    prepared,
+    let init_target = matches!(&cli.command, Command::Init(_));
+    let result = (|| {
+        match cli.command {
+            Command::Remove(arguments) => {
+                let mut delivery = OperationDelivery {
+                    output: &mut io::stdout().lock(),
+                    root: None,
+                };
+                let result = run_remove_delivering(
+                    directory,
+                    &arguments.layers,
                     presentation,
                     invocation,
-                    start,
-                )
-                .map_err(|error| Box::new(error) as Box<dyn Error>);
-            }
-            let author = prepare_author(
-                mode,
-                directory,
-                hydragen::compatibility::ensure_ready,
-                start,
-            )?;
-            // Keep the theme through selection, writing, and the guided outro;
-            // dropping it resets cliclack on every success or error path.
-            let session = (mode == Mode::Guided)
-                .then(|| interaction::GuidedSession::install_with(presentation, invocation));
-            let interaction::InitInput { metadata, format } = if mode == Mode::Guided {
-                let (default_name, preparation) = author.as_ref().expect("guided preparation");
-                collect(
-                    default_name.as_deref(),
-                    session.as_ref().expect("guided mode installs its theme"),
-                    preparation,
-                )?
-            } else {
-                let format = arguments.format.as_deref().map_or_else(
-                    LayerManifestFormat::default,
-                    |extension| {
-                        LayerManifestFormat::ALL
-                            .into_iter()
-                            .find(|format| format.extension() == extension)
-                            .expect("clap validates format choices")
-                    },
+                    &mut delivery,
                 );
-                interaction::InitInput {
-                    metadata: flag_metadata(arguments, directory)?,
-                    format,
-                }
-            };
-            let created = create_init(prepared, &metadata, format).inspect_err(|failure| {
-                if let Some(discovery) = &failure.discovery {
-                    diagnostics::warn_duplicates(discovery, presentation, invocation);
-                }
-            })?;
-            diagnostics::report_observation(&created, presentation, invocation);
-            interaction::finish(mode, &created.path, presentation, invocation)?;
-        }
-        Command::Add(arguments) => {
-            return run_add_with(
-                directory,
-                &arguments.sources,
-                arguments.answers.as_deref(),
-                cli.non_interactive,
-                presentation,
-                invocation,
-                &mut io::stdout().lock(),
-            )
-            .map_err(Into::into);
-        }
-        Command::Repo(arguments) => {
-            let refresh = match arguments.command {
-                RepoCommand::Install(InstallArgs {
-                    command: InstallCommand::Badge { require_check },
-                }) => {
-                    // Direct-directory callers keep the same gate and owned
-                    // error lifetime; they cannot bypass startup registration.
-                    return run_badge_install(
-                        require_check,
-                        cli.non_interactive,
+                return result.map_err(|error| match &delivery.root {
+                    Some(root) => diagnostics::in_layer(Box::new(error), root, directory),
+                    None => Box::new(error) as Box<dyn Error>,
+                });
+            }
+            Command::Init(arguments) => {
+                let input_flags = arguments.name.is_some()
+                    || arguments.author.is_some()
+                    || arguments.author_email.is_some()
+                    || arguments.author_url.is_some()
+                    || arguments.description.is_some()
+                    || arguments.format.is_some();
+                let mode = select_mode(input_flags, cli.non_interactive);
+                let inspection = inspect_init(directory)?;
+                diagnostics::warn_duplicates_in(
+                    inspection.discovery(),
+                    Some(directory),
+                    directory,
+                    presentation,
+                    invocation,
+                );
+                let prepared = inspection.prepare()?;
+                // Only an enabled guided badge route owns OS interrupts, and it
+                // must do so before author workers can start. Ordinary routes
+                // retain the injected input/discovery boundary.
+                hydragen::compatibility::ensure_ready()?;
+                if let Some(route) = badge_install_command::init::route(mode)? {
+                    return badge_install_command::init::run(
+                        route,
+                        prepared,
                         presentation,
                         invocation,
-                        || Ok(directory.to_owned()),
-                    );
+                        start,
+                    )
+                    .map_err(|error| Box::new(error) as Box<dyn Error>);
                 }
-                RepoCommand::Refresh(RefreshArgs {
-                    command: RefreshCommand::Badge,
-                }) => true,
-                RepoCommand::Check(CheckArgs {
-                    command: CheckCommand::Badge,
-                }) => false,
-            };
-            badge_cli::run(
+                let author = prepare_author(
+                    mode,
+                    directory,
+                    hydragen::compatibility::ensure_ready,
+                    start,
+                )?;
+                // Keep the theme through selection, writing, and the guided outro;
+                // dropping it resets cliclack on every success or error path.
+                let session = (mode == Mode::Guided)
+                    .then(|| interaction::GuidedSession::install_with(presentation, invocation));
+                let interaction::InitInput { metadata, format } = if mode == Mode::Guided {
+                    let (default_name, preparation) = author.as_ref().expect("guided preparation");
+                    collect(
+                        default_name.as_deref(),
+                        session.as_ref().expect("guided mode installs its theme"),
+                        preparation,
+                    )?
+                } else {
+                    let format = arguments.format.as_deref().map_or_else(
+                        LayerManifestFormat::default,
+                        |extension| {
+                            LayerManifestFormat::ALL
+                                .into_iter()
+                                .find(|format| format.extension() == extension)
+                                .expect("clap validates format choices")
+                        },
+                    );
+                    interaction::InitInput {
+                        metadata: flag_metadata(arguments, directory)?,
+                        format,
+                    }
+                };
+                let created = create_init(prepared, &metadata, format).inspect_err(|failure| {
+                    if let Some(discovery) = &failure.discovery {
+                        diagnostics::warn_duplicates_in(
+                            discovery,
+                            Some(directory),
+                            directory,
+                            presentation,
+                            invocation,
+                        );
+                    }
+                })?;
+                complete_then_warn(
+                    || interaction::finish(mode, &created.path, presentation, invocation),
+                    || diagnostics::report_observation(&created, presentation, invocation),
+                )?;
+            }
+            Command::Add(arguments) => {
+                let mut delivery = OperationDelivery {
+                    output: &mut io::stdout().lock(),
+                    root: None,
+                };
+                let result = run_add_delivering(
+                    directory,
+                    &arguments.sources,
+                    arguments.answers.as_deref(),
+                    cli.non_interactive,
+                    presentation,
+                    invocation,
+                    &mut delivery,
+                );
+                return result.map_err(|error| match &delivery.root {
+                    Some(root) => diagnostics::in_layer(Box::new(error), root, directory),
+                    None => Box::new(error) as Box<dyn Error>,
+                });
+            }
+            Command::Repo(arguments) => {
+                let refresh = match arguments.command {
+                    RepoCommand::Install(InstallArgs {
+                        command: InstallCommand::Badge { require_check },
+                    }) => {
+                        // Direct-directory callers retain the earliest gate and
+                        // owned error lifetime; no registration can precede it.
+                        return run_badge_install(
+                            require_check,
+                            cli.non_interactive,
+                            presentation,
+                            invocation,
+                            || Ok(directory.to_owned()),
+                        );
+                    }
+                    RepoCommand::Refresh(RefreshArgs {
+                        command: RefreshCommand::Badge,
+                    }) => true,
+                    RepoCommand::Check(CheckArgs {
+                        command: CheckCommand::Badge,
+                    }) => false,
+                };
+                badge_cli::run(
+                    directory,
+                    refresh,
+                    presentation,
+                    invocation,
+                    &mut io::stdout().lock(),
+                )?;
+            }
+        }
+        Ok(())
+    })();
+    if init_target {
+        result.map_err(|source| diagnostics::in_layer(source, directory, directory))
+    } else {
+        result
+    }
+}
+
+struct OperationDelivery<'a, W> {
+    output: &'a mut W,
+    root: Option<std::path::PathBuf>,
+}
+
+#[cfg(test)]
+fn run_remove(
+    directory: &std::path::Path,
+    requests: &[String],
+    presentation: presentation::Presentation,
+    output: &mut impl Write,
+) -> Result<(), diagnostics::RemoveCommandError> {
+    run_remove_with(
+        directory,
+        requests,
+        presentation,
+        &presentation::InvocationOutput::new(false),
+        output,
+    )
+}
+
+#[cfg(test)]
+fn run_remove_with(
+    directory: &std::path::Path,
+    requests: &[String],
+    presentation: presentation::Presentation,
+    invocation: &presentation::InvocationOutput,
+    output: &mut impl Write,
+) -> Result<(), diagnostics::RemoveCommandError> {
+    run_remove_delivering(
+        directory,
+        requests,
+        presentation,
+        invocation,
+        &mut OperationDelivery { output, root: None },
+    )
+}
+
+fn run_remove_delivering(
+    directory: &std::path::Path,
+    requests: &[String],
+    presentation: presentation::Presentation,
+    invocation: &presentation::InvocationOutput,
+    delivery: &mut OperationDelivery<'_, impl Write>,
+) -> Result<(), diagnostics::RemoveCommandError> {
+    use diagnostics::RemoveCommandError;
+    let plan = hydragen::removal::prepare_remove(directory, requests).map_err(|failure| {
+        for discovery in &failure.discoveries {
+            diagnostics::warn_duplicates_in(
+                discovery,
+                failure.directory.as_deref(),
                 directory,
-                refresh,
                 presentation,
                 invocation,
-                &mut io::stdout().lock(),
-            )?;
+            );
         }
+        RemoveCommandError::Verification {
+            failure,
+            invocation: directory.to_owned(),
+            requests: requests.to_vec(),
+        }
+    })?;
+    delivery.root = plan.current().path.parent().map(std::path::Path::to_owned);
+    for discovery in plan.discoveries() {
+        diagnostics::warn_duplicates_in(
+            discovery,
+            plan.current().path.parent(),
+            directory,
+            presentation,
+            invocation,
+        );
     }
+    let outcome =
+        hydragen::removal::apply_remove(&plan).map_err(|source| RemoveCommandError::Apply {
+            source,
+            requests: requests.to_vec(),
+        })?;
+    let output = &mut *delivery.output;
+    // A successful apply has committed replacement. Both write and flush failures
+    // must retain that state rather than claim that removal changed nothing.
+    complete_then_warn(
+        || {
+            invocation
+                .begin(output)
+                .and_then(|()| {
+                    output.write_all(
+                        presentation
+                            .remove_completion_in(
+                                &plan,
+                                &crate::diagnostic_paths::PathContext::new(
+                                    plan.current().path.parent(),
+                                    Some(directory),
+                                ),
+                            )
+                            .as_bytes(),
+                    )
+                })
+                .and_then(|()| output.flush())
+                .map_err(|source| RemoveCommandError::Completion {
+                    layer: match plan.destination() {
+                        hydragen::removal::RemovalDestination::Name(name) => name.clone(),
+                        hydragen::removal::RemovalDestination::LayerManifest(path) => {
+                            crate::diagnostic_paths::PathContext::selected(path)
+                                .value(path, crate::diagnostic_paths::PathRole::FileSystem)
+                                .display()
+                                .to_string()
+                        }
+                    },
+                    path: plan.current().path.clone(),
+                    source,
+                })
+        },
+        || {
+            diagnostics::removal::report_completed_in(
+                &outcome,
+                presentation,
+                invocation,
+                &crate::diagnostic_paths::PathContext::new(
+                    plan.current().path.parent(),
+                    Some(directory),
+                ),
+                &mut io::stderr().lock(),
+            )
+        },
+    )
+}
+
+/// Completion is fallible; routine warning delivery is best effort and cannot
+/// run after a returned prefix, body or flush failure.
+fn complete_then_warn<E>(
+    completion: impl FnOnce() -> Result<(), E>,
+    warning: impl FnOnce(),
+) -> Result<(), E> {
+    completion()?;
+    warning();
     Ok(())
 }
 
@@ -558,6 +766,7 @@ fn run_add(
     )
 }
 
+#[cfg(test)]
 fn run_add_with(
     directory: &std::path::Path,
     sources: &[String],
@@ -567,18 +776,51 @@ fn run_add_with(
     invocation: &presentation::InvocationOutput,
     output: &mut impl Write,
 ) -> Result<(), diagnostics::AddCommandError> {
+    run_add_delivering(
+        directory,
+        sources,
+        answer_file,
+        non_interactive,
+        presentation,
+        invocation,
+        &mut OperationDelivery { output, root: None },
+    )
+}
+
+fn run_add_delivering(
+    directory: &std::path::Path,
+    sources: &[String],
+    answer_file: Option<&std::path::Path>,
+    non_interactive: bool,
+    presentation: presentation::Presentation,
+    invocation: &presentation::InvocationOutput,
+    delivery: &mut OperationDelivery<'_, impl Write>,
+) -> Result<(), diagnostics::AddCommandError> {
     use diagnostics::{AddCommandError, AddCompletionState};
     let plan = hydragen::dependencies::prepare_add(directory, sources).map_err(|failure| {
         for discovery in &failure.discoveries {
-            diagnostics::warn_duplicates(discovery, presentation, invocation);
+            diagnostics::warn_duplicates_in(
+                discovery,
+                failure.directory.as_deref(),
+                directory,
+                presentation,
+                invocation,
+            );
         }
         AddCommandError::Verification {
             failure,
             invocation: directory.to_owned(),
         }
     })?;
+    delivery.root = plan.current().path.parent().map(std::path::Path::to_owned);
     for discovery in plan.discoveries() {
-        diagnostics::warn_duplicates(discovery, presentation, invocation);
+        diagnostics::warn_duplicates_in(
+            discovery,
+            plan.current().path.parent(),
+            directory,
+            presentation,
+            invocation,
+        );
     }
     // Freeze and check saved answers before interpreting optional explicit input. Neither
     // route stages anything until required answers and all provided values are valid.
@@ -608,7 +850,7 @@ fn run_add_with(
         &plan.new_references().collect::<Vec<_>>(),
         &answers,
     )
-    .map_err(AddCommandError::Edit)?;
+    .map_err(|source| AddCommandError::Edit(Box::new(source)))?;
     let state = if candidate.as_bytes() == plan.current().source.as_bytes() {
         AddCompletionState::Unchanged
     } else {
@@ -619,9 +861,13 @@ fn run_add_with(
     // Replacement has already committed before any completion bytes are sent.
     // Flush too: buffered writers can fail after accepting the whole message.
     let message = presentation.add_completion(&plan, &answers, state);
-    deliver_add_completion_with(&message, session.is_some(), invocation, output, |message| {
-        cliclack::outro(message)
-    })
+    deliver_add_completion_with(
+        &message,
+        session.is_some(),
+        invocation,
+        delivery.output,
+        |message| cliclack::outro(message),
+    )
     .map_err(|source| AddCommandError::Completion {
         state,
         layer: plan.current().metadata.name.clone(),
@@ -821,6 +1067,7 @@ mod tests {
                 let output = parse_output(&invalid, decorated);
                 assert_eq!(output.exit_code, 2);
                 assert!(output.stderr);
+                assert!(!console::strip_ansi_codes(&output.text).contains("subcommand"));
                 assert!(
                     console::strip_ansi_codes(&output.text)
                         .contains(&format!("hydragen {}", path.join(" ")))
@@ -935,7 +1182,15 @@ mod tests {
                 "{}",
                 root.text
             );
-            for detail in ["Usage: hydragen", "Commands:", "init", "add", "--help"] {
+            for detail in [
+                "Usage: hydragen",
+                "Commands:",
+                "init",
+                "add",
+                "remove",
+                "repo",
+                "--help",
+            ] {
                 assert!(
                     console::strip_ansi_codes(&root.text).contains(detail),
                     "{detail}: {}",
@@ -956,6 +1211,8 @@ mod tests {
                 vec!["hydragen", "init", "-h"],
                 vec!["hydragen", "add", "--help"],
                 vec!["hydragen", "add", "-h"],
+                vec!["hydragen", "remove", "--help"],
+                vec!["hydragen", "remove", "-h"],
                 vec!["hydragen", "--non-interactive", "--help"],
                 vec!["hydragen", "init", "--non-interactive", "-h"],
                 vec!["hydragen", "--non-interactive", "add", "--help"],
@@ -1073,6 +1330,15 @@ mod tests {
         )
         .unwrap_or_else(|error| panic!("{}", error.text));
         assert!(matches!(cli.command, Command::Add(AddArgs { sources, .. }) if sources == [raw]));
+        let cli = parse_cli(
+            ["hydragen", "remove", raw],
+            presentation::Presentation {
+                decorated: false,
+                basic: false,
+            },
+        )
+        .unwrap_or_else(|error| panic!("{}", error.text));
+        assert!(matches!(cli.command, Command::Remove(RemoveArgs { layers }) if layers == [raw]));
     }
 
     #[test]
@@ -1367,6 +1633,365 @@ mod tests {
     }
 
     #[test]
+    fn init_completion_prefix_body_and_flush_failures_suppress_observation_warning() {
+        for (remaining, fail_flush) in [(0, false), (12, false), (usize::MAX, true)] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("layer.yaml");
+            std::fs::write(&path, "name: app\n").unwrap();
+            let created = hydragen::CreatedLayerManifest {
+                path: path.clone(),
+                observation: Err(hydragen::LayerManifestError::Io {
+                    action: "inspect layer manifest path",
+                    path: path.clone(),
+                    source: io::ErrorKind::PermissionDenied.into(),
+                }),
+            };
+            let invocation = presentation::InvocationOutput::new(true);
+            let presentation = presentation::Presentation {
+                decorated: false,
+                basic: false,
+            };
+            let mut warnings = Vec::new();
+            let error = complete_then_warn(
+                || {
+                    interaction::write_init_completion(
+                        &path,
+                        &presentation.success("layer.yaml"),
+                        &invocation,
+                        &mut FailingOutput {
+                            remaining,
+                            fail_flush,
+                        },
+                    )
+                },
+                || {
+                    diagnostics::report_observation_to(
+                        &created,
+                        presentation,
+                        &invocation,
+                        &mut warnings,
+                    )
+                },
+            )
+            .unwrap_err();
+            assert!(
+                warnings.is_empty(),
+                "routine warnings must not follow failed completion"
+            );
+            assert!(diagnostics::error_message(&error).contains("was already created"));
+            let mut fallback = Vec::new();
+            invocation.begin(&mut fallback).unwrap();
+            assert!(
+                fallback.is_empty(),
+                "one opening attempt even after partial failure"
+            );
+            assert_eq!(std::fs::read_to_string(path).unwrap(), "name: app\n");
+        }
+    }
+
+    #[test]
+    fn removal_completion_failure_suppresses_a_proven_cleanup_warning() {
+        for (remaining, fail_flush) in [(0, false), (12, false), (usize::MAX, true)] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("layer.json");
+            std::fs::write(&path,
+                r#"{"name":"app","hydragen":"=0.1.0","dependencies":["./absent",false],"answers":{"./absent":{"secret":"private"}}}"#,
+            ).unwrap();
+            let plan =
+                hydragen::removal::prepare_remove(root.path(), &["./absent".into()]).unwrap();
+            assert_eq!(plan.cleanup_limitations().len(), 1);
+            let outcome = hydragen::removal::apply_remove(&plan).unwrap();
+            let invocation = presentation::InvocationOutput::new(true);
+            let presentation = presentation::Presentation {
+                decorated: false,
+                basic: false,
+            };
+            let mut warnings = Vec::new();
+            let mut output = FailingOutput {
+                remaining,
+                fail_flush,
+            };
+            let result = complete_then_warn(
+                || {
+                    invocation
+                        .begin(&mut output)
+                        .and_then(|()| {
+                            output.write_all(presentation.remove_completion(&plan).as_bytes())
+                        })
+                        .and_then(|()| output.flush())
+                },
+                || {
+                    diagnostics::removal::report_completed(
+                        &outcome,
+                        presentation,
+                        &invocation,
+                        &mut warnings,
+                    )
+                },
+            );
+            assert!(result.is_err());
+            assert!(warnings.is_empty());
+            assert_eq!(outcome.state(), hydragen::removal::RemovalState::Replaced);
+            let saved: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            assert_eq!(saved["dependencies"], serde_json::json!([false]));
+            assert_eq!(saved["answers"]["./absent"]["secret"], "private");
+        }
+    }
+
+    #[test]
+    fn shared_completion_gate_flushes_before_best_effort_warning_on_the_same_invocation() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        struct Events {
+            name: &'static str,
+            events: Rc<RefCell<Vec<&'static str>>>,
+            bytes: Vec<u8>,
+        }
+        impl Write for Events {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.events.borrow_mut().push(self.name);
+                self.bytes.extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                assert_eq!(self.name, "completion", "warnings must not add a flush");
+                self.events.borrow_mut().push("flush");
+                Ok(())
+            }
+        }
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("layer.json");
+        std::fs::write(
+            &path,
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["./absent",false],"answers":{"./absent":{}}}"#,
+        )
+        .unwrap();
+        let plan = hydragen::removal::prepare_remove(root.path(), &["./absent".into()]).unwrap();
+        let outcome = hydragen::removal::apply_remove(&plan).unwrap();
+        let invocation = presentation::InvocationOutput::new(true);
+        let presentation = presentation::Presentation {
+            decorated: false,
+            basic: false,
+        };
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let mut output = Events {
+            name: "completion",
+            events: events.clone(),
+            bytes: Vec::new(),
+        };
+        let mut warning = Events {
+            name: "warning",
+            events: events.clone(),
+            bytes: Vec::new(),
+        };
+        complete_then_warn(
+            || {
+                invocation
+                    .begin(&mut output)
+                    .and_then(|()| {
+                        output.write_all(presentation.remove_completion(&plan).as_bytes())
+                    })
+                    .and_then(|()| output.flush())
+            },
+            || {
+                diagnostics::removal::report_completed(
+                    &outcome,
+                    presentation,
+                    &invocation,
+                    &mut warning,
+                )
+            },
+        )
+        .unwrap();
+        let events = events.borrow();
+        assert!(
+            events.iter().position(|event| *event == "flush").unwrap()
+                < events.iter().position(|event| *event == "warning").unwrap()
+        );
+        assert_eq!(output.bytes, b"\nRemoved ./absent from app.\n");
+        let warning = String::from_utf8(warning.bytes).unwrap();
+        assert!(warning.starts_with("Warning: Removal completed;"));
+        assert!(warning.contains("unresolved surviving"));
+        assert_eq!(warning.matches("layer.json").count(), 1);
+        assert!(!warning.contains("private"));
+    }
+
+    #[test]
+    fn remove_completion_write_and_flush_failures_retain_already_updated_state() {
+        for (remaining, fail_flush) in [(0, false), (12, false), (usize::MAX, true)] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("layer.yaml");
+            std::fs::write(&path,
+                "name: app\nhydragen: =0.1.0\ndependencies: [../absent]\nanswers:\n  ../absent:\n    obsolete: false\n"
+            ).unwrap();
+            let error = run_remove(
+                root.path(),
+                &["../absent".into()],
+                presentation::Presentation {
+                    decorated: false,
+                    basic: false,
+                },
+                &mut FailingOutput {
+                    remaining,
+                    fail_flush,
+                },
+            )
+            .unwrap_err();
+            assert!(matches!(&error,
+                diagnostics::RemoveCommandError::Completion { source, .. }
+                if source.kind() == io::ErrorKind::BrokenPipe
+            ));
+            let message = diagnostics::error_message(&error);
+            assert!(message.contains("was already updated"), "{message}");
+            assert!(message.contains("'layer.yaml' was already updated"));
+            assert!(!message.contains("No files were changed"));
+            assert!(!message.contains("cancel"));
+            assert_eq!(
+                std::fs::read_to_string(path).unwrap(),
+                "name: app\nhydragen: =0.1.0\n"
+            );
+            assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+        }
+    }
+
+    #[test]
+    fn remove_delivery_shares_one_opening_attempt_even_when_prefix_output_fails() {
+        for fail_prefix in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().join("layer.yaml");
+            std::fs::write(
+                &path,
+                "name: app\nhydragen: =0.1.0\ndependencies: [../absent]\n",
+            )
+            .unwrap();
+            let invocation = presentation::InvocationOutput::new(true);
+            let presentation = presentation::Presentation {
+                decorated: false,
+                basic: false,
+            };
+            if fail_prefix {
+                let error = run_remove_with(
+                    root.path(),
+                    &["../absent".into()],
+                    presentation,
+                    &invocation,
+                    &mut FailingOutput {
+                        remaining: 0,
+                        fail_flush: false,
+                    },
+                )
+                .unwrap_err();
+                assert!(diagnostics::error_message(&error).contains("was already updated"));
+            } else {
+                let mut output = Vec::new();
+                run_remove_with(
+                    root.path(),
+                    &["../absent".into()],
+                    presentation,
+                    &invocation,
+                    &mut output,
+                )
+                .unwrap();
+                assert_eq!(output, b"\nRemoved ../absent from app.\n");
+            }
+            let mut fallback = Vec::new();
+            invocation.begin(&mut fallback).unwrap();
+            assert!(
+                fallback.is_empty(),
+                "later diagnostics must not repeat the gap"
+            );
+            assert_eq!(
+                std::fs::read_to_string(path).unwrap(),
+                "name: app\nhydragen: =0.1.0\n"
+            );
+        }
+    }
+
+    #[test]
+    fn remove_syntax_and_help_return_before_any_operational_callback() {
+        for arguments in [
+            vec!["hydragen", "remove"],
+            vec!["hydragen", "remove", "--force"],
+            vec!["hydragen", "remove", "-h"],
+            vec!["hydragen", "remove", "--help"],
+            vec!["hydragen", "help", "remove"],
+        ] {
+            let parsed = parse_cli(
+                arguments.clone(),
+                presentation::Presentation {
+                    decorated: false,
+                    basic: false,
+                },
+            );
+            let Err(output) = parsed else {
+                panic!("unexpected operational route");
+            };
+            assert_eq!(
+                output.stderr,
+                arguments.len() < 3
+                    || arguments.contains(&"--force")
+                    || arguments.contains(&"help")
+            );
+            assert!(!output.text.contains('\x1b'));
+            if arguments.contains(&"help") {
+                assert!(output.text.contains("Unrecognized command 'help'"));
+                assert!(output.text.contains("[ARGS]"));
+            } else {
+                assert!(output.text.contains("hydragen remove"));
+            }
+        }
+    }
+
+    #[test]
+    fn remove_dispatch_never_selects_interaction_or_starts_author_work() {
+        for arguments in [
+            vec!["hydragen", "remove", "../absent"],
+            vec!["hydragen", "--non-interactive", "remove", "../absent"],
+            vec!["hydragen", "remove", "../absent", "--non-interactive"],
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            // A failure exercises dispatch without writing completion to test stdout.
+            std::fs::write(
+                root.path().join("layer.yaml"),
+                "name: app\nhydragen: =0.1.0\n",
+            )
+            .unwrap();
+            let cli = Cli::try_parse_from(arguments).unwrap();
+            let error = run_in(
+                cli,
+                root.path(),
+                presentation::Presentation {
+                    decorated: false,
+                    basic: false,
+                },
+                |_, _| panic!("remove cannot select a guided mode"),
+                |_| panic!("remove cannot start author preparation"),
+                |_, _, _| panic!("remove cannot collect input"),
+            )
+            .unwrap_err();
+            let body = diagnostics::error_message(error.as_ref());
+            assert!(
+                body.starts_with(
+                    "Could not remove '../absent': it is not a dependency of this layer."
+                ),
+                "{body}"
+            );
+            assert!(
+                body.contains(
+                    "Tip: Check the name, or copy an entry from dependencies in 'layer.yaml'."
+                ),
+                "{body}"
+            );
+            assert_eq!(body.matches("No files were changed.").count(), 1);
+            assert_eq!(
+                std::fs::read_to_string(root.path().join("layer.yaml")).unwrap(),
+                "name: app\nhydragen: =0.1.0\n"
+            );
+        }
+    }
+
+    #[test]
     fn add_completion_failures_retain_committed_or_noop_state() {
         for kind in ["added", "formatted", "noop"] {
             for (remaining, fail_flush) in [(0, false), (12, false), (usize::MAX, true)] {
@@ -1426,7 +2051,7 @@ mod tests {
                 } else {
                     assert_eq!(*state, diagnostics::AddCompletionState::Updated);
                     assert!(message.contains("was already updated"));
-                    assert!(message.contains(&path.canonicalize().unwrap().display().to_string()));
+                    assert!(message.contains("'layer.yaml' was already updated"));
                     assert!(!message.contains("No files were changed"));
                     let loaded = hydragen::discover(&app).unwrap().load().unwrap();
                     assert_eq!(loaded.document["dependencies"][0], "../rules");
@@ -1463,17 +2088,17 @@ mod tests {
                     document["dependencies"] = serde_json::json!(["../rules"]);
                 }
                 if matches!(kind, "formatted" | "noop") {
-                    document["answers"] = serde_json::json!({"rules":{"q":false}});
+                    document["answers"] = serde_json::json!({"../rules":{"q":false}});
                 }
                 let path = app.join("layer.json");
                 let original = if kind == "noop" {
-                    "{\n  \"name\": \"app\",\n  \"hydragen\": \"=0.1.0\",\n  \"dependencies\": [\n    \"../rules\"\n  ],\n  \"answers\": {\n    \"rules\": {\n      \"q\": false\n    }\n  }\n}\n".to_owned()
+                    "{\n  \"name\": \"app\",\n  \"hydragen\": \"=0.1.0\",\n  \"dependencies\": [\n    \"../rules\"\n  ],\n  \"answers\": {\n    \"../rules\": {\n      \"q\": false\n    }\n  }\n}\n".to_owned()
                 } else {
                     document.to_string()
                 };
                 std::fs::write(&path, &original).unwrap();
                 let input = root.path().join("answers.json");
-                std::fs::write(&input, r#"{"rules":{"q":false}}"#).unwrap();
+                std::fs::write(&input, r#"{"../rules":{"q":false}}"#).unwrap();
                 let error = run_add(
                     &app,
                     &["../rules".into()],
@@ -1512,11 +2137,11 @@ mod tests {
                     assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
                 }
                 let saved = hydragen::discover(&app).unwrap().load().unwrap().document;
-                assert_eq!(saved["answers"]["rules"]["q"], false);
+                assert_eq!(saved["answers"]["../rules"]["q"], false);
                 assert_eq!(saved["dependencies"], serde_json::json!(["../rules"]));
                 assert_eq!(
                     std::fs::read_to_string(&input).unwrap(),
-                    r#"{"rules":{"q":false}}"#
+                    r#"{"../rules":{"q":false}}"#
                 );
                 assert_eq!(
                     std::fs::read_to_string(rules.join("layer.json")).unwrap(),
@@ -1591,7 +2216,7 @@ mod tests {
             }
         }
         let input = root.path().join("answers.json");
-        for content in ["{}", r#"{"rules":{"q":false}}"#, "bad JSON"] {
+        for content in ["{}", r#"{"../rules":{"q":false}}"#, "bad JSON"] {
             std::fs::write(&input, content).unwrap();
             let result = add_input(
                 &app,
@@ -1611,7 +2236,7 @@ mod tests {
                 ));
             }
         }
-        for content in ["{}", r#"{"rules":{"q":false}}"#, "{bad JSON"] {
+        for content in ["{}", r#"{"../rules":{"q":false}}"#, "{bad JSON"] {
             let result = add_input(
                 &app,
                 &questions,
@@ -1636,7 +2261,7 @@ mod tests {
         }
         std::fs::write(
             app.join("layer.json"),
-            r#"{"name":"app","hydragen":"=0.1.0","answers":{"rules":{"q":false}}}"#,
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../rules"],"answers":{"../rules":{"q":false}}}"#,
         )
         .unwrap();
         let plan = hydragen::dependencies::prepare_add(&app, &["../rules".into()]).unwrap();
@@ -1655,12 +2280,12 @@ mod tests {
 
     #[test]
     fn guided_add_completion_uses_only_the_outro_and_preserves_returned_io_failures() {
-        let message = "Saved answers for rules in app.\n";
+        let message = "Saved answers for ../rules (rules) to app.\n";
         let mut stdout = Vec::new();
         let mut deliveries = 0;
         deliver_add_completion(message, true, &mut stdout, |actual| {
             deliveries += 1;
-            assert_eq!(actual, "Saved answers for rules in app.");
+            assert_eq!(actual, "Saved answers for ../rules (rules) to app.");
             Ok(())
         })
         .unwrap();
@@ -1702,16 +2327,16 @@ mod tests {
             guided_calls.set(guided_calls.get() + 1);
             Ok(())
         };
-        deliver_add_completion(message, false, &mut output, &outro).unwrap();
+        deliver_add_completion(message, false, &mut output, outro).unwrap();
         assert_eq!(output.remaining, 0);
         assert_eq!(guided_calls.get(), 0);
         // Guided delivery can still succeed with an exhausted stdout writer:
         // it must use the supplied terminal callback instead.
-        deliver_add_completion(message, true, &mut output, &outro).unwrap();
+        deliver_add_completion(message, true, &mut output, outro).unwrap();
         assert_eq!(guided_calls.get(), 1);
         // The writer has now exhausted its allowance: a new delivery must retain
         // the output cause rather than claim the previous delivery did not commit.
-        let source = deliver_add_completion(message, false, &mut output, &outro).unwrap_err();
+        let source = deliver_add_completion(message, false, &mut output, outro).unwrap_err();
         assert_eq!(
             guided_calls.get(),
             1,
@@ -1782,7 +2407,7 @@ mod tests {
         let text = error.to_string();
         assert!(text.starts_with("No layer manifest found in '../layer-b'."));
         assert!(text.contains(&format!(
-            "Paths are relative to '{}'.",
+            "Paths are relative to layer root '{}'.",
             hydragen::diagnostic_text::display(failure.directory.as_ref().unwrap().display())
         )));
         assert!(output.is_empty());
@@ -1814,14 +2439,13 @@ mod tests {
             let prose = help.split_whitespace().collect::<Vec<_>>().join(" ");
             for phrase in [
                 "./, ../, or absolute paths",
-                "NOT the invocation directory",
+                "not the directory where you run the command",
                 "without stopping at Git boundaries",
-                "no version",
                 "stored unchanged",
-                "native guided prompts",
-                "entirely prompt-free",
-                "invocation directory",
+                "without prompts",
+                "Relative answer-file paths",
                 "not supported yet",
+                "Comments are not retained",
             ] {
                 assert!(prose.contains(phrase), "{phrase}: {help}");
             }
@@ -1858,6 +2482,43 @@ mod tests {
     }
 
     #[test]
+    fn remove_help_wraps_plain_prose_with_next_line_arguments_and_no_answer_tutorial() {
+        for width in [40, 80, 100] {
+            let mut root = Cli::command();
+            root.build();
+            let mut command = root
+                .find_subcommand("remove")
+                .unwrap()
+                .clone()
+                .term_width(width);
+            let help = command.render_long_help().to_string();
+            for line in help.lines() {
+                assert!(
+                    line.trim() == help::DOCUMENTATION_URL
+                        || console::measure_text_width(line) <= width,
+                    "width {width}: {line:?}"
+                );
+            }
+            let prose = help.split_whitespace().collect::<Vec<_>>().join(" ");
+            for phrase in [
+                "match exactly",
+                "sources are unavailable or names are ambiguous",
+                "whole batch without changes",
+                "saved answer groups belonging only to them",
+                "Source directories and content files are left alone",
+                "always prompt-free",
+                "comments are not retained",
+            ] {
+                assert!(prose.contains(phrase), "{phrase}: {help}");
+            }
+            assert!(help.contains("<LAYER>...\n"));
+            assert!(help.contains("  hydragen remove shared-rules tooling\n"));
+            assert!(!help.contains("--answers"));
+            assert!(!help.contains('\x1b'));
+        }
+    }
+
+    #[test]
     fn help_wraps_prose_and_preserves_content_at_review_widths() {
         for width in [40, 80, 100] {
             for init in [false, true] {
@@ -1879,35 +2540,28 @@ mod tests {
                             "Choose the layer manifest format (defaults to yaml, creating layer.yaml)",
                             "Set the layer name",
                             "current directory name",
-                            "Any input flag: flag-only input; no follow-up questions.",
-                            "Input flags are --name, --author, --author-email, --author-url, --description, and --format.",
-                            "stdin, stdout, and stderr are terminals and CI is disabled.",
-                            "Author and description are optional and omitted when not supplied.",
-                            "Names use lowercase ASCII letters, digits, dots, underscores, and hyphens, optionally as @scope/name (214 characters maximum).",
-                            "Unscoped names and scopes cannot start with a dot or underscore.",
-                            "Without a suggestion, guided input requires Name; flag-only input requires --name.",
-                            "Explicit names are validated unchanged, never rewritten.",
-                            "Suggestions do not rename directories.",
-                            "Guided Author offers project-declared authors first; other suggestions can come from Git, local accounts, and optional GitHub lookups, with grouped source hints.",
-                            "Choose a name, Enter another author, or Skip.",
-                            "With no suggestions or after Enter another author, use an empty optional input; empty text and Skip omit author.",
-                            "Optional GitHub requests use only existing gh authentication, never login or extra permissions.",
-                            "Offline use and use without gh are supported.",
-                            "Flag-only input performs no author discovery.",
-                            "Author accepts a literal name or npm shorthand: Name <email> (URL), with either contact optional.",
-                            "Init always writes an author object; existing string authors remain readable, but older binaries may reject objects.",
-                            "--author-email and --author-url require --author.",
-                            "Guided init asks unresolved Author email, then Author URL.",
-                            "Custom authors have no inferred contacts; skipping Author skips both contacts.",
-                            "GitHub email suggestions use public profile and organisation email only.",
-                            "Included contacts may become public when the layer manifest is shared, including locally private Git email.",
-                            "Format defaults to yaml (layer.yaml).",
-                            "--format selects only the newly created layer manifest, not read-time priority.",
-                            "Init generates the 'hydragen' declaration of supported CLI versions from this executable's version, without another question or flag.",
-                            "See docs/layer-compatibility.md for deliberate support changes.",
-                            "--non-interactive always disables prompts.",
+                            "With no input flags, init asks for the layer details.",
+                            "With any input flag, init runs without follow-up questions:",
+                            "--name, --author, --author-email, --author-url, --description, or --format.",
+                            "Prompts require stdin, stdout, and stderr to be terminals.",
+                            "CI or --non-interactive disables prompts.",
+                            "Without a suggestion, enter a name at the prompt or supply --name.",
+                            "Explicit names are kept unchanged.",
+                            "Author and description are optional.",
+                            "omitted metadata stays absent.",
+                            "a name or Name <email> (URL); contacts optional",
+                            "requires --author",
+                            "defaults to yaml (layer.yaml)",
                         ] {
                             assert!(prose.contains(phrase), "{phrase}: {help}");
+                        }
+                        for retired in [
+                            "Included contacts may become public",
+                            "older binaries",
+                            "GitHub email suggestions",
+                            "214 characters",
+                        ] {
+                            assert!(!prose.contains(retired), "{retired}: {help}");
                         }
                         assert!(help.contains("-n, --name <NAME>\n"));
                         assert!(help.contains("-a, --author <AUTHOR>\n"));
@@ -2087,6 +2741,8 @@ mod tests {
             vec!["hydragen", "help", "add"],
             vec!["hydragen", "notreal"],
             vec!["hydragen", "render"],
+            vec!["hydragen", "remove", "--help"],
+            vec!["hydragen", "help", "remove"],
             vec!["hydragen", "--version"],
             vec!["hydragen", "init", "--unknown"],
             vec!["hydragen", "init", "--format", "invalid"],
@@ -2094,6 +2750,8 @@ mod tests {
             vec!["hydragen", "init", "--author-url", "https://example.com"],
             vec!["hydragen", "add"],
             vec!["hydragen", "add", "--unknown"],
+            vec!["hydragen", "remove"],
+            vec!["hydragen", "remove", "--unknown"],
         ] {
             let dispatched = parse_cli(
                 arguments,
@@ -2263,6 +2921,9 @@ mod tests {
             )
             .unwrap_err();
             assert_eq!(error.to_string(), "observed Name collection");
+            let underlying = error.source().unwrap().downcast_ref::<io::Error>().unwrap();
+            assert_eq!(underlying.kind(), io::ErrorKind::Other);
+            assert_eq!(underlying.to_string(), "observed Name collection");
             assert_eq!((starts.get(), collections.get()), (1, 1));
             assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 0);
         }

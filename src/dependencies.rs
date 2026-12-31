@@ -82,7 +82,10 @@ pub struct AddPlan {
 /// Frozen, deduplicated explicit requests, independently of completion groups.
 #[derive(Debug)]
 pub struct RequestedSource {
+    /// The declaration retained after successful conflict and alias checks.
     pub dependency: DeclaredDependency,
+    /// Storage identity derived from that retained declaration, not the argument.
+    pub answer_key: schema::AnswerKey,
     pub argument_origin: SourceOrigin,
     pub layer: Arc<LoadedLayerManifest>,
 }
@@ -499,7 +502,7 @@ impl From<schema::Error> for DependencyError {
     }
 }
 
-fn directory_identity(path: &Path) -> Result<PathBuf, DependencyError> {
+pub(crate) fn directory_identity(path: &Path) -> Result<PathBuf, DependencyError> {
     directory_identity_inspecting(path, |directory| fs::metadata(directory))
 }
 
@@ -553,7 +556,7 @@ fn search_ancestors(
 /// Interpret only schema-classified local text for this host. The checks below
 /// recognise OS path conventions; they do not define name, version, or portable
 /// reference validity. In particular, no filesystem-dependent published fallback exists.
-fn local_path(base: &Path, reference: &str) -> Result<PathBuf, DependencyError> {
+pub(crate) fn local_path(base: &Path, reference: &str) -> Result<PathBuf, DependencyError> {
     let drive =
         reference.as_bytes().get(1) == Some(&b':') && reference.as_bytes()[0].is_ascii_alphabetic();
     let drive_absolute = drive && matches!(reference.as_bytes().get(2), Some(b'/' | b'\\'));
@@ -846,22 +849,7 @@ fn prepare_add_with_limits(
             });
             continue;
         }
-        if requested_names.insert(entry.name.clone()) {
-            let DependencySource::Local { directory: target } = &entry.source else {
-                unreachable!("published additions are refused above");
-            };
-            // `local` loaded this identity successfully. Reuse its exact Arc,
-            // not a second filesystem read after verification.
-            let loaded = cache
-                .load(target)
-                .expect("successful local request is cached");
-            requested_sources.push(RequestedSource {
-                dependency: entry.clone(),
-                argument_origin: origin.clone(),
-                layer: loaded,
-            });
-        }
-        if let Some(previous) = claims.get(&entry.name) {
+        let effective = if let Some(previous) = claims.get(&entry.name) {
             let incoming = NameClaim::dependency(&entry);
             if previous.origin != SourceOrigin::Current && previous.directory == incoming.directory
             {
@@ -872,22 +860,56 @@ fn prepare_add_with_limits(
                         unreachable!("existing claim checked above");
                     };
                     already_present.push(DeclaredDependency {
-                        name: entry.name,
+                        name: entry.name.clone(),
                         reference: reference.clone(),
-                        source: entry.source,
+                        source: entry.source.clone(),
                         origin: previous.origin.clone(),
                     });
                 }
                 // A repeat of a new entry stays exclusively in Added.
+                existing
+                    .iter()
+                    .chain(&added)
+                    .find(|retained| retained.name == entry.name)
+                    .expect("successful claim has a retained declaration")
+                    .clone()
             } else {
                 errors.push(DependencyFailure {
-                    origin,
+                    origin: origin.clone(),
                     error: previous.conflict(&entry),
                 });
+                continue;
             }
         } else {
             claims.insert(entry.name.clone(), NameClaim::dependency(&entry));
-            added.push(entry);
+            added.push(entry.clone());
+            entry
+        };
+        // Freeze storage identity only after successful conflict/dedup decisions.
+        // Keep the incoming argument separately for source-question attribution.
+        if requested_names.insert(effective.name.clone()) {
+            let answer_key = match schema::AnswerKey::from_reference(&effective.reference) {
+                Ok(key) => key,
+                Err(error) => {
+                    errors.push(DependencyFailure {
+                        origin,
+                        error: DependencyError::Schema(error),
+                    });
+                    continue;
+                }
+            };
+            let DependencySource::Local { directory: target } = &effective.source else {
+                unreachable!("published additions are refused above");
+            };
+            let loaded = cache
+                .load(target)
+                .expect("successful local request is cached");
+            requested_sources.push(RequestedSource {
+                dependency: effective,
+                answer_key,
+                argument_origin: origin,
+                layer: loaded,
+            });
         }
     }
     let mut work = GraphWork {
@@ -1209,6 +1231,97 @@ mod tests {
     }
 
     #[test]
+    fn retained_alias_readds_preserve_answer_keys_without_transitive_audit_or_graph_charge() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        let source = root.path().join("source");
+        write_layer(
+            &source,
+            "source",
+            json!({"dependencies":["../unavailable"]}),
+        );
+        let before = write_layer(
+            &app,
+            "app",
+            json!({
+                "dependencies":["../source"],
+                "answers":{"../source":{"saved":false}}
+            }),
+        );
+        let plan = prepare_add_with_limits(
+            &app,
+            &[".././source".into(), "../source".into()],
+            |path| fs::symlink_metadata(path),
+            GraphLimits {
+                directories: 0,
+                references: 0,
+            },
+        )
+        .unwrap();
+        assert!(plan.added().is_empty());
+        assert_eq!(plan.already_present().len(), 1);
+        let [requested] = plan.requested_sources() else {
+            panic!("aliases must retain one requested source");
+        };
+        assert_eq!(requested.dependency.reference, "../source");
+        assert_eq!(requested.answer_key.as_str(), "../source");
+        assert!(matches!(&requested.dependency.origin,
+            SourceOrigin::Existing { index: 0, reference } if reference == "../source"));
+        assert!(matches!(&requested.argument_origin,
+            SourceOrigin::Argument { index: 0, reference } if reference == ".././source"));
+        assert_eq!(plan.discoveries().len(), 2);
+        assert_eq!(fs::read_to_string(app.join("layer.json")).unwrap(), before);
+    }
+
+    #[test]
+    fn repeated_new_aliases_freeze_first_reference_and_run_one_new_edge_check() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        write_layer(&app, "app", json!({}));
+        write_layer(&root.path().join("source"), "source", json!({}));
+        let plan = prepare_add_with_limits(
+            &app,
+            &[".././source".into(), "../source".into()],
+            |path| fs::symlink_metadata(path),
+            GraphLimits {
+                directories: 1,
+                references: 0,
+            },
+        )
+        .unwrap();
+        assert_eq!(plan.added().len(), 1);
+        assert!(plan.already_present().is_empty());
+        let [requested] = plan.requested_sources() else {
+            panic!("repeated new aliases must share the first retained declaration");
+        };
+        assert_eq!(requested.dependency.reference, ".././source");
+        assert_eq!(requested.answer_key.as_str(), ".././source");
+        assert!(matches!(&requested.dependency.origin,
+            SourceOrigin::Argument { index: 0, reference } if reference == ".././source"));
+    }
+
+    #[test]
+    fn duplicate_declaration_keys_remain_invalid_before_graph_work() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        let source = root.path().join("source");
+        write_layer(&app, "app", json!({}));
+        write_layer(
+            &source,
+            "source",
+            json!({"dependencies":["../leaf","../leaf"]}),
+        );
+        write_layer(&root.path().join("leaf"), "leaf", json!({}));
+        let failure = prepare_add(&app, &["../source".into()]).unwrap_err();
+        assert!(matches!(&failure.errors[0].error,
+        DependencyError::LayerManifest(error)
+            if matches!(error.as_ref(), LayerManifestError::Metadata {
+                source: layer_manifest::MetadataError::Schema(schema::Error::Association(_)), ..
+            })));
+        assert_eq!(failure.discoveries.len(), 2);
+    }
+
+    #[test]
     fn exhausted_node_budget_preserves_a_later_admitted_return_path_and_blocks_a_new_root() {
         let root = tempfile::tempdir().unwrap();
         let app = root.path().join("app");
@@ -1285,7 +1398,9 @@ mod tests {
         write_layer(
             &b,
             "b",
-            json!({"dependencies":["../c", "opaque@1.0.0", "../c"]}),
+            // Distinct declaration-derived keys may resolve to the same local
+            // identity. Exact duplicate keys are rejected by strict loading.
+            json!({"dependencies":["../c", "opaque@1.0.0", ".././c"]}),
         );
         write_layer(&c, "c", json!({}));
         let run = |sources: &[&str], directories, references| {

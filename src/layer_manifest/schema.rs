@@ -13,7 +13,16 @@ use sha2::{Digest, Sha256};
 
 use crate::diagnostic_text::display;
 
+mod associations;
+mod inspection;
 mod name_diagnostics;
+pub use associations::{
+    AnswerKey, AssociationError, AssociationObservation, AssociationOccurrence, Declaration,
+};
+pub use inspection::{
+    Finding, FindingReason, InspectionBudget, InspectionLimit, InspectionLimitation,
+    InspectionPhase, InspectionReport, SchemaRule,
+};
 
 const SCHEMA: &str = include_str!("../../schemas/layer-manifest.schema.json");
 // An in-memory resource identifier, not a published URL or a layer manifest property.
@@ -26,13 +35,14 @@ const AUTHOR_FIELDS: [(&str, &str); 3] = [
 ];
 const NONBLANK_PATTERN_PATH: &str = "/$defs/nonBlankString/pattern";
 const NONBLANK_APPROVAL_PATH: &str = "/$defs/nonBlankString/x-hydragen-nonblank-pattern-sha256";
-const DEFINITIONS: [&str; 24] = [
+const DEFINITIONS: [&str; 25] = [
     "questionId",
     "questionSchema",
     "questionRootSchema",
     "requiredAnswerValue",
     "questions",
     "answerGroup",
+    "answerKey",
     "answers",
     "author",
     "authorObject",
@@ -63,6 +73,8 @@ pub enum Error {
         detail: Option<Box<Violation>>,
     },
     Content(Box<Violation>),
+    /// Document-local relationships, not JSON Schema keyword failures.
+    Association(Box<AssociationError>),
 }
 
 /// The first failed schema rule. Paths are JSON Pointers; an empty path means the root.
@@ -212,6 +224,7 @@ impl fmt::Display for Error {
                 Ok(())
             }
             Self::Content(violation) => violation.fmt(formatter),
+            Self::Association(error) => error.fmt(formatter),
         }
     }
 }
@@ -221,6 +234,7 @@ impl std::error::Error for Error {
         match self {
             Self::Setup { detail, .. } => detail.as_deref().map(|detail| detail as _),
             Self::Content(violation) => Some(violation.as_ref()),
+            Self::Association(error) => Some(error.as_ref()),
         }
     }
 }
@@ -354,7 +368,8 @@ impl Validators {
                 self.approved_nonblank_pattern.as_deref(),
                 self.approved_name_max_length,
             )))
-        })
+        })?;
+        self.validate_associations(document)
     }
 
     fn validate_field(&self, field: &'static str, value: &str) -> Result<(), Error> {
@@ -451,11 +466,18 @@ pub fn validate(document: &Value) -> Result<(), Error> {
 pub(crate) fn validate_and_compile(
     document: &Value,
 ) -> Result<crate::questions::schema::CompiledQuestions, Error> {
+    validate_identity_content(document)?;
+    crate::questions::schema::compile_map(document)
+}
+
+/// Structural and document-local association checks only. This deliberately does
+/// not certify source-authored question definitions.
+pub(crate) fn validate_identity_content(document: &Value) -> Result<(), Error> {
     cached(&VALIDATORS, SCHEMA)?.validate(document)?;
     if let Some(text) = document.get("hydragen").and_then(Value::as_str) {
         crate::compatibility::Requirement::parse(text)?;
     }
-    crate::questions::schema::compile_map(document)
+    Ok(())
 }
 
 /// Validate container/identifier/alias structures through maintained definitions.
@@ -516,6 +538,12 @@ pub enum Reference<'a> {
 /// Classify a portable reference offline, preserving its complete accepted spelling.
 pub fn classify_reference(value: &str) -> Result<Reference<'_>, Error> {
     cached(&VALIDATORS, SCHEMA)?.classify_reference(value)
+}
+
+/// Partial offline ownership for operation-specific proofs. Structural validity
+/// is not implied; unknown occurrences remain part of the relation.
+pub fn observe_associations(document: &Value) -> Result<AssociationObservation, Error> {
+    cached(&VALIDATORS, SCHEMA)?.observe_associations(document)
 }
 
 #[cfg(test)]
@@ -687,6 +715,53 @@ mod tests {
     fn schema_is_valid_draft_2020_12() {
         jsonschema::draft202012::meta::validate(&schema()).unwrap();
         ensure_ready().unwrap();
+    }
+
+    #[test]
+    fn answer_key_union_reuses_shared_definitions_and_setup_contract() {
+        let validators = compile(&schema());
+        for key in ["../ui", r"C:\ui", "@team/ui", "ui"] {
+            assert!(
+                validators
+                    .definition("answerKey")
+                    .unwrap()
+                    .is_valid(&json!(key))
+            );
+        }
+        for key in ["", "ui@1.2.3", "Uppercase", "unmarked/path"] {
+            assert!(
+                !validators
+                    .definition("answerKey")
+                    .unwrap()
+                    .is_valid(&json!(key))
+            );
+        }
+        let mut changed = schema();
+        changed["$defs"]["localReference"]["pattern"] = json!("^new-local:");
+        changed["$defs"]["layerNameSyntax"]["pattern"] = json!("^prefix-");
+        let validators = compile(&changed);
+        for (key, valid) in [
+            ("../ui", false),
+            ("new-local:ui", true),
+            ("ui", false),
+            ("prefix-ui", true),
+        ] {
+            assert_eq!(
+                validators
+                    .definition("answerKey")
+                    .unwrap()
+                    .is_valid(&json!(key)),
+                valid
+            );
+        }
+        changed["$defs"]
+            .as_object_mut()
+            .unwrap()
+            .remove("answerKey");
+        assert!(matches!(
+            Validators::compile(&changed.to_string()),
+            Err(Error::Setup { .. })
+        ));
     }
 
     #[test]
@@ -1128,7 +1203,7 @@ mod tests {
 
     #[test]
     fn dependency_shapes_order_and_unknown_fields_follow_complete_schema() {
-        for dependencies in [json!([]), json!(["../shared", "layer@1.2.3", "../shared"])] {
+        for dependencies in [json!([]), json!(["../shared", "layer@1.2.3", "../other"])] {
             let document = json!({"hydragen": "=0.1.0", "name": "layer", "dependencies": dependencies, "custom": {"dependencies": null}});
             let original = document.clone();
             validate(&document).unwrap();

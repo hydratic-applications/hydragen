@@ -124,6 +124,11 @@ impl HandoffFailure {
             && self.cancellation_delivery == CancelDelivery::Delivered
     }
     pub(super) fn diagnostic(&self) -> Diagnostic {
+        self.diagnostic_in(&crate::diagnostic_paths::PathContext::default())
+    }
+
+    pub(crate) fn diagnostic_in(&self, paths: &crate::diagnostic_paths::PathContext) -> Diagnostic {
+        use crate::diagnostic_body::DiagnosticText as Text;
         let headline = match &self.cause {
             HandoffCause::InvalidContext(_) => {
                 "This installation did not execute a manual README handoff."
@@ -140,29 +145,51 @@ impl HandoffFailure {
                 "Support badge setup was cancelled, but terminal cleanup or feedback failed."
             }
         };
-        let mut model = Diagnostic::new(headline);
+        let mut model = Diagnostic::new(Text::prose(headline));
         match &self.cause {
             HandoffCause::Verification(error) => {
-                model.details.push(format!("Cause: {}", display(error)))
+                let nested = crate::diagnostics::badge_verification_diagnostic(error, paths);
+                model.details.push(nested.summary);
+                model.details.extend(nested.details);
+                if let Some(state) = nested.state {
+                    model.details.push(state);
+                }
             }
-            HandoffCause::Terminal(issue) => model.details.push(format!(
-                "Could not {}: {}",
-                action_text(issue.action),
-                display(&issue.source)
-            )),
+            HandoffCause::Terminal(issue) => {
+                model.details.push(
+                    Text::prose("Could not ")
+                        .then_prose(action_text(issue.action))
+                        .then_prose("."),
+                );
+                model
+                    .details
+                    .field("Cause:", display(&issue.source).to_string());
+            }
             _ => (),
         }
         for (label, error) in [
-            ("Indicator cleanup", &self.cleanup.indicator_clear),
-            ("Terminal restoration", &self.cleanup.terminal_restore),
-            ("Cancellation feedback", &self.cleanup.cancellation_feedback),
+            ("Indicator cleanup:", &self.cleanup.indicator_clear),
+            ("Terminal restoration:", &self.cleanup.terminal_restore),
+            (
+                "Cancellation feedback:",
+                &self.cleanup.cancellation_feedback,
+            ),
         ] {
             if let Some(error) = error {
-                model.details.push(format!("{label}: {}", display(error)));
+                model.details.field(label, display(error).to_string());
             }
         }
-        model.state = Some(ledger_text(&self.state.installed));
-        model.correction = Some("Inspect the retained files and output destination before continuing; manual README edits were not undone.".into());
+        crate::diagnostics::badge_ledger_details(
+            &self.state.installed.ledger,
+            paths,
+            &mut model.details,
+        );
+        model.state = Some(Text::prose(
+            "Remote settings were not changed by this local step.",
+        ));
+        model.correction = Some(Text::prose(
+            "Inspect the retained files and output destination before continuing; manual README edits were not undone.",
+        ));
         model
     }
 }

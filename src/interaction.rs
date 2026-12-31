@@ -593,7 +593,7 @@ impl GuidedSession {
     ) -> QuestionThemeScope<'a> {
         *self.question.lock().unwrap() = Some(QuestionDisplay {
             label,
-            layer: display(&question.layer_name).to_string(),
+            layer: crate::presentation::declared_dependency_label(&question.dependency),
             id: (question.title() != question.id).then(|| display(&question.id).to_string()),
             optional: question.optional(),
             rows: vec![],
@@ -1105,7 +1105,7 @@ pub fn finish(
     }
 }
 
-fn write_init_completion(
+pub(crate) fn write_init_completion(
     layer_manifest: &Path,
     message: &str,
     invocation: &crate::presentation::InvocationOutput,
@@ -1113,7 +1113,7 @@ fn write_init_completion(
 ) -> io::Result<()> {
     finish_output(layer_manifest, message, |message| {
         invocation.begin(output)?;
-        writeln!(output, "{message}")
+        writeln!(output, "{message}").and_then(|()| output.flush())
     })
 }
 
@@ -1446,11 +1446,9 @@ mod tests {
             .unwrap_err();
             assert_eq!(error.kind(), kind);
             let text = crate::diagnostics::error_message(&error);
-            assert!(text.starts_with("Could not deliver initialisation terminal feedback."));
+            assert!(text.starts_with("Could not show the initialisation result in the terminal."));
             assert!(text.contains("Cause: outro delivery failed"));
-            assert!(text.contains(
-                "Layer manifest '/project/shared-rules/layer.jsonc' was already created"
-            ));
+            assert!(text.contains("Layer manifest 'layer.jsonc' was already created"));
             assert_eq!(text, error.to_string());
             assert!(!error.to_string().contains("No files were changed"));
             assert!(!is_reported_cancellation(&error));
@@ -1471,9 +1469,11 @@ mod tests {
             !message.chars().any(|ch| ch.is_control() && ch != '\n'),
             "{message:?}"
         );
-        assert_eq!(message.matches(escaped).count(), 2, "{message:?}");
+        assert_eq!(message.matches(escaped).count(), 1, "{message:?}");
+        assert!(message.contains("Cause: bad\\x1b[H\\r\\n\\t"));
+        assert!(message.contains("Layer manifest 'layer.json' was already created"));
         assert!(message.contains("was already created"));
-        assert!(message.contains("Could not deliver initialisation terminal feedback"));
+        assert!(message.contains("Could not show the initialisation result in the terminal"));
         assert!(!message.contains("No files were changed"));
         assert!(!is_reported_cancellation(&error));
     }
@@ -1491,7 +1491,7 @@ mod tests {
                 Ok(written)
             }
             fn flush(&mut self) -> io::Result<()> {
-                panic!("init must not add a flush")
+                panic!("a failed completion write must not be flushed")
             }
         }
         for remaining in [0, 1, 4] {
@@ -1513,7 +1513,7 @@ mod tests {
     }
 
     #[test]
-    fn flag_completion_failure_retains_created_state_without_adding_a_flush_or_retry() {
+    fn flag_completion_adapter_retains_created_state_without_retrying_a_failed_write() {
         let path = Path::new("/project/layer.yaml");
         let mut writes = 0;
         let error = finish_output(path, "Completed", |message| {
@@ -1543,7 +1543,7 @@ mod tests {
         assert_eq!(source.raw_os_error(), None);
         let text = crate::diagnostics::error_message(&error);
         assert!(text.starts_with("Could not report initialisation completion."));
-        assert!(text.contains("'/project/layer.yaml' was already created"));
+        assert!(text.contains("'layer.yaml' was already created"));
         assert!(!text.contains("No files were changed"));
         assert!(!is_reported_cancellation(&error));
     }
@@ -1655,7 +1655,7 @@ mod tests {
         theme.presentation.decorated = true;
         *theme.question.lock().unwrap() = Some(QuestionDisplay {
             label: "Which variant?".into(),
-            layer: "rules".into(),
+            layer: "../shared-ui (rules)".into(),
             id: Some("variant".into()),
             optional: false,
             rows: vec![],
@@ -1667,10 +1667,13 @@ mod tests {
             ThemeState::Cancel,
         ] {
             let header = theme.format_header(&state, "not parsed");
-            assert!(header.contains("\x1b[2mrules\x1b[0m"), "{header:?}");
+            assert!(
+                header.contains("\x1b[2m../shared-ui (rules)\x1b[0m"),
+                "{header:?}"
+            );
             assert!(header.contains("\x1b[2m · variant\x1b[0m"), "{header:?}");
-            assert!(!header.contains("\x1b[1mrules"), "{header:?}");
-            assert!(!header.contains("\x1b[36mrules"), "{header:?}");
+            assert!(!header.contains("\x1b[1m../shared-ui"), "{header:?}");
+            assert!(!header.contains("\x1b[36m../shared-ui"), "{header:?}");
         }
         let active = theme.format_header(&ThemeState::Active, "not parsed");
         assert!(
@@ -1682,7 +1685,7 @@ mod tests {
         theme.question.lock().unwrap().as_mut().unwrap().id = None;
         let header = theme.format_header(&ThemeState::Active, "not parsed");
         let plain = console::strip_ansi_codes(&header);
-        assert!(plain.ends_with("\n│  rules\n"), "{plain}");
+        assert!(plain.ends_with("\n│  ../shared-ui (rules)\n"), "{plain}");
         assert!(!plain.contains(['[', ']', '·']), "{plain}");
     }
 

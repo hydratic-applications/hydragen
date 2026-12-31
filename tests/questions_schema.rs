@@ -381,7 +381,7 @@ fn nested_referenced_backtracking_errors_remain_fatal_and_located_at_the_answer(
 
 #[test]
 fn known_map_shapes_and_schema_definitions_are_checked_by_every_loader() {
-    let document = json!({"hydragen":"=0.1.0", "name":"source","questions":{
+    let document = json!({"hydragen":"=0.1.0", "name":"source","dependencies":["@scope/a@1.0.0"],"questions":{
         "object":{"type":"object","properties":{"choices":{"choices":[1]}}},
         "flag":true
     }, "answers":{"@scope/a":{"q/~":[false,0,""]}}});
@@ -433,23 +433,23 @@ fn authored_definition_failures_are_content_not_internal_setup_with_escaped_ques
     for (format, source) in [
         (
             LayerManifestFormat::Json,
-            r#"{"name":"s","questions":{"q":{"type":"string","type":"integer"}}}"#,
+            r#"{"hydragen":"=0.1.0","name":"s","questions":{"q":{"type":"string","type":"integer"}}}"#,
         ),
         (
             LayerManifestFormat::Jsonc,
-            r#"{"name":"s","questions":{"q":{"type":"string","ty\u0070e":"integer"}}}"#,
+            r#"{"hydragen":"=0.1.0","name":"s","questions":{"q":{"type":"string","ty\u0070e":"integer"}}}"#,
         ),
         (
             LayerManifestFormat::Yaml,
-            "name: s\nquestions:\n  q: {type: string, type: integer}\n",
+            "name: s\nhydragen: =0.1.0\nquestions:\n  q: {type: string, type: integer}\n",
         ),
         (
             LayerManifestFormat::Yml,
-            "name: s\nquestions:\n  q: true\n  q: false\n",
+            "name: s\nhydragen: =0.1.0\nquestions:\n  q: true\n  q: false\n",
         ),
         (
             LayerManifestFormat::Toml,
-            "name='s'\nquestions.q.type='string'\nquestions.q.type='integer'\n",
+            "name='s'\nhydragen = '=0.1.0'\nquestions.q.type='string'\nquestions.q.type='integer'\n",
         ),
     ] {
         assert!(

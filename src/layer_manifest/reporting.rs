@@ -1,7 +1,8 @@
 //! Read-only declaration reporting, not permission to operationally process a layer.
 //!
 //! These APIs validate the complete content with the maintained schema, ordered
-//! declaration bounds, and offline source-question compilation/resource checks.
+//! declaration bounds, offline answer associations, and source-question
+//! compilation/resource checks.
 //! They deliberately do not match the declaration against the running version.
 //! Unknown or invalid content still fails; reporting is not a validation bypass.
 
@@ -10,8 +11,8 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::{
-    LayerManifestDiscovery, LayerManifestError, LayerManifestFormat, MetadataError, decode_source,
-    read_selected_source, schema, validate_content,
+    LayerManifestDiscovery, LayerManifestError, LayerManifestFormat, MetadataError, observe_source,
+    read_selected, schema, validate_content,
 };
 
 /// Content validated for reporting only. Unlike `LoadedLayerManifest`, this result
@@ -56,7 +57,7 @@ pub fn load(
                 candidate.path.as_path()
             }),
     )?;
-    let (candidate, source) = read_selected_source(discovery)?;
+    let (candidate, source) = read_selected(discovery)?;
     parse_source(&candidate.path, candidate.format, source)
 }
 
@@ -71,7 +72,8 @@ pub fn parse_source(
     source: String,
 ) -> Result<ReportedLayerManifest, LayerManifestError> {
     ensure_ready(path)?;
-    let document = decode_source(path, format, &source)?;
+    let observed = observe_source(path, format, source)?;
+    let document = observed.document;
     let (metadata, _questions) = validate_content(path, &document)?;
     Ok(ReportedLayerManifest {
         path: path.to_owned(),
@@ -82,7 +84,7 @@ pub fn parse_source(
             .expect("validated hydragen declaration")
             .to_owned(),
         document,
-        source,
+        source: observed.source,
     })
 }
 

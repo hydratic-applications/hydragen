@@ -1,3 +1,4 @@
+mod diagnostic_assert_support;
 mod diagnostic_body_support;
 mod operation_diagnostic_support;
 #[cfg(unix)]
@@ -132,15 +133,10 @@ fn add_loaded_name_errors_preserve_field_file_and_all_independent_causes() {
             assert_eq!(text.matches(&guidance).count(), 1, "{origin}: {text}");
             assert!(text.contains("field 'name'"), "{text}");
             assert!(text.contains("layer.json"), "{text}");
-            let affected = if origin == "current" {
-                &current_path
-            } else {
-                &bad_path
-            };
             // Supplied/stored references may shorten the directory spelling, but
             // must still identify the actual invalid file, not its parent layer.
             let expected_path = if origin == "current" {
-                affected.canonicalize().unwrap()
+                current_path.strip_prefix(&case.app).unwrap().to_owned()
             } else {
                 std::path::Path::new("../bad").join("layer.json")
             };

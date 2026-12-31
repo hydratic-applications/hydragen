@@ -8,6 +8,8 @@ use std::time::SystemTime;
 
 use hydragen::LayerManifestFormat;
 
+use crate::diagnostic_assert_support as prose_support;
+
 pub const CASES: &[&str] = &[
     "self-dot",
     "self-nested",
@@ -107,6 +109,7 @@ impl Case {
         let root = tempfile::tempdir().unwrap();
         let app = root.path().join("app");
         fs::create_dir(&app).unwrap();
+        let app = fs::canonicalize(app).unwrap();
         fs::write(app.join("layer.yaml"), "name: app\nhydragen: =0.1.0\n").unwrap();
         let mut case = Self {
             label,
@@ -134,7 +137,7 @@ impl Case {
                     case.arguments[1] = "../rules".into();
                     case.facts.extend(strings(&[
                         "Existing dependency '.'",
-                        "Remove this self-dependency from the current layer manifest.",
+                        "Remove this self-dependency from dependencies in 'layer.yaml'.",
                     ]));
                 } else {
                     case.absent.push("Tip:".into());
@@ -186,14 +189,14 @@ impl Case {
                     let target = base.join("./not-directory");
                     fs::write(&target, "not a layer directory").unwrap();
                     case.facts.extend(strings(&[
-                        "Could not complete the local dependency check for adding rules to app.",
+                        "Could not complete the local dependency check for adding rules to app:",
                         "Source '../rules'",
                         "Correct this dependency declaration",
                         "existing directory containing its own valid layer manifest, not a file.",
                     ]));
                     case.facts.push(format!(
-                        "Dependency 1 './not-directory' declared in '{}'.",
-                        base.display()
+                        "Dependency 1: './not-directory' declared in '{}'.",
+                        Path::new("..").join("other").display()
                     ));
                     case.facts.push(format!(
                         "Local dependency '{}' is not a directory.",
@@ -207,8 +210,8 @@ impl Case {
                     ]));
                 } else if label == "graph-incomplete" {
                     case.facts.extend(strings(&[
-                        "Could not complete the local dependency check for adding rules to app.",
-                        "Dependency 1 '../other' declared in",
+                        "Could not complete the local dependency check for adding rules to app:",
+                        "Dependency 1: '../other' declared in",
                         "Could not resolve local directory",
                     ]));
                     case.absent
@@ -226,7 +229,7 @@ impl Case {
                     );
                 }
                 case.absent.extend(strings(&[
-                    "Add rules to app",
+                    "Add ../rules (rules) to app",
                     "required ·",
                     "Missing required answer",
                 ]));
@@ -247,7 +250,7 @@ impl Case {
                 case.facts
                     .push(format!("in '{reference}' to initialise it as a layer."));
                 if label == "missing-manifest" {
-                    case.exact = Some("Error: No layer manifest found in '../layer-b'.\n\n  Tip: Choose an existing layer directory, or run 'hydragen init'\n  in '../layer-b' to initialise it as a layer.\n\n  No files were changed.\n".into());
+                    case.exact = Some("Error: No layer manifest found in '../layer-b'.\n\n  Tip: Choose an existing layer directory, or run 'hydragen init' in '../layer-b' to initialise it as a layer.\n\n  No files were changed.\n".into());
                     case.absent.push(case.root.path().display().to_string());
                 }
             }
@@ -328,13 +331,8 @@ impl Case {
                     let external = case.root.path().join("external.yaml");
                     fs::rename(case.app.join("layer.yaml"), &external).unwrap();
                     symlink(&external, case.app.join("layer.yaml")).unwrap();
-                    case.facts.push(format!(
-                        "Cannot edit symlinked current layer manifest '{}'.",
-                        fs::canonicalize(&case.app)
-                            .unwrap()
-                            .join("layer.yaml")
-                            .display()
-                    ));
+                    case.facts
+                        .push("Cannot edit symlinked current layer manifest 'layer.yaml'.".into());
                     case.facts.extend(strings(&[
                         "regular layer manifest file instead",
                         "link and its target have not been changed",
@@ -385,7 +383,7 @@ impl Case {
                 };
                 fs::remove_file(case.root.path().join("rules/layer.yaml")).unwrap();
                 let source = if format == LayerManifestFormat::Toml {
-                    "name = [\n"
+                    "name = [\nhydragen = '=0.1.0'\n"
                 } else {
                     "[\n"
                 };
@@ -431,7 +429,8 @@ impl Case {
                             "name: rules\nhydragen: =0.1.0\nauthor: 42\n"
                         },
                         strings(&[
-                            "/author (type):",
+                            "Field: /author",
+                            "Constraint: (type):",
                             "not of types \"string\", \"object\"",
                             "Schema rule: '/$defs/author/type'",
                             "Tip: Use the value type required by the reported schema constraint.",
@@ -474,13 +473,8 @@ impl Case {
             }
             "current-decode" => {
                 case.current("[");
-                case.facts.push(format!(
-                    "Could not decode yaml layer manifest '{}'.",
-                    fs::canonicalize(&case.app)
-                        .unwrap()
-                        .join("layer.yaml")
-                        .display()
-                ));
+                case.facts
+                    .push("Could not decode yaml layer manifest 'layer.yaml'.".into());
                 case.facts
                     .extend(strings(&["Details:", "Correct the yaml syntax"]));
                 case.absent.extend(strings(&["../rules", "hydragen init"]));
@@ -494,10 +488,9 @@ impl Case {
                 fs::remove_file(&path).unwrap();
                 fs::create_dir(&path).unwrap();
                 if label == "current-nonregular" {
+                    case.facts.push("'layer.yaml'".into());
                     case.facts
-                        .push(fs::canonicalize(&path).unwrap().display().to_string());
-                    case.facts
-                        .push("The selected current layer manifest is not a regular file.".into());
+                        .push("the selected path is not a regular file.".into());
                     case.absent.push("../rules".into());
                 } else {
                     case.facts.push(format!(
@@ -565,9 +558,7 @@ impl Case {
                         .push("Conflicting source: Existing dependency '../stored'".into());
                     case.facts.push(format!(
                         "Existing source path: {}",
-                        fs::canonicalize(case.root.path().join("stored"))
-                            .unwrap()
-                            .display()
+                        Path::new("..").join("stored").display()
                     ));
                 }
                 if label == "nested-conflict-previous-base" {
@@ -583,9 +574,7 @@ impl Case {
                 ]));
                 case.facts.push(format!(
                     "Requested source path: {}",
-                    fs::canonicalize(case.root.path().join("rules"))
-                        .unwrap()
-                        .display()
+                    Path::new("..").join("rules").display()
                 ));
                 case.absent.extend(strings(&[
                     "hydragen upgrade",
@@ -619,9 +608,10 @@ impl Case {
                 case.arguments[1] = "../other".into();
                 case.layer("other", "other");
                 case.facts.extend(strings(&[
-                    "Existing dependency 'rules@2.0.0'",
-                    "Conflicting source: Existing dependency 'rules@1.2.3'",
-                    "existing declarations are not replaced",
+                    "Duplicate answer key: 'rules'",
+                    "Declaration: /dependencies/0 ('rules@1.2.3')",
+                    "Declaration: /dependencies/1 ('rules@2.0.0')",
+                    "different published versions of the same name share one key",
                 ]));
                 case.absent.push("Source '../other'".into());
             }
@@ -636,20 +626,22 @@ impl Case {
                 ));
                 case.layer("other", "other");
                 case.arguments[1] = "../other".into();
-                case.facts.extend(strings(&["Layer name 'rules' is already in use.", "Remove the redundant existing dependency declaration from the current layer manifest"]));
                 let identity = fs::canonicalize(case.root.path().join("rules")).unwrap();
-                case.facts
-                    .push("Both declarations refer to the same layer directory.".into());
                 case.absent.push(identity.display().to_string());
                 case.absent
                     .extend(strings(&["Existing source path:", "Declared source path:"]));
                 if label == "existing-identical-duplicates" {
                     case.facts.extend(strings(&[
-                        "Existing dependency '../rules' (declaration 2)",
-                        "Conflicting source: Existing dependency '../rules' (declaration 1)",
+                        "Duplicate answer key: '../rules'",
+                        "Declaration: /dependencies/0 ('../rules')",
+                        "Declaration: /dependencies/1 ('../rules')",
+                        "Keep only one dependency declaration for each answer key",
                     ]));
                 } else {
                     case.facts.extend(strings(&[
+                        "Layer name 'rules' is already in use.",
+                        "Remove the redundant existing dependency declaration from the current layer manifest",
+                        "Both declarations refer to the same layer directory.",
                         "Existing dependency '../rules/.'",
                         "Conflicting source: Existing dependency '../rules'",
                     ]));
@@ -664,10 +656,7 @@ impl Case {
             "existing-self-conflict" => {
                 case.current("name: app\nhydragen: =0.1.0\ndependencies: [app@1.2.3]\n");
                 case.facts.extend(strings(&["Existing dependency 'app@1.2.3'", "Conflicting source: Current layer", "Remove or correct the existing dependency declaration that uses the current layer's reserved name"]));
-                case.facts.push(format!(
-                    "Current layer path: {}",
-                    fs::canonicalize(&case.app).unwrap().display()
-                ));
+                case.facts.push("Current layer path: .".into());
                 case.absent.extend(strings(&[
                     "Choose a source",
                     "Source '../rules'",
@@ -687,15 +676,11 @@ impl Case {
                 ]));
                 case.facts.push(format!(
                     "Existing source path: {}",
-                    fs::canonicalize(case.root.path().join("stored"))
-                        .unwrap()
-                        .display()
+                    Path::new("..").join("stored").display()
                 ));
                 case.facts.push(format!(
                     "Declared source path: {}",
-                    fs::canonicalize(case.root.path().join("rules"))
-                        .unwrap()
-                        .display()
+                    Path::new("..").join("rules").display()
                 ));
                 case.absent.extend(strings(&[
                     "Choose a source",
@@ -713,15 +698,10 @@ impl Case {
                     "Source '../self'",
                     "Conflicting source: Current layer",
                 ]));
-                case.facts.push(format!(
-                    "Current layer path: {}",
-                    fs::canonicalize(&case.app).unwrap().display()
-                ));
+                case.facts.push("Current layer path: .".into());
                 case.facts.push(format!(
                     "Requested source path: {}",
-                    fs::canonicalize(case.root.path().join("self"))
-                        .unwrap()
-                        .display()
+                    Path::new("..").join("self").display()
                 ));
             }
             "mixed-existing-and-arguments" => {
@@ -743,13 +723,12 @@ impl Case {
                 ]));
             }
             "repeated-ambiguous" => {
-                case.current(
-                    "name: app\nhydragen: =0.1.0\ndependencies: [../missing, ../missing]\n",
-                );
+                // Repeated arguments still need occurrence labels. Identical
+                // stored declarations now fail earlier, in offline association.
+                case.current("name: app\nhydragen: =0.1.0\ndependencies: [../missing]\n");
                 case.arguments = strings(&["add", "../missing", "bare-name", "../missing"]);
                 case.labels = strings(&[
-                    "Existing dependency '../missing' (declaration 1)",
-                    "Existing dependency '../missing' (declaration 2)",
+                    "Existing dependency '../missing'",
                     "Source '../missing' (argument 1)",
                     "Source 'bare-name'",
                     "Source '../missing' (argument 3)",
@@ -769,29 +748,6 @@ impl Case {
         }
         // Selected source spelling is retained; errors must never change any
         // readable fixture bytes, inode or mtime, or leave a staging sibling.
-        if cfg!(windows)
-            && case.app.canonicalize().unwrap() != case.invocation
-            && !matches!(
-                label,
-                "invalid-reference"
-                    | "published-add"
-                    | "unsupported-host-path"
-                    | "current-decode"
-                    | "current-nonregular"
-                    | "existing-published-syntax"
-                    | "existing-duplicates"
-                    | "existing-self-conflict"
-                    | "nested-absolute"
-            )
-        {
-            // An extended Windows canonical prefix is a different spelling
-            // from the invocation. Local-reference families retain base context;
-            // prerequisite, syntax-only and absolute-only failures do not.
-            case.base = true;
-            if let Some(exact) = &mut case.exact {
-                *exact = with_declaring_base(exact, &case.app.canonicalize().unwrap());
-            }
-        }
         #[cfg(unix)]
         if let Some(path) = &case.unreadable {
             match super::permission_support::deny_read(path)? {
@@ -858,44 +814,53 @@ impl Case {
 
     pub fn assert_diagnostic(&self, text: &str) {
         let text = text.strip_prefix('\n').unwrap_or(text);
+        let atoms = self.literal_atoms();
+        let literals = atoms.iter().map(String::as_str).collect::<Vec<_>>();
+        let comparable = prose_support::prose(text, &literals);
         let failures = self.labels.len().max(1);
         let labels = self.labels.iter().map(String::as_str).collect::<Vec<_>>();
         super::diagnostic_body_support::assert_verification(text, failures, &labels);
-        let same_identity = matches!(
-            self.label,
-            "existing-identical-duplicates" | "existing-alias-duplicates"
-        );
+        // Exact duplicate text is rejected offline before directory identities
+        // are observed. Only the distinct-alias case reaches source verification.
+        let same_identity = self.label == "existing-alias-duplicates";
         assert_eq!(
-            text.matches("Both declarations refer to the same layer directory.")
+            comparable
+                .matches("Both declarations refer to the same layer directory.")
                 .count(),
             usize::from(same_identity),
             "{} must state shared identity exactly once, and only when proven: {text}",
             self.label
         );
         if same_identity {
-            let references = if self.label == "existing-identical-duplicates" {
-                "Existing dependency '../rules' (declaration 2)\n  Conflicting source: Existing dependency '../rules' (declaration 1)"
-            } else {
-                "Existing dependency '../rules/.'\n  Conflicting source: Existing dependency '../rules'"
-            };
+            let references = "Existing dependency '../rules/.'\n\n  Conflicting source: Existing dependency '../rules'";
             assert!(
-                text.contains(&format!(
-                    "\n  {references}\n  Both declarations refer to the same layer directory.\n"
-                )),
+                prose_support::contains(
+                    text,
+                    &format!(
+                        "\n  {references}\n\n  Both declarations refer to the same layer directory.\n"
+                    ),
+                    &literals
+                ),
                 "{} must retain declaration roles, positions and order: {text}",
                 self.label
             );
         }
         for fact in &self.facts {
-            assert!(text.contains(fact), "{} lost {fact:?}: {text}", self.label);
+            assert!(
+                prose_support::contains(text, fact, &literals),
+                "{} lost {fact:?}: {text}",
+                self.label
+            );
         }
         // Base context legitimately contains the root. Absence assertions still
         // forbid leaking that root anywhere in the actual error facts/recovery.
-        let without_base = text
-            .lines()
-            .filter(|line| !line.trim_start().starts_with("Paths are relative to '"))
-            .collect::<Vec<_>>()
-            .join("\n");
+        let without_base = comparable.replace(
+            &format!(
+                "Paths are relative to layer root '{}'.",
+                fs::canonicalize(&self.app).unwrap().display()
+            ),
+            "",
+        );
         for absent in &self.absent {
             assert!(
                 !without_base.contains(absent),
@@ -904,28 +869,66 @@ impl Case {
             );
         }
         assert_eq!(
-            text.contains("Paths are relative to '"),
+            comparable.contains("Paths are relative to layer root '"),
             self.base,
             "{} base: {text}",
             self.label
         );
         if self.base {
             assert!(
-                text.contains(&format!(
-                    "Paths are relative to '{}'.",
-                    fs::canonicalize(&self.app).unwrap().display()
-                )),
+                prose_support::contains(
+                    text,
+                    &format!(
+                        "Paths are relative to layer root '{}'.",
+                        fs::canonicalize(&self.app).unwrap().display()
+                    ),
+                    &literals
+                ),
                 "{text}"
             );
         }
         if let Some(exact) = &self.exact {
-            assert_eq!(
-                text.strip_prefix("✕ ").unwrap_or(text),
-                exact,
-                "approved direct transcript"
-            );
+            prose_support::equivalent(text.strip_prefix("✕ ").unwrap_or(text), exact, &literals);
         }
         self.assert_unchanged();
+    }
+
+    pub fn literal_atoms(&self) -> Vec<String> {
+        let mut atoms: Vec<_> = self
+            .arguments
+            .iter()
+            .skip(1)
+            .map(|value| hydragen::diagnostic_text::display(value).to_string())
+            .collect();
+        atoms.extend([
+            "hydragen init".into(),
+            "layer.yaml".into(),
+            "../rules/layer.yaml".into(),
+            "../stored/layer.yaml".into(),
+            fs::canonicalize(&self.app).unwrap().display().to_string(),
+        ]);
+        atoms.extend(
+            self.preserved
+                .iter()
+                .map(|entry| hydragen::diagnostic_text::display(entry.path.display()).to_string()),
+        );
+        if self.label == "graph-file" {
+            atoms.push(
+                self.root
+                    .path()
+                    .join("other")
+                    .canonicalize()
+                    .unwrap()
+                    .join("./not-directory")
+                    .display()
+                    .to_string(),
+            );
+            atoms.push(Path::new("..").join("other").display().to_string());
+        }
+        if self.label == "graph-incomplete" {
+            atoms.push(Path::new("..").join("rules").display().to_string());
+        }
+        atoms
     }
 
     pub fn assert_unchanged(&self) {
@@ -988,15 +991,10 @@ fn with_declaring_base(exact: &str, base: &Path) -> String {
     let (headline, supporting) = exact
         .split_once("\n\n")
         .expect("approved direct transcript has supporting content");
-    // Context shares the useful-details block with recovery, if present. With
-    // no recovery, keep the operation-state footer in its own block.
-    let separator = if supporting == "  No files were changed.\n" {
-        "\n\n"
-    } else {
-        "\n"
-    };
+    // Context, recovery, and operation-state footer remain separate logical
+    // blocks. A no-tip self-dependency still needs its context inserted.
     format!(
-        "{headline}\n\n  Paths are relative to '{}'.{separator}{supporting}",
+        "{headline}\n\n  Paths are relative to layer root '{}'.\n\n{supporting}",
         base.display()
     )
 }
@@ -1004,7 +1002,7 @@ fn with_declaring_base(exact: &str, base: &Path) -> String {
 #[test]
 fn declaring_base_transcripts_preserve_no_tip_errors_and_recovery_blocks() {
     let base = Path::new(r"\\?\C:\layers\app");
-    let context = format!("  Paths are relative to '{}'.", base.display());
+    let context = format!("  Paths are relative to layer root '{}'.", base.display());
     let no_tip = "Error: A layer cannot be added to itself.\n\n  No files were changed.\n";
     assert_eq!(
         with_declaring_base(no_tip, base),
@@ -1016,7 +1014,7 @@ fn declaring_base_transcripts_preserve_no_tip_errors_and_recovery_blocks() {
     assert_eq!(
         with_declaring_base(recovery, base),
         format!(
-            "Error: No layer manifest found in '../layer-b'.\n\n{context}\n  Tip: Choose an existing layer directory, or run 'hydragen init'\n  in '../layer-b' to initialise it as a layer.\n\n  No files were changed.\n"
+            "Error: No layer manifest found in '../layer-b'.\n\n{context}\n\n  Tip: Choose an existing layer directory, or run 'hydragen init'\n  in '../layer-b' to initialise it as a layer.\n\n  No files were changed.\n"
         )
     );
 }

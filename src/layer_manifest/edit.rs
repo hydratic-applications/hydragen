@@ -27,7 +27,7 @@ pub enum EditError {
         format: LayerManifestFormat,
         source: LayerManifestError,
     },
-    /// The candidate decoded successfully, but changed more than the requested append.
+    /// The candidate decoded successfully, but differs from the intended edit.
     UnintendedChange {
         path: PathBuf,
         format: LayerManifestFormat,
@@ -94,6 +94,72 @@ pub fn append_dependencies(
     canonical_candidate(layer, &expected_document(layer, references)?)
 }
 
+/// Prove and encode the frozen removal mutation, including only answer members
+/// whose ownership was proved. Uncertain and unrelated values remain unchanged.
+pub fn remove_dependencies(plan: &crate::removal::RemovePlan) -> Result<String, EditError> {
+    remove_dependencies_with(plan, std::convert::identity)
+}
+
+fn remove_dependencies_with(
+    plan: &crate::removal::RemovePlan,
+    serialized: impl FnOnce(String) -> String,
+) -> Result<String, EditError> {
+    let layer = plan.current();
+    let expected = crate::removal::expected_document(plan)?;
+    let changed = || EditError::UnintendedChange {
+        path: layer.path.clone(),
+        format: layer.format,
+        reason: "Prepared content differs from the frozen removal mutation.".into(),
+    };
+    if expected != *plan.expected_document() {
+        return Err(changed());
+    }
+    let (bytes, decoded) = super::encode::canonical_roundtrip_with(&expected, layer.format, serialized).map_err(|_| {
+        // Serialization messages can contain saved answer values. This
+        // operation-specific boundary exposes only safe, typed attribution.
+        EditError::UnsupportedEdit {
+            path: layer.path.clone(), format: layer.format,
+            reason: "The complete intended configuration cannot be represented and guarded-roundtripped exactly in this format.".into(),
+        }
+    })?;
+    let reparsed = super::DecodedLayerManifest {
+        path: layer.path.clone(),
+        format: layer.format,
+        document: decoded.clone(),
+        source: String::new(),
+    };
+    super::check_observed_compatibility(&reparsed).map_err(|source| {
+        EditError::InvalidCandidate {
+            path: layer.path.clone(),
+            format: layer.format,
+            source,
+        }
+    })?;
+    if decoded != expected {
+        return Err(changed());
+    }
+    // Equality proves all survivor data and permitted cleanup, including mixed
+    // arrays and intentionally unmatched retained answers. Full validity does not.
+    if !decoded.is_object()
+        || decoded
+            .get("dependencies")
+            .is_some_and(|value| !value.is_array())
+    {
+        return Err(changed());
+    }
+    String::from_utf8(bytes).map_err(|_| changed())
+}
+
+/// Tests may corrupt only native serialized text, never the frozen plan, expected
+/// data, parser or decoded result. All ordinary removal preparation checks run.
+#[cfg(test)]
+pub(crate) fn remove_with_corrupted_serialization(
+    plan: &crate::removal::RemovePlan,
+    serialized: impl FnOnce(String) -> String,
+) -> Result<String, EditError> {
+    remove_dependencies_with(plan, serialized)
+}
+
 /// Prepare one combined canonical candidate. No file access or staging.
 /// Answers can only come from complete, frozen-validator-backed planning.
 pub fn append_dependencies_and_answers(
@@ -115,7 +181,8 @@ pub fn append_dependencies_and_answers(
                 layer,
                 format!(
                     "Answer {}/{} failed frozen validation: {e}",
-                    entry.layer_name, entry.question_id
+                    entry.answer_key.as_str(),
+                    entry.question_id
                 ),
             )
         })?;
@@ -128,7 +195,7 @@ pub fn append_dependencies_and_answers(
             .as_object_mut()
             .ok_or_else(|| unsupported(layer, "Answers must be an object.".into()))?;
         let group = groups
-            .entry(&entry.layer_name)
+            .entry(entry.answer_key.as_str())
             .or_insert_with(|| serde_json::json!({}))
             .as_object_mut()
             .ok_or_else(|| unsupported(layer, "Answer group must be an object.".into()))?;
@@ -137,7 +204,8 @@ pub fn append_dependencies_and_answers(
                 layer,
                 format!(
                     "Refusing to replace existing answer {}/{}.",
-                    entry.layer_name, entry.question_id
+                    entry.answer_key.as_str(),
+                    entry.question_id
                 ),
             ));
         }
@@ -161,7 +229,9 @@ pub fn append_dependencies_and_answers(
                     layer,
                     format!(
                         "Cannot represent answer {}/{} in {}: {reason}",
-                        entry.layer_name, entry.question_id, layer.format
+                        entry.answer_key.as_str(),
+                        entry.question_id,
+                        layer.format
                     ),
                 )
             })?;
@@ -253,7 +323,7 @@ fn verify_candidate(
         return Err(EditError::UnintendedChange {
             path: layer.path.clone(),
             format: layer.format,
-            reason: "Prepared content changes data beyond the requested dependency append and missing-answer insertions; no update was prepared."
+            reason: "Prepared content differs from the intended configuration changes; no update was prepared."
                 .into(),
         });
     }
@@ -299,7 +369,7 @@ mod tests {
         .unwrap();
         let plan = crate::dependencies::prepare_add(&app, &["../source".into()]).unwrap();
         let questions = crate::questions::prepare_questions(&plan).unwrap();
-        let supplied = crate::questions::decode_inline_answers(r#"{"source":{"q":0}}"#).unwrap();
+        let supplied = crate::questions::decode_inline_answers(r#"{"../source":{"q":0}}"#).unwrap();
         let answers = questions.complete(&supplied).unwrap();
         (root, answers)
     }
@@ -310,14 +380,15 @@ mod tests {
 
         let (_root, answers) = planned_answers();
         let mut layer = original();
-        layer.document["answers"] = serde_json::json!({"source": {"q": 0}});
+        layer.document["dependencies"] = serde_json::json!(["../old", "../source"]);
+        layer.document["answers"] = serde_json::json!({"../source": {"q": 0}});
         let before = layer.document.clone();
         let error = append_dependencies_and_answers(&layer, &[], &answers).unwrap_err();
         assert!(matches!(&error, EditError::UnsupportedEdit { .. }));
         assert!(
             error
                 .to_string()
-                .contains("Refusing to replace existing answer source/q.")
+                .contains("Refusing to replace existing answer ../source/q.")
         );
         assert!(error.source().is_none());
         assert_eq!(layer.document, before);
@@ -423,7 +494,7 @@ mod tests {
         let original = parse_source(
             Path::new("/diagnostic-only/layer.json"),
             LayerManifestFormat::Json,
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../old"],"answers":{"@team/zulu":{"saved":false}},"custom":{"keep":true}}"#.into(),
+            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../old","@team/zulu@1.0.0"],"answers":{"@team/zulu":{"saved":false}},"custom":{"keep":true}}"#.into(),
         ).unwrap();
         let mut expected = expected_document(&original, &["../new"]).unwrap();
         expected["answers"]["@team/zulu"]["new"] =

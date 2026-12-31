@@ -73,7 +73,12 @@ fn reporting_all_five_formats_keep_complete_data_and_exact_declarations() {
                     "default": "primary"
                 }
             },
-            "answers": {"published": {"choice": false, "count": 0, "empty": ""}},
+            "answers": {
+                "./does-not-exist": {
+                    "literal": {"prompt": "unchanged", "choices": [false, 0, ""]}
+                },
+                "published": {"choice": false, "count": 0, "empty": ""}
+            },
             "compatibility": {"hydragen": "literal extra, not a declaration"},
             "z-extra": {"prompt": "literal", "choices": [false, 0, ""]}
         });
@@ -102,6 +107,128 @@ fn reporting_all_five_formats_keep_complete_data_and_exact_declarations() {
                 layer_manifest::parse_source(&path, format, source),
                 Err(LayerManifestError::Compatibility {
                     source: compatibility::Error::Unsupported { .. },
+                    ..
+                })
+            ));
+        }
+    }
+}
+
+#[test]
+fn reporting_and_strict_loading_reject_offline_answer_associations_in_every_format() {
+    for (members, key, collision) in [
+        (
+            json!({"dependencies": ["./missing"], "answers": {"missing": {}}}),
+            "missing",
+            false,
+        ),
+        (
+            json!({"dependencies": ["./missing"], "answers": {"./other": {}}}),
+            "./other",
+            false,
+        ),
+        (json!({"answers": {"orphan": {}}}), "orphan", false),
+        (
+            json!({"dependencies": ["./missing", "./missing"]}),
+            "./missing",
+            true,
+        ),
+        (
+            json!({"dependencies": ["@team/shared@1.0.0", "@team/shared@2.0.0"]}),
+            "@team/shared",
+            true,
+        ),
+    ] {
+        for format in Format::ALL {
+            let mut document = members.clone();
+            document["name"] = json!("example");
+            document["hydragen"] = json!(compatibility::init_requirement().unwrap());
+            let source = source_for(format, &document);
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join(format.filename());
+            fs::write(&path, &source).unwrap();
+            let discovery = discover(directory.path()).unwrap();
+            // Missing dependency directories must not hide a document-local
+            // association error or trigger any legacy name-key fallback.
+            let errors = [
+                reporting::parse_source(&path, format, source.clone()).unwrap_err(),
+                reporting::load(&discovery).unwrap_err(),
+                layer_manifest::parse_source(&path, format, source.clone()).unwrap_err(),
+                layer_manifest::load(&discovery).unwrap_err(),
+                layer_manifest::load_identity(&discovery).unwrap_err(),
+            ];
+            for error in errors {
+                let LayerManifestError::Metadata {
+                    path: actual_path,
+                    source: MetadataError::Schema(schema::Error::Association(association)),
+                } = &error
+                else {
+                    panic!("expected structured association failure, got {error:?}");
+                };
+                assert_eq!(actual_path, &path);
+                match association.as_ref() {
+                    schema::AssociationError::Collision {
+                        key: actual_key,
+                        first,
+                        second,
+                    } => {
+                        assert!(collision);
+                        assert_eq!(actual_key.as_str(), key);
+                        assert_eq!(first.index, 0);
+                        assert_eq!(second.index, 1);
+                        assert_eq!(
+                            first.reference,
+                            document["dependencies"][0].as_str().unwrap()
+                        );
+                        assert_eq!(
+                            second.reference,
+                            document["dependencies"][1].as_str().unwrap()
+                        );
+                    }
+                    schema::AssociationError::Orphan {
+                        instance_path,
+                        key: actual_key,
+                        ..
+                    } => {
+                        assert!(!collision);
+                        assert_eq!(actual_key, key);
+                        assert_eq!(
+                            instance_path,
+                            &format!("/answers/{}", key.replace('~', "~0").replace('/', "~1"))
+                        );
+                    }
+                }
+                let metadata = error
+                    .source()
+                    .unwrap()
+                    .downcast_ref::<MetadataError>()
+                    .unwrap();
+                assert!(matches!(
+                    metadata.source().unwrap().downcast_ref::<schema::Error>(),
+                    Some(schema::Error::Association(_))
+                ));
+            }
+            assert!(matches!(
+                layer_manifest::validate_document(&document),
+                Err(MetadataError::Schema(schema::Error::Association(_)))
+            ));
+            assert_eq!(fs::read(&path).unwrap(), source.as_bytes());
+
+            // Operational eligibility still wins before association validation;
+            // reporting has no such eligibility claim and still rejects content.
+            document["hydragen"] = json!(FUTURE);
+            let source = source_for(format, &document);
+            assert!(matches!(
+                layer_manifest::parse_source(&path, format, source.clone()),
+                Err(LayerManifestError::Compatibility {
+                    source: compatibility::Error::Unsupported { .. },
+                    ..
+                })
+            ));
+            assert!(matches!(
+                reporting::parse_source(&path, format, source),
+                Err(LayerManifestError::Metadata {
+                    source: MetadataError::Schema(schema::Error::Association(_)),
                     ..
                 })
             ));
