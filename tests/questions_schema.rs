@@ -294,7 +294,7 @@ fn standalone_if_rejects_malformed_patterns_as_attributed_content() {
     assert!(failure.message.contains("regex"), "{failure}");
 
     let source =
-        json!({"name":"source","hydragen":"=0.1.0","questions":{"q/~":authored}}).to_string();
+        json!({"name":"source","hydragen":"=0.0.1","questions":{"q/~":authored}}).to_string();
     let error =
         parse_source(Path::new("layer.json"), LayerManifestFormat::Json, source).unwrap_err();
     let hydragen::LayerManifestError::Metadata {
@@ -381,7 +381,7 @@ fn nested_referenced_backtracking_errors_remain_fatal_and_located_at_the_answer(
 
 #[test]
 fn known_map_shapes_and_schema_definitions_are_checked_by_every_loader() {
-    let document = json!({"hydragen":"=0.1.0", "name":"source","dependencies":["@scope/a@1.0.0"],"questions":{
+    let document = json!({"hydragen":"=0.0.1", "name":"source","dependencies":["@scope/a@1.0.0"],"questions":{
         "object":{"type":"object","properties":{"choices":{"choices":[1]}}},
         "flag":true
     }, "answers":{"@scope/a":{"q/~":[false,0,""]}}});
@@ -466,7 +466,7 @@ fn authored_definition_failures_are_content_not_internal_setup_with_escaped_ques
 fn loader_preserves_definition_kinds_both_conflict_paths_and_resource_payloads() {
     fn definition(question: Value) -> schema::DefinitionError {
         let source =
-            json!({"hydragen":"=0.1.0", "name":"s","questions":{"q/~":question}}).to_string();
+            json!({"hydragen":"=0.0.1", "name":"s","questions":{"q/~":question}}).to_string();
         let failure =
             parse_source(Path::new("layer.json"), LayerManifestFormat::Json, source).unwrap_err();
         let hydragen::LayerManifestError::Metadata {
@@ -557,10 +557,10 @@ fn canonical_copy_bounds_large_literals_and_counts_only_retained_equal_aliases()
 fn enum_filter_and_prompt_descriptors_are_standard_validator_backed() {
     let dir = tempfile::tempdir().unwrap();
     for (name, doc) in [
-        ("app", json!({"hydragen":"=0.1.0", "name":"app"})),
+        ("app", json!({"hydragen":"=0.0.1", "name":"app"})),
         (
             "source",
-            json!({"hydragen":"=0.1.0", "name":"source","questions":{
+            json!({"hydragen":"=0.0.1", "name":"source","questions":{
                 "e":{"enum":[false,0,"",null,[],{}],"type":["integer","null"]},
                 "s":{"type":"string"}, "b":{"type":"boolean","const":false},
                 "i":{"type":"integer"},"n":{"type":"number"},"u":{"type":["string","null"]},
@@ -593,7 +593,7 @@ fn enum_filter_and_prompt_descriptors_are_standard_validator_backed() {
     assert_eq!(kinds["r"], &PromptKind::Json);
     std::fs::write(
         dir.path().join("source/layer.json"),
-        json!({"hydragen":"=0.1.0", "name":"source","questions":{"empty":{"choices":[]}}})
+        json!({"hydragen":"=0.0.1", "name":"source","questions":{"empty":{"choices":[]}}})
             .to_string(),
     )
     .unwrap();

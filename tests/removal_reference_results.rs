@@ -29,11 +29,11 @@ fn both_selectors_report_stored_local_spelling_without_compiling_questions() {
         let root = tempfile::tempdir().unwrap();
         write(
             &root.path().join("shared folder"),
-            json!({"hydragen":"=0.1.0", "name":"rules", "author":false,
+            json!({"hydragen":"=0.0.1", "name":"rules", "author":false,
                 "dependencies":["./unavailable"],
                 "questions":{"broken":{"$ref":"https://unavailable.invalid/schema"}}}),
         );
-        let original = json!({"hydragen":"=0.1.0", "name":"app",
+        let original = json!({"hydragen":"=0.0.1", "name":"app",
             "dependencies":["./shared folder/../shared folder"],
             "answers":{"./shared folder/../shared folder":{"old":false}},
             "extra":[null,0,false]});
@@ -47,7 +47,7 @@ fn both_selectors_report_stored_local_spelling_without_compiling_questions() {
                 .unwrap();
         assert_eq!(
             actual,
-            json!({"hydragen":"=0.1.0", "name":"app","extra":[null,0,false]})
+            json!({"hydragen":"=0.0.1", "name":"app","extra":[null,0,false]})
         );
     }
 }
@@ -69,12 +69,12 @@ fn unusable_optional_sources_fall_back_without_changing_selection_or_candidate()
             "missing" => {}
             "malformed" => fs::write(source.join("layer.json"), "{").unwrap(),
             "nonregular" => fs::create_dir(source.join("layer.json")).unwrap(),
-            "invalid-name" => write(&source, json!({"hydragen":"=0.1.0", "name":"INVALID"})),
+            "invalid-name" => write(&source, json!({"hydragen":"=0.0.1", "name":"INVALID"})),
             "no-name" => write(&source, json!({"author":"Someone"})),
             "root" => write(&source, json!([])),
             _ => unreachable!(),
         }
-        let original = json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./source","./unselected-unusable"],
+        let original = json!({"hydragen":"=0.0.1", "name":"app","dependencies":["./source","./unselected-unusable"],
             "answers":{"./source":{"old":false},"legacy":{"keep":null}}});
         write(root.path(), original.clone());
         let plan = prepare_remove(root.path(), &["./source".into()]).unwrap();
@@ -95,7 +95,7 @@ fn unusable_optional_sources_fall_back_without_changing_selection_or_candidate()
                 .unwrap();
         assert_eq!(
             actual,
-            json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./unselected-unusable"],
+            json!({"hydragen":"=0.0.1", "name":"app","dependencies":["./unselected-unusable"],
             "answers":{"legacy":{"keep":null}}})
         );
     }
@@ -105,11 +105,11 @@ fn unusable_optional_sources_fall_back_without_changing_selection_or_candidate()
 fn display_only_duplicate_discovery_is_silent_and_source_symlink_is_supported() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("source");
-    write(&source, json!({"hydragen":"=0.1.0", "name":"ignored"}));
-    fs::write(source.join("layer.yaml"), "name: rules\nhydragen: =0.1.0\n").unwrap();
+    write(&source, json!({"hydragen":"=0.0.1", "name":"ignored"}));
+    fs::write(source.join("layer.yaml"), "name: rules\nhydragen: =0.0.1\n").unwrap();
     write(
         root.path(),
-        json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./source","./missing"]}),
+        json!({"hydragen":"=0.0.1", "name":"app","dependencies":["./source","./missing"]}),
     );
     let plan = prepare_remove(root.path(), &["./source".into()]).unwrap();
     assert_eq!(plan.discoveries().len(), 1);
@@ -126,13 +126,13 @@ fn display_only_duplicate_discovery_is_silent_and_source_symlink_is_supported() 
         fs::remove_file(source.join("layer.json")).unwrap();
         fs::write(
             root.path().join("source-data.json"),
-            r#"{"hydragen":"=0.1.0","name":"linked"}"#,
+            r#"{"hydragen":"=0.0.1","name":"linked"}"#,
         )
         .unwrap();
         std::os::unix::fs::symlink("../source-data.json", source.join("layer.json")).unwrap();
         write(
             root.path(),
-            json!({"hydragen":"=0.1.0", "name":"app","dependencies":["./source"]}),
+            json!({"hydragen":"=0.0.1", "name":"app","dependencies":["./source"]}),
         );
         assert_eq!(
             completion(root.path(), &["./source"]),
@@ -147,7 +147,7 @@ fn published_selectors_keep_full_version_and_batch_dedup_keeps_first_request_ord
         let root = tempfile::tempdir().unwrap();
         write(
             root.path(),
-            json!({"hydragen":"=0.1.0", "name":"app","dependencies":["@team/rules@1.2.3-beta.1+build.2"]}),
+            json!({"hydragen":"=0.0.1", "name":"app","dependencies":["@team/rules@1.2.3-beta.1+build.2"]}),
         );
         assert_eq!(
             completion(root.path(), &[selector]),
@@ -157,11 +157,11 @@ fn published_selectors_keep_full_version_and_batch_dedup_keeps_first_request_ord
     let root = tempfile::tempdir().unwrap();
     write(
         &root.path().join("source"),
-        json!({"hydragen":"=0.1.0", "name":"rules"}),
+        json!({"hydragen":"=0.0.1", "name":"rules"}),
     );
     write(
         root.path(),
-        json!({"hydragen":"=0.1.0", "name":"app",
+        json!({"hydragen":"=0.0.1", "name":"app",
         "dependencies":["./source","@team/pub@2.0.0","./source","INVALID"]}),
     );
     assert_eq!(
@@ -183,9 +183,9 @@ fn available_hostile_path_is_escaped_once_and_display_does_not_enter_apply_proof
     };
     write(
         &root.path().join(&reference[2..]),
-        json!({"hydragen":"=0.1.0", "name":"rules"}),
+        json!({"hydragen":"=0.0.1", "name":"rules"}),
     );
-    let original = json!({"hydragen":"=0.1.0", "name":"app","dependencies":[reference]});
+    let original = json!({"hydragen":"=0.0.1", "name":"app","dependencies":[reference]});
     write(root.path(), original.clone());
     let plan = prepare_remove(root.path(), &[reference.into()]).unwrap();
     let expected = plan.expected_document().clone();
@@ -201,7 +201,7 @@ fn available_hostile_path_is_escaped_once_and_display_does_not_enter_apply_proof
     assert_eq!(actual, expected);
     write(
         &root.path().join(&reference[2..]),
-        json!({"hydragen":"=0.1.0", "name":"rules"}),
+        json!({"hydragen":"=0.0.1", "name":"rules"}),
     );
     write(root.path(), original);
     let safe = hydragen::diagnostic_text::display(reference).to_string();

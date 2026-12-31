@@ -1,4 +1,4 @@
-# Reusable recipe release version: 0.1.0
+# Reusable recipe release version: 0.0.1
 # Release candidate: publish only after verifying the matching crates.io package.
 name: Hydragen badge check
 on:
@@ -24,7 +24,7 @@ jobs:
           /usr/bin/env -i HOME="$root/home" PATH=/usr/bin:/bin \
             RUSTUP_HOME="$root/rustup" CARGO_HOME="$root/cargo" \
             CARGO_TARGET_DIR="$root/target" RUSTC="$toolchain/rustc" RUSTDOC="$toolchain/rustdoc" \
-            "$toolchain/cargo" install hydragen --version '=0.1.0' --locked --bin hydragen --root "$root/install"
+            "$toolchain/cargo" install hydragen --version '=0.0.1' --locked --bin hydragen --root "$root/install"
           printf 'root=%s\n' "$root" >> "$GITHUB_OUTPUT"
       - name: Read the same event commit as data
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

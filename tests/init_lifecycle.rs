@@ -192,7 +192,11 @@ fn convenience_initialization_defaults_to_yaml() {
     assert_eq!(path.file_name().unwrap(), "layer.yaml");
     assert_eq!(
         fs::read_to_string(path).unwrap(),
-        "name: example\nhydragen: =0.1.0\n"
+        concat!(
+            "name: example\nhydragen: =",
+            env!("CARGO_PKG_VERSION"),
+            "\n"
+        )
     );
     assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
 }

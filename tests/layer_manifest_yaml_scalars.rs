@@ -6,6 +6,7 @@ use hydragen::{LayerManifestError, LayerManifestFormat as Format, discover};
 use serde_json::{Value, json};
 
 const YAML_FORMATS: [Format; 2] = [Format::Yaml, Format::Yml];
+const CURRENT_SUPPORT: &str = concat!("=", env!("CARGO_PKG_VERSION"));
 const BINARY_TAGS: [(&str, &str); 20] = [
     ("", "!!binary"),
     ("", "!<tag:yaml.org,2002:binary>"),
@@ -45,48 +46,48 @@ fn positions(scalar: &str) -> [(&'static str, bool, String); 9] {
         (
             "/name",
             false,
-            format!("hydragen: '=0.1.0'\nname: {scalar}"),
+            format!("hydragen: '{CURRENT_SUPPORT}'\nname: {scalar}"),
         ),
         (
             "/author",
             false,
-            format!("hydragen: '=0.1.0'\nname: root\nauthor: {scalar}"),
+            format!("hydragen: '{CURRENT_SUPPORT}'\nname: root\nauthor: {scalar}"),
         ),
         (
             "/description",
             false,
-            format!("hydragen: '=0.1.0'\nname: root\ndescription: {scalar}"),
+            format!("hydragen: '{CURRENT_SUPPORT}'\nname: root\ndescription: {scalar}"),
         ),
         (
             "/extra",
             false,
-            format!("hydragen: '=0.1.0'\nname: root\nextra: {scalar}"),
+            format!("hydragen: '{CURRENT_SUPPORT}'\nname: root\nextra: {scalar}"),
         ),
         (
             "/extra/nested",
             false,
-            format!("hydragen: '=0.1.0'\nname: root\nextra: {{nested: {scalar}}}"),
+            format!("hydragen: '{CURRENT_SUPPORT}'\nname: root\nextra: {{nested: {scalar}}}"),
         ),
         (
             "/extra/nested/0",
             false,
-            format!("hydragen: '=0.1.0'\nname: root\nextra: {{nested: [{scalar}]}}"),
+            format!("hydragen: '{CURRENT_SUPPORT}'\nname: root\nextra: {{nested: [{scalar}]}}"),
         ),
         (
             "",
             true,
-            format!("hydragen: '=0.1.0'\nname: root\n? {scalar}\n: value"),
+            format!("hydragen: '{CURRENT_SUPPORT}'\nname: root\n? {scalar}\n: value"),
         ),
         (
             "/extra",
             true,
-            format!("hydragen: '=0.1.0'\nname: root\nextra:\n  ? {scalar}\n  : value"),
+            format!("hydragen: '{CURRENT_SUPPORT}'\nname: root\nextra:\n  ? {scalar}\n  : value"),
         ),
         (
             "/extra/nested/0",
             true,
             format!(
-                "hydragen: '=0.1.0'\nname: root\nextra:\n  nested:\n  - ? {scalar}\n    : value"
+                "hydragen: '{CURRENT_SUPPORT}'\nname: root\nextra:\n  nested:\n  - ? {scalar}\n    : value"
             ),
         ),
     ]
@@ -261,17 +262,17 @@ fn yaml_binary_tag_rejection_does_not_change_ordinary_or_explicit_strings() {
             }
         }
         let prefix = "%TAG !b! tag:yaml.org,2002:s\n---\n";
-        let document = read(format, &format!("{prefix}hydragen: '=0.1.0'\nname: root\nauthor: &data !b!tr SGVsbG8=\ndescription: *data\nextra:\n  ? *data\n  : /w==")).unwrap();
+        let document = read(format, &format!("{prefix}hydragen: '{CURRENT_SUPPORT}'\nname: root\nauthor: &data !b!tr SGVsbG8=\ndescription: *data\nextra:\n  ? *data\n  : /w==")).unwrap();
         assert_eq!(
             document,
-            json!({"hydragen":"=0.1.0", "name":"root", "author":"SGVsbG8=", "description":"SGVsbG8=", "extra":{"SGVsbG8=":"/w=="}})
+            json!({"hydragen":CURRENT_SUPPORT, "name":"root", "author":"SGVsbG8=", "description":"SGVsbG8=", "extra":{"SGVsbG8=":"/w=="}})
         );
-        let document = read(format, "# !!binary SGVsbG8=\nhydragen: '=0.1.0'\nname: root\nauthor: |-\n  !!binary SGVsbG8=\nextra: >-\n  !<tag:yaml.org,2002:binary> /w==\n").unwrap();
+        let document = read(format, "# !!binary SGVsbG8=\nhydragen: '=0.0.1'\nname: root\nauthor: |-\n  !!binary SGVsbG8=\nextra: >-\n  !<tag:yaml.org,2002:binary> /w==\n").unwrap();
         assert_eq!(document["author"], "!!binary SGVsbG8=");
         assert_eq!(document["extra"], "!<tag:yaml.org,2002:binary> /w==");
         let document = read(
             format,
-            "name: root\nextra: |-\n  !int 42\n  !!str 123\nhydragen: '=0.1.0'\n",
+            "name: root\nextra: |-\n  !int 42\n  !!str 123\nhydragen: '=0.0.1'\n",
         )
         .unwrap();
         assert_eq!(document["extra"], "!int 42\n!!str 123");
@@ -329,7 +330,7 @@ fn yaml_local_and_legacy_integer_tags_require_explicit_migration() {
             // Expanded standard tags remain unambiguous under every directive
             // in this migration matrix. Loading never edits the source file.
             let migrated = format!(
-                "{prefix}name: root\nextra: !<tag:yaml.org,2002:int> '0X2A'\nhydragen: '=0.1.0'\n"
+                "{prefix}name: root\nextra: !<tag:yaml.org,2002:int> '0X2A'\nhydragen: '{CURRENT_SUPPORT}'\n"
             );
             assert_eq!(read(format, &migrated).unwrap()["extra"], 42);
         }
@@ -447,11 +448,11 @@ fn yaml_tag_directives_take_precedence_over_conventional_handle_spellings() {
             ),
         ] {
             let text = format!(
-                "{prefix}name: root\nextra: &number {int} '0X2A'\ncopy: [*number]\nauthor: &text {string} 123\ndescription: *text\nkeys:\n  ? {string} 123\n  : value\nhydragen: '=0.1.0'\n"
+                "{prefix}name: root\nextra: &number {int} '0X2A'\ncopy: [*number]\nauthor: &text {string} 123\ndescription: *text\nkeys:\n  ? {string} 123\n  : value\nhydragen: '{CURRENT_SUPPORT}'\n"
             );
             assert_eq!(
                 read(format, &text).unwrap(),
-                json!({"name":"root","extra":42,"copy":[42],"author":"123","description":"123","keys":{"123":"value"},"hydragen":"=0.1.0"})
+                json!({"name":"root","extra":42,"copy":[42],"author":"123","description":"123","keys":{"123":"value"},"hydragen":CURRENT_SUPPORT})
             );
             let error = read(
                 format,
@@ -479,7 +480,7 @@ fn yaml_tag_directives_take_precedence_over_conventional_handle_spellings() {
             );
             // Following the correction works even though `!!` remains rebound.
             let text = format!(
-                "{prefix}name: root\nextra: !<tag:yaml.org,2002:int> '42'\nhydragen: '=0.1.0'\n"
+                "{prefix}name: root\nextra: !<tag:yaml.org,2002:int> '42'\nhydragen: '{CURRENT_SUPPORT}'\n"
             );
             assert_eq!(read(format, &text).unwrap()["extra"], 42);
         }
@@ -507,7 +508,7 @@ fn yaml_scalar_checks_preserve_deep_data_and_parser_limits() {
         let document = read(
             format,
             &format!(
-                "hydragen: '=0.1.0'\nname: root\nextra: {opening}!!str 0X10000000000000000{closing}"
+                "hydragen: '{CURRENT_SUPPORT}'\nname: root\nextra: {opening}!!str 0X10000000000000000{closing}"
             ),
         )
         .unwrap();

@@ -7,6 +7,8 @@ use hydragen::{
 };
 use serde_json::{Value, json};
 
+const CURRENT_SUPPORT: &str = concat!("=", env!("CARGO_PKG_VERSION"));
+
 fn read(format: Format, text: impl AsRef<[u8]>) -> Result<LoadedLayerManifest, LayerManifestError> {
     let directory = tempfile::tempdir().unwrap();
     fs::write(directory.path().join(format.filename()), text).unwrap();
@@ -187,14 +189,14 @@ fn missing_layer_manifest_error_names_directory_and_every_supported_file() {
 fn selection_errors_never_fall_back_and_leave_discovery_available() {
     for (invalid, decoder_failure) in [
         ("hydragen: =0.1.0\nname: [", true),
-        ("name: null\nhydragen: =0.1.0", false),
-        ("name: '  '\nhydragen: =0.1.0", false),
+        ("name: null\nhydragen: =0.0.1", false),
+        ("name: '  '\nhydragen: =0.0.1", false),
     ] {
         let directory = tempfile::tempdir().unwrap();
         fs::write(directory.path().join("layer.yaml"), invalid).unwrap();
         fs::write(
             directory.path().join("layer.json"),
-            r#"{"name":"lower","hydragen":"=0.1.0"}"#,
+            r#"{"name":"lower","hydragen":"=0.0.1"}"#,
         )
         .unwrap();
         let discovery = discover(directory.path()).unwrap();
@@ -221,10 +223,10 @@ fn selection_errors_never_fall_back_and_leave_discovery_available() {
 fn selected_disappearance_is_an_error_not_new_selection() {
     let directory = tempfile::tempdir().unwrap();
     let selected = directory.path().join("layer.yaml");
-    fs::write(&selected, "name: selected\nhydragen: =0.1.0").unwrap();
+    fs::write(&selected, "name: selected\nhydragen: =0.0.1").unwrap();
     fs::write(
         directory.path().join("layer.json"),
-        r#"{"name":"lower","hydragen":"=0.1.0"}"#,
+        r#"{"name":"lower","hydragen":"=0.0.1"}"#,
     )
     .unwrap();
     let discovery = discover(directory.path()).unwrap();
@@ -280,7 +282,7 @@ fn nonregular_selected_and_lower_priority_paths_are_never_read() {
     let _socket = UnixListener::bind(&path).unwrap();
     fs::write(
         directory.path().join("layer.json"),
-        r#"{"name":"lower","hydragen":"=0.1.0"}"#,
+        r#"{"name":"lower","hydragen":"=0.0.1"}"#,
     )
     .unwrap();
     let discovery = discover(directory.path()).unwrap();
@@ -293,7 +295,7 @@ fn nonregular_selected_and_lower_priority_paths_are_never_read() {
     let other = tempfile::tempdir().unwrap();
     fs::write(
         other.path().join("layer.yaml"),
-        "name: selected\nhydragen: =0.1.0",
+        "name: selected\nhydragen: =0.0.1",
     )
     .unwrap();
     let _lower = UnixListener::bind(other.path().join("layer.json")).unwrap();
@@ -367,7 +369,7 @@ fn unreadable_or_nonfile_selected_paths_do_not_fall_back() {
         }
         fs::write(
             directory.path().join("layer.json"),
-            r#"{"name":"lower","hydragen":"=0.1.0"}"#,
+            r#"{"name":"lower","hydragen":"=0.0.1"}"#,
         )
         .unwrap();
         let discovery = discover(directory.path()).unwrap();
@@ -426,31 +428,35 @@ fn common_metadata_validation_distinguishes_absent_null_and_wrong_types() {
 fn file_metadata_rules_are_the_same_for_every_format() {
     for format in Format::ALL {
         let valid = if format == Format::Toml {
-            "name = 'example'\nhydragen = '=0.1.0'"
+            "name = 'example'\nhydragen = '=0.0.1'"
         } else {
-            r#"{"name":"example","hydragen":"=0.1.0"}"#
+            r#"{"name":"example","hydragen":"=0.0.1"}"#
         };
         assert_eq!(read(format, valid).unwrap().metadata, metadata());
         for field in ["name", "author", "description"] {
             for value in ["true", "123", "[]", "{}", "''", "'  '"] {
                 let text = if format == Format::Toml {
                     if field == "name" {
-                        format!("hydragen = '=0.1.0'\nname = {value}")
+                        format!("hydragen = '{CURRENT_SUPPORT}'\nname = {value}")
                     } else {
-                        format!("name = 'example'\nhydragen = '=0.1.0'\n{field} = {value}")
+                        format!(
+                            "name = 'example'\nhydragen = '{CURRENT_SUPPORT}'\n{field} = {value}"
+                        )
                     }
                 } else if matches!(format, Format::Yaml | Format::Yml) {
                     if field == "name" {
-                        format!("hydragen: =0.1.0\nname: {value}")
+                        format!("hydragen: {CURRENT_SUPPORT}\nname: {value}")
                     } else {
-                        format!("name: example\nhydragen: =0.1.0\n{field}: {value}")
+                        format!("name: example\nhydragen: {CURRENT_SUPPORT}\n{field}: {value}")
                     }
                 } else {
                     let value = value.replace('\'', "\"");
                     if field == "name" {
-                        format!(r#"{{"hydragen":"=0.1.0","name":{value}}}"#)
+                        format!(r#"{{"hydragen":"{CURRENT_SUPPORT}","name":{value}}}"#)
                     } else {
-                        format!(r#"{{"name":"example","hydragen":"=0.1.0","{field}":{value}}}"#)
+                        format!(
+                            r#"{{"name":"example","hydragen":"{CURRENT_SUPPORT}","{field}":{value}}}"#
+                        )
                     }
                 };
                 reject(format, text);
@@ -458,7 +464,7 @@ fn file_metadata_rules_are_the_same_for_every_format() {
         }
         if format != Format::Toml {
             for field in ["name", "author", "description"] {
-                let mut document = json!({"name":"example","hydragen":"=0.1.0"});
+                let mut document = json!({"name":"example","hydragen":CURRENT_SUPPORT});
                 document[field] = Value::Null;
                 if field == "author" {
                     let Err(LayerManifestError::Metadata {
@@ -493,7 +499,7 @@ fn file_metadata_rules_are_the_same_for_every_format() {
 #[test]
 fn jsonc_accepts_only_comments_and_trailing_commas_beyond_json() {
     let text = r#"// before
-    {"name": "example", "hydragen":"=0.1.0", "description": "https://example.test/*literal*/", /* middle */ "extra": [1, true, null,],} // after"#;
+    {"name": "example", "hydragen":"=0.0.1", "description": "https://example.test/*literal*/", /* middle */ "extra": [1, true, null,],} // after"#;
     let loaded = read(Format::Jsonc, text).unwrap();
     assert_eq!(
         loaded.metadata.description.as_deref(),
@@ -502,9 +508,9 @@ fn jsonc_accepts_only_comments_and_trailing_commas_beyond_json() {
     assert_eq!(loaded.document["extra"], json!([1, true, null]));
     reject_decode(Format::Json, text);
     for text in [
-        r#"{"name":"x","hydragen":"=0.1.0",}"#,
-        "// comment\n{\"name\":\"x\",\"hydragen\":\"=0.1.0\"}",
-        r#"{"name":"x","hydragen":"=0.1.0","x":[1,]}"#,
+        r#"{"name":"x","hydragen":"=0.0.1",}"#,
+        "// comment\n{\"name\":\"x\",\"hydragen\":\"=0.0.1\"}",
+        r#"{"name":"x","hydragen":"=0.0.1","x":[1,]}"#,
     ] {
         assert!(read(Format::Jsonc, text).is_ok());
         reject_decode(Format::Json, text);
@@ -549,7 +555,7 @@ fn json_and_jsonc_reject_disabled_json5_syntax_and_invalid_numbers() {
 #[test]
 fn json_numbers_preserve_integer_precision_and_finite_values() {
     for format in [Format::Json, Format::Jsonc] {
-        let loaded = read(format, r#"{"name":"x","hydragen":"=0.1.0","values":[9007199254740993,18446744073709551615,-9223372036854775808,1.5,1e10]}"#).unwrap();
+        let loaded = read(format, r#"{"name":"x","hydragen":"=0.0.1","values":[9007199254740993,18446744073709551615,-9223372036854775808,1.5,1e10]}"#).unwrap();
         assert_eq!(
             loaded.document["values"][0].as_u64(),
             Some(9_007_199_254_740_993)
@@ -596,7 +602,7 @@ fn empty_nonobjects_and_trailing_input_fail() {
     for text in [
         "",
         "# comments",
-        "hydragen = '=0.1.0'\n[layer]\nname = 'nested'",
+        "hydragen = '=0.0.1'\n[layer]\nname = 'nested'",
     ] {
         reject(Format::Toml, text);
     }
@@ -605,7 +611,7 @@ fn empty_nonobjects_and_trailing_input_fail() {
 
 #[test]
 fn ordinary_yaml_strings_tags_aliases_comments_and_additional_data() {
-    let text = "# layer manifest\nname: example\nhydragen: =0.1.0\nauthor: &label '  配置 🦀  '\ncopy: *label\ndescription: |\n  first line\n  second line\nextra:\n  values: [true, 123, null]\n  literal: ${UNCHANGED}\n  tagged: !!str 123\n";
+    let text = "# layer manifest\nname: example\nhydragen: =0.0.1\nauthor: &label '  配置 🦀  '\ncopy: *label\ndescription: |\n  first line\n  second line\nextra:\n  values: [true, 123, null]\n  literal: ${UNCHANGED}\n  tagged: !!str 123\n";
     for format in [Format::Yaml, Format::Yml] {
         let loaded = read(format, text).unwrap();
         assert_eq!(loaded.metadata.name, "example");
@@ -623,7 +629,7 @@ fn ordinary_yaml_strings_tags_aliases_comments_and_additional_data() {
             json!({"values":[true,123,null],"literal":"${UNCHANGED}","tagged":"123"})
         );
         assert_eq!(
-            read(format, "name: !!str true\nhydragen: =0.1.0")
+            read(format, "name: !!str true\nhydragen: =0.0.1")
                 .unwrap()
                 .metadata
                 .name,
@@ -631,7 +637,7 @@ fn ordinary_yaml_strings_tags_aliases_comments_and_additional_data() {
         );
         for text in ["yes", "no", "on", "off"] {
             assert_eq!(
-                read(format, format!("name: {text}\nhydragen: =0.1.0"))
+                read(format, format!("name: {text}\nhydragen: {CURRENT_SUPPORT}"))
                     .unwrap()
                     .metadata
                     .name,
@@ -641,7 +647,7 @@ fn ordinary_yaml_strings_tags_aliases_comments_and_additional_data() {
         assert_eq!(
             read(
                 format,
-                "name: example\nhydragen: =0.1.0\nextra: {\"123\": number-key-as-text, \"true\": bool-key-as-text}"
+                "name: example\nhydragen: =0.0.1\nextra: {\"123\": number-key-as-text, \"true\": bool-key-as-text}"
             )
             .unwrap()
             .document["extra"]["123"],
@@ -654,14 +660,17 @@ fn ordinary_yaml_strings_tags_aliases_comments_and_additional_data() {
 fn yaml_never_coerces_scalar_metadata_or_nonstring_keys() {
     for format in [Format::Yaml, Format::Yml] {
         for value in ["true", "false", "123", "1.5", "null", "~", "", "[]", "{}"] {
-            reject(format, format!("hydragen: =0.1.0\nname: {value}"));
             reject(
                 format,
-                format!("hydragen: =0.1.0\nname: example\nauthor: {value}"),
+                format!("hydragen: {CURRENT_SUPPORT}\nname: {value}"),
             );
             reject(
                 format,
-                format!("hydragen: =0.1.0\nname: example\ndescription: {value}"),
+                format!("hydragen: {CURRENT_SUPPORT}\nname: example\nauthor: {value}"),
+            );
+            reject(
+                format,
+                format!("hydragen: {CURRENT_SUPPORT}\nname: example\ndescription: {value}"),
             );
         }
         for text in [
@@ -723,7 +732,7 @@ fn yaml_rejects_duplicates_composition_tags_nonfinite_and_document_streams() {
 fn toml_supports_ordinary_strings_tables_dotted_keys_and_arrays_of_tables() {
     let text = r#"# top-level metadata
 name = 'example'
-hydragen = '=0.1.0'
+hydragen = '=0.0.1'
 author = "quoted \"author\""
 description = """
 first line
@@ -770,14 +779,14 @@ fn toml_rejects_duplicates_redefinitions_and_nonstring_metadata() {
         reject_decode(Format::Toml, text);
     }
     for text in [
-        "hydragen = '=0.1.0'\nname = true",
-        "hydragen = '=0.1.0'\nname = 123",
-        "hydragen = '=0.1.0'\nname = []",
-        "hydragen = '=0.1.0'\nname = {}",
-        "hydragen = '=0.1.0'\nname = 'x'\nauthor = false",
-        "hydragen = '=0.1.0'\nname = 'x'\ndescription = 123",
-        "hydragen = '=0.1.0'\nname = 'x'\n[author]\ntext = 'not a string'",
-        "hydragen = '=0.1.0'\n[layer]\nname = 'not top-level'",
+        "hydragen = '=0.0.1'\nname = true",
+        "hydragen = '=0.0.1'\nname = 123",
+        "hydragen = '=0.0.1'\nname = []",
+        "hydragen = '=0.0.1'\nname = {}",
+        "hydragen = '=0.0.1'\nname = 'x'\nauthor = false",
+        "hydragen = '=0.0.1'\nname = 'x'\ndescription = 123",
+        "hydragen = '=0.0.1'\nname = 'x'\n[author]\ntext = 'not a string'",
+        "hydragen = '=0.0.1'\n[layer]\nname = 'not top-level'",
     ] {
         reject(Format::Toml, text);
     }
@@ -816,7 +825,7 @@ fn toml_rejects_native_datetime_and_nonfinite_at_any_depth_with_guidance() {
         assert_eq!(
             read(
                 Format::Toml,
-                format!("name = 'example'\nhydragen = '=0.1.0'\nauthor = '{value}'")
+                format!("name = 'example'\nhydragen = '{CURRENT_SUPPORT}'\nauthor = '{value}'")
             )
             .unwrap()
             .metadata
@@ -837,11 +846,11 @@ fn toml_rejects_native_datetime_and_nonfinite_at_any_depth_with_guidance() {
 
 #[test]
 fn equivalent_metadata_and_additional_data_across_all_five_formats() {
-    let expected = json!({"name":"@example/.config","hydragen":"=0.1.0","author":"  配置 🦀 a \"quote\" \\path  ","description":"line one\nline two","extra":{"enabled":true,"values":[1,2.5,"text"]}});
+    let expected = json!({"name":"@example/.config","hydragen":"=0.0.1","author":"  配置 🦀 a \"quote\" \\path  ","description":"line one\nline two","extra":{"enabled":true,"values":[1,2.5,"text"]}});
     for format in Format::ALL {
         let text = match format {
-            Format::Yaml | Format::Yml => "name: '@example/.config'\nhydragen: =0.1.0\nauthor: '  配置 🦀 a \"quote\" \\path  '\ndescription: |-\n  line one\n  line two\nextra: {enabled: true, values: [1, 2.5, text]}\n".into(),
-            Format::Toml => "name = '@example/.config'\nhydragen = '=0.1.0'\nauthor = '  配置 🦀 a \"quote\" \\path  '\ndescription = \"line one\\nline two\"\nextra = {enabled = true, values = [1, 2.5, 'text']}\n".into(),
+            Format::Yaml | Format::Yml => "name: '@example/.config'\nhydragen: =0.0.1\nauthor: '  配置 🦀 a \"quote\" \\path  '\ndescription: |-\n  line one\n  line two\nextra: {enabled: true, values: [1, 2.5, text]}\n".into(),
+            Format::Toml => "name = '@example/.config'\nhydragen = '=0.0.1'\nauthor = '  配置 🦀 a \"quote\" \\path  '\ndescription = \"line one\\nline two\"\nextra = {enabled = true, values = [1, 2.5, 'text']}\n".into(),
             Format::Json | Format::Jsonc => expected.to_string(),
         };
         let loaded = read(format, text).unwrap();
@@ -855,16 +864,16 @@ fn exact_minimal_output_fixtures_and_independent_parser_expectations() {
     for format in Format::ALL {
         let bytes = encode_metadata(&metadata(), format).unwrap();
         let expected = match format {
-            Format::Yaml | Format::Yml => "name: example\nhydragen: =0.1.0\n",
-            Format::Toml => "name = \"example\"\nhydragen = \"=0.1.0\"\n",
+            Format::Yaml | Format::Yml => "name: example\nhydragen: =0.0.1\n",
+            Format::Toml => "name = \"example\"\nhydragen = \"=0.0.1\"\n",
             Format::Json | Format::Jsonc => {
-                "{\n  \"name\": \"example\",\n  \"hydragen\": \"=0.1.0\"\n}\n"
+                "{\n  \"name\": \"example\",\n  \"hydragen\": \"=0.0.1\"\n}\n"
             }
         };
         assert_eq!(bytes, expected.as_bytes());
         assert_eq!(
             independent_decode(&bytes, format),
-            json!({"name":"example","hydragen":"=0.1.0"})
+            json!({"name":"example","hydragen":CURRENT_SUPPORT})
         );
         let complete = Metadata {
             author: Some("Example team".into()),
@@ -873,13 +882,13 @@ fn exact_minimal_output_fixtures_and_independent_parser_expectations() {
         };
         let expected = match format {
             Format::Yaml | Format::Yml => {
-                "name: example\nauthor: Example team\ndescription: Shared rules\nhydragen: =0.1.0\n"
+                "name: example\nauthor: Example team\ndescription: Shared rules\nhydragen: =0.0.1\n"
             }
             Format::Toml => {
-                "name = \"example\"\nauthor = \"Example team\"\ndescription = \"Shared rules\"\nhydragen = \"=0.1.0\"\n"
+                "name = \"example\"\nauthor = \"Example team\"\ndescription = \"Shared rules\"\nhydragen = \"=0.0.1\"\n"
             }
             Format::Json | Format::Jsonc => {
-                "{\n  \"name\": \"example\",\n  \"author\": \"Example team\",\n  \"description\": \"Shared rules\",\n  \"hydragen\": \"=0.1.0\"\n}\n"
+                "{\n  \"name\": \"example\",\n  \"author\": \"Example team\",\n  \"description\": \"Shared rules\",\n  \"hydragen\": \"=0.0.1\"\n}\n"
             }
         };
         assert_eq!(
@@ -916,7 +925,7 @@ fn every_codec_optional_combination_is_minimal_ordered_and_round_trips() {
                 assert_eq!(bytes.last(), Some(&b'\n'));
                 let text = std::str::from_utf8(&bytes).unwrap();
                 let mut expected = serde_json::to_value(&metadata).unwrap();
-                expected["hydragen"] = json!("=0.1.0");
+                expected["hydragen"] = json!(CURRENT_SUPPORT);
                 assert_eq!(independent_decode(&bytes, format), expected);
                 assert_eq!(read(format, &bytes).unwrap().metadata, metadata);
                 assert_eq!(
@@ -977,7 +986,7 @@ fn every_codec_preserves_ambiguous_multiline_escaped_and_unicode_strings() {
                 independent_decode(&bytes, format),
                 {
                     let mut expected = serde_json::to_value(&metadata).unwrap();
-                    expected["hydragen"] = json!("=0.1.0");
+                    expected["hydragen"] = json!(CURRENT_SUPPORT);
                     expected
                 },
                 "{format}: {value:?}"
@@ -1016,7 +1025,7 @@ fn every_codec_preserves_schema_valid_scalar_looking_names_and_rejects_invalid_n
             let bytes = encode_metadata(&candidate, format).unwrap();
             assert_eq!(
                 independent_decode(&bytes, format),
-                json!({"name": name,"hydragen":"=0.1.0"})
+                json!({"name": name,"hydragen":CURRENT_SUPPORT})
             );
             assert_eq!(read(format, bytes).unwrap().metadata, candidate);
         }

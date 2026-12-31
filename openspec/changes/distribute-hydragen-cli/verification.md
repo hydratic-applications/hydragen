@@ -112,8 +112,9 @@ collector path. The full fixture inventory, including `.git`, remained unchanged
 This supports the profile-routing correction without claiming the truncated
 historical log identified its exact changed key.
 
-Hosted Windows runtime and hosted coverage are still unverified for the repairs.
-Cross-compilation and local instrumented execution do not substitute for them.
+At local-repair closeout, hosted Windows runtime and coverage confirmation were
+still pending. Cross-compilation and local instrumented execution did not
+substitute for them; subsequent hosted results are recorded below.
 
 The repaired candidate was packaged again and installed in release mode with
 Rust/Cargo 1.89.0, `--locked`, fresh HOME/Cargo/target directories, and no inherited
@@ -132,3 +133,48 @@ The user has authorised committing/pushing the readiness branch and opening a
 draft PR targeting `docs/hydragen-layer-badges` so hosted CI can verify these
 repairs. That permission does not include package/tag publication, merging,
 production activation, or live fixture-repository changes.
+
+## Candidate version selection
+
+The user selected **0.0.1** as the candidate instead of 0.1.0. Cargo metadata,
+the root lockfile entry, and both recipe version references now agree on 0.0.1.
+The install and archive evidence above remains evidence for the earlier 0.1.0
+candidate; it has not been relabelled as verification of the new version.
+This selection does not authorise publication or create a tag.
+
+Before this version change was pushed, all six hosted checks for PR #38 at
+`239bb92a27d7ec609f6834692f36ac871388f8b7` completed successfully, including stable
+Rust, MSRV, Windows runtime, coverage generation, and both coverage thresholds.
+Observed on 31 December 2026:
+[testing run](https://github.com/hydratic-applications/hydragen/actions/runs/52925846702)
+and [coverage run](https://github.com/hydratic-applications/hydragen/actions/runs/52925846692).
+These establish the repair outcomes for that earlier candidate, not a hosted
+pass for the new 0.0.1 head.
+
+The first 0.0.1 run compiled successfully and preserved the production gate, but
+found version-coupled fixtures: 52 library, 44 ordinary binary, four author, and
+376 integration test failures. Many declared support for the former executable
+version; one negative test incorrectly treated the newly selected 0.0.1 as foreign.
+The fixture update targets current-executable support and corresponding expected
+output only. Independent grammar examples, published dependency versions, nested
+literal data, and historical evidence are not being globally replaced.
+
+After the reviewed fixture updates, the complete 0.0.1 split run passed:
+240 library tests, 873 ordinary binary tests, 35 author tests, the physical-root
+check, four isolated badge terminal-suite parents, 908 integration tests across
+all 58 targets, and one doctest. This is 2,062 distinct Rust passes including the
+doctest, excluding the separately repeated production-gate check.
+
+Formatting, stable Clippy (with warnings), Rust 1.89.0 Windows GNU test
+compilation, all 24 MSRV helper tests, the MSRV declaration check, and strict
+parent badge OpenSpec validation also passed.
+
+A fresh 0.0.1 archive was installed in release mode with Rust/Cargo 1.89.0 and
+`--locked` in fresh HOME/Cargo/target directories. Required assets, reported
+version 0.0.1, and matching/stale/missing/ambiguous checker cases all passed;
+fixture files and permissions remained unchanged. This local dirty archive
+contains 118 members and is 822,407 bytes compressed, with SHA-256
+`ecaf02736d81273a958ea8de482ce343506d95b42896e4ed26efc1be304101b4`.
+Logs and inventory are retained in the approved temporary
+`hydragen-candidate-0-0-1` directory. It is not a published or approved release
+artifact, and hosted CI must still run against the updated PR head.

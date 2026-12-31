@@ -6,6 +6,8 @@ use std::process::{Command, Output};
 use hydragen::LayerManifestFormat;
 use serde_json::{Value, json};
 
+const CURRENT_SUPPORT: &str = concat!("=", env!("CARGO_PKG_VERSION"));
+
 fn run(directory: &Path, selection: &str) -> Output {
     Command::new(env!("CARGO_BIN_EXE_hydragen"))
         .current_dir(directory)
@@ -75,7 +77,7 @@ fn required_name_lookup_refuses_unsupported_source_but_exact_display_is_optional
         });
         write(&source, &source_document);
         let document = json!({
-            "name": "app", "hydragen": "=0.1.0",
+            "name": "app", "hydragen": CURRENT_SUPPORT,
             "dependencies": ["./source", "pub@1.0.0"],
             "answers": {"./source": {"q": "private"}}
         });
@@ -105,7 +107,7 @@ fn required_name_lookup_refuses_unsupported_source_but_exact_display_is_optional
         assert_eq!(
             actual,
             json!({
-                "name": "app", "hydragen": "=0.1.0", "dependencies": ["pub@1.0.0"]
+                "name": "app", "hydragen": CURRENT_SUPPORT, "dependencies": ["pub@1.0.0"]
             })
         );
         assert_eq!(fs::read(source.join("layer.json")).unwrap(), source_before);
@@ -120,7 +122,7 @@ fn compatible_removal_preserves_actual_declaration_and_unrelated_invalid_values(
         let document = json!({
             "name": false,
             "author": 42,
-            "hydragen": ">=0.1.0 <0.2.0",
+            "hydragen": ">=0.0.1 <0.2.0",
             "dependencies": ["./missing", "pub@1.0.0"],
             "questions": {"invalid": {"type": "not-a-type"}},
             "answers": {"legacy": {"private": [false, 0, ""]}},

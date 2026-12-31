@@ -1,7 +1,7 @@
 # Releasing the CLI and badge checker
 
 This is the manual development-release procedure. No release from this work has
-been published yet. The checked-in recipe targets candidate `0.1.0`; it is not
+been published yet. The checked-in recipe targets candidate `0.0.1`; it is not
 proof that this version exists on crates.io. Final 1.0.0 additionally requires
 the safeguards in the [versioning policy](versioning.md).
 

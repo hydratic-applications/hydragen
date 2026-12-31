@@ -94,7 +94,7 @@ fn terminal_alias_noop_preserves_stored_reference_inode_mtime_and_symlink_target
     symlink(&target, rules.join("layer.yaml")).unwrap();
     symlink(&rules, fixture.root.path().join("rules-link")).unwrap();
     let path = fixture.app.join("layer.yaml");
-    let original = "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../rules-link\n";
+    let original = "name: app\nhydragen: =0.0.1\ndependencies:\n  - ../rules-link\n";
     fs::write(&path, original).unwrap();
     let before = fs::metadata(&path).unwrap();
     let target_before = fs::metadata(&target).unwrap();
@@ -127,7 +127,7 @@ fn terminal_alias_noop_preserves_stored_reference_inode_mtime_and_symlink_target
             );
             assert_eq!(
                 fs::read_to_string(&target).unwrap(),
-                "name: \"rules\"\nhydragen: =0.1.0\n"
+                "name: \"rules\"\nhydragen: =0.0.1\n"
             );
             assert_eq!(fs::metadata(&target).unwrap().ino(), target_before.ino());
             assert_eq!(
@@ -161,7 +161,7 @@ fn formatting_only_terminal_result_is_green_then_canonical_repeat_is_blue() {
             let path = fixture.app.join("layer.yaml");
             fs::write(
                 &path,
-                "# authored\r\nname: app\r\nhydragen: =0.1.0\r\ndependencies: [../rules]\r\n",
+                "# authored\r\nname: app\r\nhydragen: =0.0.1\r\ndependencies: [../rules]\r\n",
             )
             .unwrap();
             for formatted in [true, false] {
@@ -205,7 +205,7 @@ fn formatting_only_terminal_result_is_green_then_canonical_repeat_is_blue() {
                 }
                 assert_eq!(
                     fs::read_to_string(&path).unwrap(),
-                    "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../rules\n"
+                    "name: app\nhydragen: =0.0.1\ndependencies:\n  - ../rules\n"
                 );
                 let after = fs::metadata(&path).unwrap();
                 if formatted {
@@ -216,7 +216,7 @@ fn formatting_only_terminal_result_is_green_then_canonical_repeat_is_blue() {
                 }
                 assert_eq!(
                     fs::read_to_string(fixture.root.path().join("rules/layer.yaml")).unwrap(),
-                    "name: \"rules\"\nhydragen: =0.1.0\n"
+                    "name: \"rules\"\nhydragen: =0.0.1\n"
                 );
                 assert_eq!(fs::read_dir(&fixture.app).unwrap().count(), 1);
             }
@@ -229,7 +229,7 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let app = root.path().join("app");
         fs::create_dir(&app).unwrap();
-        fs::write(app.join("layer.yaml"), "name: app\nhydragen: =0.1.0\n").unwrap();
+        fs::write(app.join("layer.yaml"), "name: app\nhydragen: =0.0.1\n").unwrap();
         Self { root, app }
     }
 
@@ -239,7 +239,7 @@ impl Fixture {
         fs::write(
             path.join("layer.yaml"),
             format!(
-                "name: {}\nhydragen: =0.1.0\n",
+                "name: {}\nhydragen: =0.0.1\n",
                 serde_json::to_string(name).unwrap()
             ),
         )
@@ -290,7 +290,7 @@ fn single_results_at_review_widths_cover_names_repeats_aliases_and_unrequested_d
                 fs::write(
                     &path,
                     format!(
-                        "name: {}\nhydragen: =0.1.0\n{}",
+                        "name: {}\nhydragen: =0.0.1\n{}",
                         serde_json::to_string(destination).unwrap(),
                         if unrelated {
                             "dependencies: [../unrequested, unrequested-published@1.2.3]\n"
@@ -378,7 +378,7 @@ fn single_results_at_review_widths_cover_names_repeats_aliases_and_unrequested_d
                     assert_eq!(
                         fs::read_to_string(rules.join("layer.yaml")).unwrap(),
                         format!(
-                            "name: {}\nhydragen: =0.1.0\n",
+                            "name: {}\nhydragen: =0.0.1\n",
                             serde_json::to_string(name).unwrap()
                         )
                     );
@@ -420,7 +420,7 @@ fn two_effective_results_at_review_widths_keep_grouping_including_one_added_one_
                 fs::write(
                     fixture.app.join("layer.yaml"),
                     format!(
-                        "name: app\nhydragen: =0.1.0\ndependencies:{}{existing}\n",
+                        "name: app\nhydragen: =0.0.1\ndependencies:{}{existing}\n",
                         if existing.starts_with('\n') { "" } else { " " }
                     ),
                 )
@@ -461,7 +461,7 @@ fn all_terminal_mixed_success_and_noop_are_compact_with_normal_foreground_detail
     fixture.layer("unrequested", "unrequested");
     fs::write(
         fixture.app.join("layer.yaml"),
-        "name: app\nhydragen: =0.1.0\ndependencies: [../old, ../unrequested]\n",
+        "name: app\nhydragen: =0.0.1\ndependencies: [../old, ../unrequested]\n",
     )
     .unwrap();
     for (label, args) in [
@@ -548,7 +548,7 @@ fn grouped_noop_info_obeys_plain_controls_without_writes_or_stderr_output() {
     fixture.layer("rules", "rules");
     fixture.layer("tooling", "tooling");
     let path = fixture.app.join("layer.yaml");
-    let original = "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../rules\n  - ../tooling\n";
+    let original = "name: app\nhydragen: =0.0.1\ndependencies:\n  - ../rules\n  - ../tooling\n";
     fs::write(&path, original).unwrap();
     let before = fs::metadata(&path).unwrap();
     let expected = "No changes needed for app.\n\nAlready present (2)\n  ../tooling (tooling)\n  ../rules (rules)\n";
@@ -733,7 +733,7 @@ fn all_terminal_errors_are_grouped_in_order_and_only_the_headline_is_red() {
     assert!(!plain.contains("schemas listed"));
     assert_eq!(
         fs::read_to_string(fixture.app.join("layer.yaml")).unwrap(),
-        "name: app\nhydragen: =0.1.0\n"
+        "name: app\nhydragen: =0.0.1\n"
     );
     output.evidence("aggregated-errors-80");
 }
@@ -987,7 +987,7 @@ fn duplicate_warning_uses_shared_yellow_headline_once_before_red_errors() {
     fs::write(rules.join("layer.yaml"), "[").unwrap();
     fs::write(
         rules.join("layer.json"),
-        "{\"name\":\"ignored\",\"hydragen\":\"=0.1.0\"}",
+        "{\"name\":\"ignored\",\"hydragen\":\"=0.0.1\"}",
     )
     .unwrap();
     for width in [20, 40, 80] {

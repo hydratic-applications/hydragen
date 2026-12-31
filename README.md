@@ -168,14 +168,14 @@ hydragen init --name shared-agent-rules \
   --description "Coding-agent instructions shared across our projects."
 ```
 
-With this checkout's development version (0.1.0), this creates `layer.yaml`:
+With this checkout's development version (0.0.1), this creates `layer.yaml`:
 
 ```yaml
 name: shared-agent-rules
 author:
   name: Example team
 description: Coding-agent instructions shared across our projects.
-hydragen: =0.1.0
+hydragen: =0.0.1
 ```
 
 Init generates `hydragen` automatically, with no extra prompt or flag:
@@ -215,11 +215,11 @@ hydragen add ../shared-agent-rules ../shared-config
 ```
 
 For a layer manifest initially containing `name: my-project` and
-`hydragen: =0.1.0`, the resulting `layer.yaml` is:
+`hydragen: =0.0.1`, the resulting `layer.yaml` is:
 
 ```yaml
 name: my-project
-hydragen: =0.1.0
+hydragen: =0.0.1
 dependencies:
   - ../shared-agent-rules
   - ../shared-config
@@ -283,7 +283,7 @@ A source layer can declare supported choices in its layer manifest. For example,
 
 ```yaml
 name: shared-buttons
-hydragen: =0.1.0
+hydragen: =0.0.1
 questions:
   button_variant:
     prompt: Which button variant should this project use?
@@ -297,12 +297,12 @@ It reuses valid saved answers and asks only about explicitly requested direct
 layers, not their dependencies. Questions with finite choices use a selector;
 simple types use text or confirmation, and complex values use strict JSON input.
 
-For a consumer initially containing its name and `hydragen: =0.1.0`, choosing
+For a consumer initially containing its name and `hydragen: =0.0.1`, choosing
 `secondary` records both the reference and answer:
 
 ```yaml
 name: my-project
-hydragen: =0.1.0
+hydragen: =0.0.1
 dependencies:
   - ../shared-buttons
 answers:

@@ -18,7 +18,7 @@ Without custom tag directives, this formerly accepted input now fails:
 ```yaml
 name: example
 author: !str 123
-hydragen: =0.1.0
+hydragen: =0.0.1
 extra: !int "0x2a"
 ```
 
@@ -27,7 +27,7 @@ Change it to:
 ```yaml
 name: example
 author: !!str 123
-hydragen: =0.1.0
+hydragen: =0.0.1
 extra: !!int "0x2a"
 ```
 
@@ -51,7 +51,7 @@ this is valid because `!int` resolves to the standard integer identity:
 %TAG ! tag:yaml.org,2002:
 ---
 name: example
-hydragen: =0.1.0
+hydragen: =0.0.1
 extra: !int "42"
 ```
 
@@ -63,7 +63,7 @@ correction is the expanded form:
 %TAG !! tag:example.invalid,2026:
 ---
 name: example
-hydragen: =0.1.0
+hydragen: =0.0.1
 extra: !<tag:yaml.org,2002:int> "42"
 ```
 
@@ -82,7 +82,7 @@ Tag-like text inside quotes or block strings is not a tag and needs no migration
 
 ```yaml
 name: example
-hydragen: =0.1.0
+hydragen: =0.0.1
 extra: "!int 42"
 notes: |-
   !!str and !str are ordinary text here.

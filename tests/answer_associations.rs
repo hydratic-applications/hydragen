@@ -141,7 +141,7 @@ fn field_and_standalone_maps_are_structural_but_complete_candidates_are_not() {
         schema::validate(&json!({"hydragen":"=0.1.0", "name":"consumer", "answers":answers})),
         Err(Error::Association(_))
     ));
-    let document = json!({"hydragen":"=0.1.0", "name":"consumer", "answers":{"legacy":{}}});
+    let document = json!({"hydragen":"=0.0.1", "name":"consumer", "answers":{"legacy":{}}});
     assert!(matches!(
         validate_document(&document),
         Err(MetadataError::Schema(Error::Association(_)))
@@ -149,7 +149,7 @@ fn field_and_standalone_maps_are_structural_but_complete_candidates_are_not() {
     for format in LayerManifestFormat::ALL {
         let source = match format {
             LayerManifestFormat::Toml => {
-                "name = \"consumer\"\nhydragen = '=0.1.0'\n[answers.legacy]\n".to_owned()
+                "name = \"consumer\"\nhydragen = '=0.0.1'\n[answers.legacy]\n".to_owned()
             }
             _ => document.to_string(),
         };

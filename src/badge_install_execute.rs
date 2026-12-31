@@ -1322,7 +1322,7 @@ mod tests {
         let plan = local(root.path(), ExplicitReadmeChoice::AutomaticOnly);
         fs::write(
             root.path().join("layer.yaml"),
-            "name: changed\nhydragen: '=0.1.0'\n",
+            "name: changed\nhydragen: '=0.0.1'\n",
         )
         .unwrap();
         let error = failure(execute_with(

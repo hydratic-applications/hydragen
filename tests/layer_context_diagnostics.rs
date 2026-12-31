@@ -44,10 +44,10 @@ fn absolute_supplied_references_are_not_shortened_with_their_filesystem_location
     fs::create_dir(&source).unwrap();
     fs::write(
         root.path().join("layer.yaml"),
-        "name: app\nhydragen: =0.1.0\n",
+        "name: app\nhydragen: =0.0.1\n",
     )
     .unwrap();
-    fs::write(source.join("layer.yaml"), "name: app\nhydragen: =0.1.0\n").unwrap();
+    fs::write(source.join("layer.yaml"), "name: app\nhydragen: =0.0.1\n").unwrap();
     let absolute = fs::canonicalize(&source).unwrap();
     let absolute = absolute.to_str().unwrap();
     let output = run(&nested, &["add", absolute]);
@@ -59,7 +59,7 @@ fn absolute_supplied_references_are_not_shortened_with_their_filesystem_location
     assert_eq!(error.matches("Paths are relative to layer root").count(), 1);
     assert_eq!(
         fs::read_to_string(root.path().join("layer.yaml")).unwrap(),
-        "name: app\nhydragen: =0.1.0\n"
+        "name: app\nhydragen: =0.0.1\n"
     );
 }
 
@@ -72,12 +72,12 @@ fn answer_file_locations_use_layer_context_but_input_still_uses_the_invocation_b
     fs::create_dir(&source).unwrap();
     fs::write(
         root.path().join("layer.yaml"),
-        "name: app\nhydragen: =0.1.0\n",
+        "name: app\nhydragen: =0.0.1\n",
     )
     .unwrap();
     fs::write(
         source.join("layer.yaml"),
-        "name: source\nhydragen: =0.1.0\n",
+        "name: source\nhydragen: =0.0.1\n",
     )
     .unwrap();
     fs::write(nested.join("answers.json"), "[").unwrap();
@@ -116,7 +116,7 @@ fn nested_exact_removal_with_no_valid_destination_name_attributes_its_silent_suc
         let nested = root.path().join("src/deep");
         fs::create_dir_all(&nested).unwrap();
         let mut document = json!({
-            "hydragen": "=0.1.0",
+            "hydragen": "=0.0.1",
             "author": 42,
             "dependencies": ["./absent"],
             "answers": {

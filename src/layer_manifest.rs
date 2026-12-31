@@ -651,7 +651,7 @@ mod compatibility_tests {
         let observed = observe_source(
             Path::new("layer.json"),
             LayerManifestFormat::Json,
-            json!({"name":false,"hydragen":"=0.1.0","questions":[false]}).to_string(),
+            json!({"name":false,"hydragen":concat!("=", env!("CARGO_PKG_VERSION")),"questions":[false]}).to_string(),
         )
         .unwrap();
         check_observed_compatibility(&observed).unwrap();
@@ -968,7 +968,7 @@ mod compatibility_tests {
                 "name":"example",
                 "author":{"name":"A","email":"a@example.invalid"},
                 "description":"Purpose",
-                "hydragen":">=0.1.0   <99.0.0",
+                "hydragen":">=0.0.1   <99.0.0",
                 "dependencies":[],
                 "questions":{},
                 "answers":{},
@@ -977,7 +977,7 @@ mod compatibility_tests {
             let bytes = encode_document(&document, format).unwrap();
             let source = String::from_utf8(bytes.clone()).unwrap();
             let loaded = parse_source(Path::new(format.filename()), format, source).unwrap();
-            assert_eq!(loaded.compatibility, ">=0.1.0   <99.0.0");
+            assert_eq!(loaded.compatibility, ">=0.0.1   <99.0.0");
             assert_eq!(loaded.document, document);
             let candidate = edit::append_dependencies(&loaded, &["../shared"]).unwrap();
             let updated = parse_source(Path::new(format.filename()), format, candidate).unwrap();
