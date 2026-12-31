@@ -6,6 +6,72 @@ Now that the maintainer controls the domain, serving the schemas there would let
 editors and external validators retrieve authoritative definitions, while leaving
 `https://hydragen.dev/` available for the planned landing page.
 
+## Context and Rationale
+
+### Editor assistance is the main benefit
+
+A JSON Schema describes a document's allowed fields, value types, and constraints.
+An editor that supports it can provide:
+
+- **Validation:** flag missing required fields, wrong value types, and invalid
+  layer names or version declarations while the developer edits.
+- **Autocomplete:** suggest supported field names and, where declared, allowed
+  values.
+- **Inline documentation:** show field descriptions without making the developer
+  leave the file to consult a reference.
+
+For example, an editor could flag a missing `hydragen` declaration or suggest
+known root fields in a layer manifest. Actual assistance depends on the editor,
+its extensions, and their support for JSON Schema and the file format. Hosting
+does not guarantee equivalent JSON, JSONC, YAML, or TOML support.
+
+The layer manifest schema serves layer authors. The compatibility-corpus and
+versioning-assessment schemas primarily serve contributors editing Hydragen's
+repository data; hosting them does not make those files part of an ordinary
+layer's configuration.
+
+### Remote hosting is convenient, not technically required
+
+Editors and external validators can also use a local schema file. A public URL
+provides a shared, discoverable address without requiring each developer to
+obtain and maintain a local copy. It also lets external tools resolve references
+between the published schemas.
+
+A schema URI can identify a schema without being a downloadable address. The
+existing Python checker uses the `hydragen.dev` URI as a name mapped to a bundled
+file and explicitly refuses external retrieval. Hosting adds the ability for
+external tools to download a schema at that address; it does not fix a missing
+runtime dependency. The maintainer's registration of the domain establishes
+control of the namespace, but does not itself configure DNS, HTTPS, or hosting.
+
+### Editors still need a schema association
+
+An editor must know which schema applies to a file. Depending on the editor and
+format, this can be supplied through editor settings, a supported in-document
+`$schema` declaration, or another supported association mechanism. Making a URL
+reachable does not automatically associate every `layer.*` file with it.
+
+The design should document a supported association route and verify a concrete
+editor workflow, rather than promise automatic discovery. This proposal does not
+choose a universal association mechanism or change init to emit `$schema`.
+Schema selection must also account for the intended CLI version: retrieving the
+newest schema is not proof that its rules match an older executable.
+
+### Formatting and operational checks remain separate
+
+Editor formatters control presentation such as indentation, spacing, and quoting.
+JSON Schema generally does not enforce field order or reproduce Hydragen's
+canonical layer manifest output. Hosting is therefore primarily for validation,
+completion, and documentation, not a formatting service.
+
+Hydragen continues to validate against bundled schemas offline. Editor feedback
+cannot replace checks such as whether a valid `hydragen` declaration supports
+the running executable, whether local dependencies can be resolved safely, or
+whether a filesystem update can be completed safely. A schema-valid document is
+not necessarily eligible for every operation. Neither unavailable hosting nor an
+editor's inability to retrieve a schema should prevent CLI work that already
+works offline.
+
 ## What Changes
 
 This is an initial draft for review, not an approved deployment design.
@@ -87,6 +153,8 @@ unavailable. None of these deployment checks has been performed for this draft.
   and validators without leaving updates unexpectedly stale?
 - Should `/schemas/` itself provide a human-readable index, and where should
   documentation explain schema selection and the limits of editor validation?
+- Which editor and file-format integrations should be verified initially, and
+  which schema association instructions should be documented for each?
 
 These decisions belong in the subsequent design and specifications. Schema
 publication does not complete the separately pending CLI release/publishing
