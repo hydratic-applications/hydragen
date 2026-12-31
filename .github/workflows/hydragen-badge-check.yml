@@ -1,0 +1,41 @@
+# Reusable recipe release version: 0.1.0
+# Release candidate: publish only after verifying the matching crates.io package.
+name: Hydragen badge check
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  check:
+    name: Check declaration
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install trusted published Hydragen before checkout
+        id: install
+        shell: bash --noprofile --norc -euo pipefail {0}
+        working-directory: ${{ runner.temp }}
+        run: |
+          root="$(/usr/bin/mktemp -d "${RUNNER_TEMP}/hydragen-badge.XXXXXXXX")"
+          /usr/bin/mkdir -p "$root/home" "$root/cargo" "$root/rustup" "$root/target"
+          /usr/bin/env -i HOME="$root/home" PATH=/usr/bin:/bin \
+            RUSTUP_HOME="$root/rustup" CARGO_HOME="$root/cargo" \
+            /home/runner/.cargo/bin/rustup toolchain install 1.89.0 --profile minimal --no-self-update
+          toolchain="$root/rustup/toolchains/1.89.0-x86_64-unknown-linux-gnu/bin"
+          /usr/bin/env -i HOME="$root/home" PATH=/usr/bin:/bin \
+            RUSTUP_HOME="$root/rustup" CARGO_HOME="$root/cargo" \
+            CARGO_TARGET_DIR="$root/target" RUSTC="$toolchain/rustc" RUSTDOC="$toolchain/rustdoc" \
+            "$toolchain/cargo" install hydragen --version '=0.1.0' --locked --bin hydragen --root "$root/install"
+          printf 'root=%s\n' "$root" >> "$GITHUB_OUTPUT"
+      - name: Read the same event commit as data
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check declaration without executing repository tooling
+        shell: bash --noprofile --norc -euo pipefail {0}
+        working-directory: ${{ github.workspace }}
+        env:
+          HYDRAGEN_TRUSTED_ROOT: ${{ steps.install.outputs.root }}
+        run: |
+          /usr/bin/env -i HOME="$HYDRAGEN_TRUSTED_ROOT/home" PATH=/usr/bin:/bin \
+            "$HYDRAGEN_TRUSTED_ROOT/install/bin/hydragen" --non-interactive repo check badge

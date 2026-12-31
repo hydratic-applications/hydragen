@@ -852,4 +852,11 @@ design everything upfront.
       on missing genuine published tooling and a public tagged workflow identity.
       Private/public rendering, production CI, and required-rule acceptance are
       not established. See the [current guide](../docs/badges.md) and
-      [distribution readiness record](changes/add-layer-support-badges/distribution-readiness.md).
+       [distribution readiness record](changes/add-layer-support-badges/distribution-readiness.md).
+     - **Agreed next increment — working distribution:** Ship an installable
+       Cargo package and a publicly tagged reusable badge-check workflow; verify
+       a real caller pinned to its full SHA. Investigation belongs inside that
+       implementation, not a separate audit. Publication and hosted test writes
+       need explicit approval; badge activation and required-rule verification
+       remain separate. See the
+       [distribution decision](changes/distribute-hydragen-cli/design.md).

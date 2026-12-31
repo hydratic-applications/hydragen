@@ -684,6 +684,9 @@ changes, runtime layer-version checks, and compatibility and publishing safeguar
 needed before final 1.0.0. That release workflow remains pending. Pre-1.0 increments
 require no assessment ledger or version bump.
 
+CLI package and reusable badge-checker release preparation is documented in the
+[manual release guide](docs/releasing.md); publication requires explicit approval.
+
 CI separates **Testing** from coverage. Testing reports **Run tests on stable
 Rust** and **Run tests on minimum supported Rust** independently on Linux, using
 the minimum from `Cargo.toml` for the latter. A separate **Build and test on Windows

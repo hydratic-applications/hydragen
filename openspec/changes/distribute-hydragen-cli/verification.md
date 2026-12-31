@@ -1,0 +1,134 @@
+# Distribution verification
+
+## Preparation — 31 December 2026
+
+The OpenSpec change passes strict validation. Distribution implementation is in
+progress; no package, tag, workflow, or fixture-repository changes have been
+published.
+
+Parent PR #36 at `34867f691d2627d506a7f6ebbf475699ddfa1d6a` has completed
+hosted checks:
+
+- MSRV passed.
+- Stable Rust's Rust tests passed, but the Python coverage-policy suite failed
+  because three tracked `src/interaction/*_tests.rs` paths are filtered by the
+  pinned coverage exporter.
+- Coverage generation failed in the workflow-behavior fixture's no-write
+  snapshot assertion.
+- Windows reported failures in badge file identity/path tests, a diagnostic path
+  expectation, Git fixtures, artwork bytes, and workflow mutation fixtures.
+  Their causes are not yet all established. Cross-compilation was not evidence
+  that these runtime tests passed.
+
+Sources:
+[testing run](https://github.com/hydratic-applications/hydragen/actions/runs/52908240954)
+and [coverage run](https://github.com/hydratic-applications/hydragen/actions/runs/52908240928).
+Task 1.1 remains incomplete; these are release blockers, not permission to weaken
+the tests or claim the candidate is green.
+
+The public crates.io package endpoint returned HTTP 404 on this check. This
+establishes neither ownership nor permission to publish the package name.
+
+Cargo metadata now declares the repository and README, with an explicit package
+file set covering Rust sources, the build script, lockfile, maintained schema,
+badge templates, documentation/artwork, and licence notices. OpenSpec and agent
+configuration are excluded from that file set. Archive verification and
+installation tests are pending.
+
+The first local `cargo +1.89.0 package --locked --allow-dirty --no-verify`
+completed: 117 archive members, 818,233 bytes compressed, with no planning/agent
+files. Archive SHA-256:
+`aa4a8114781ce871f4444087e17ddcf715b5c768b7994d7d261d01ad22146157`.
+This archive includes uncommitted package metadata changes on top of `34867f6`;
+it is not a clean, approved release artifact.
+
+`scripts/check_distribution.py` now checks required archive assets and the
+separately installed executable's version, then runs matching/stale/missing/
+ambiguous cases in a disposable Git repository and asserts no file/permission
+changes. It does not install or publish tooling itself.
+
+A release-profile install from the extracted archive passed under resource
+admission with Rust/Cargo 1.89.0, `--locked`, and fresh HOME/Cargo/target directories,
+without inherited compiler wrappers or project Cargo configuration.
+The installed executable reports `0.1.0`; matching checks passed with exit 0 and
+stale/missing/ambiguous checks each failed with exit 1. All four cases left the
+fixture repository's file contents and permissions unchanged. Required archive
+assets passed inspection.
+
+Tasks 1.2 and 1.3 are complete. This is local archive verification, not registry
+or hosted-workflow verification. The install log and archive inventory are
+retained in the approved temporary `hydragen-distribution-install-1` and
+`hydragen-distribution-local` directories. Parent CI blockers keep task 1.1 open;
+publication and subsequent release steps remain incomplete.
+
+## CI corrections in progress
+
+The Windows log's embedded icon contains three CR bytes and 893 bytes total;
+removing CR from CRLF matches the original 890-byte artwork exactly. Narrow Git
+attributes now preserve LF checkout for that icon, the two workflow templates,
+and the candidate public recipe. Original artwork/template contents are unchanged.
+Workflow mutation fixtures now assert that each intended mutation actually
+applies, with explicit valid/invalid CRLF input coverage.
+
+Windows snapshot identity previously compared creation timestamps instead of
+native file identifiers. The correction now uses handle-bound volume/file IDs
+and fails closed on identity-query errors. It adds the filesystem API feature
+to the existing Windows dependency, not a new dependency version or MSRV.
+
+The public reusable workflow has been materialised for candidate `0.1.0`, matching
+the existing package version. It is uncommitted/unpublished and is not an approved
+release identity. New distribution tests compare its entire executable body to
+the maintained template. The manual release guide is drafted; published install
+and hosted-run documentation still await actual release evidence.
+
+## Local repair verification
+
+The combined source review accepted the three repair lanes, candidate workflow,
+and release documentation. Original artwork/template bytes remain unchanged.
+The three filter-safe test-file renames were staged so the cached-index coverage
+guard could inspect the intended source inventory.
+
+The first check stopped on a formatting-only assertion layout. After formatting,
+the next frozen-tree run passed:
+
+- Rust 1.89.0 compilation and Windows GNU `check --tests`.
+- 240 library tests, 873 ordinary binary tests, 35 author tests, the physical-root
+  check, four isolated badge terminal-suite parents, and one doctest.
+- 57 of 58 integration targets, including the repaired workflow fixtures.
+- All 58 Python coverage-policy tests using diff-cover 10.6.0.
+- Candidate workflow actionlint, formatting, and strict OpenSpec validation.
+- Stable Clippy with warnings; warning-free lint is not claimed.
+
+The remaining integration failure was in the new distribution metadata test:
+TOML's value parser was used for a whole document. It now uses `toml::from_str`;
+the focused two-test rerun passed. No production code changed for that correction.
+Together with the unchanged targets from the full run, this gives 908 distinct
+integration test passes across 58 targets. This is combined split-run evidence,
+not a claim that the earlier full invocation had zero failures.
+
+The workflow fixture suite also passed all five tests under actual
+`-Cinstrument-coverage`, retaining 185 nonempty profile outputs at the configured
+collector path. The full fixture inventory, including `.git`, remained unchanged.
+This supports the profile-routing correction without claiming the truncated
+historical log identified its exact changed key.
+
+Hosted Windows runtime and hosted coverage are still unverified for the repairs.
+Cross-compilation and local instrumented execution do not substitute for them.
+
+The repaired candidate was packaged again and installed in release mode with
+Rust/Cargo 1.89.0, `--locked`, fresh HOME/Cargo/target directories, and no inherited
+compiler wrappers or project Cargo configuration. The corrected metadata tests
+and all four installed-checker smoke cases passed, with unchanged fixture files
+and permissions. The archive contains 118 members and is 822,014 bytes compressed;
+its SHA-256 is
+`0095ad833b36d4c7a723032cc743c7e2bfbe401913c8bea56d238bad75ad6e53`.
+This remains an uncommitted local artifact on top of `34867f6`, not a clean or
+published release. Retained logs and inventory are in the approved temporary
+`hydragen-distribution-repaired-1` directory.
+
+Local preparation and relevant regression checks are complete (tasks 1.2, 1.3,
+1.4, and 3.2). Task 1.1 remains open for hosted CI confirmation and registry access.
+The user has authorised committing/pushing the readiness branch and opening a
+draft PR targeting `docs/hydragen-layer-badges` so hosted CI can verify these
+repairs. That permission does not include package/tag publication, merging,
+production activation, or live fixture-repository changes.

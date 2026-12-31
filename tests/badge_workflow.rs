@@ -15,6 +15,16 @@ fn caller() -> String {
     workflow::render_caller(&parameters())
 }
 
+fn mutate_caller(from: &str, to: &str) -> String {
+    let original = caller();
+    let changed = original.replace(from, to);
+    assert_ne!(
+        changed, original,
+        "caller fixture mutation must apply: {from:?}"
+    );
+    changed
+}
+
 fn recipe() -> Value {
     let options = serde_saphyr::options! {
         strict_booleans: true,
@@ -158,6 +168,41 @@ fn caller_has_exact_official_recipe_and_no_tool_input_or_tag_reference() {
 }
 
 #[test]
+fn maintained_templates_and_rendered_workflows_use_lf_bytes() {
+    // Check embedded bytes, not Rust string-literal newline normalization.
+    for (name, template, rendered) in [
+        (
+            "caller",
+            include_bytes!("../templates/badges/caller.yml").as_slice(),
+            caller(),
+        ),
+        (
+            "recipe",
+            include_bytes!("../templates/badges/check.yml").as_slice(),
+            workflow::render_recipe(&parameters()),
+        ),
+    ] {
+        assert!(template.ends_with(b"\n"), "{name}");
+        assert!(!template.contains(&b'\r'), "{name} template");
+        assert!(!rendered.contains('\r'), "{name} rendered");
+        assert!(rendered.ends_with('\n'), "{name} rendered");
+    }
+}
+
+#[test]
+fn rendered_caller_with_crlf_is_recognized_without_rewriting_its_pin() {
+    let lf = caller();
+    let crlf = lf.replace('\n', "\r\n");
+    assert_ne!(crlf, lf);
+    assert_eq!(
+        workflow::recognize_caller(&crlf).unwrap().recipe_sha(),
+        FIXTURE_SHA
+    );
+    let missing_push = mutate_caller("  push:\n", "").replace('\n', "\r\n");
+    assert!(workflow::recognize_caller(&missing_push).is_err());
+}
+
+#[test]
 fn semantic_flow_layout_quoted_on_crlf_comments_and_event_order_are_accepted() {
     let reference = format!(
         "hydratic-applications/hydragen/{}@{FIXTURE_SHA}",
@@ -178,7 +223,7 @@ fn semantic_flow_layout_quoted_on_crlf_comments_and_event_order_are_accepted() {
 
 #[test]
 fn native_yaml_twelve_on_is_string_not_boolean_and_sequences_are_equivalent() {
-    let text = caller().replace(
+    let text = mutate_caller(
         "on:\n  pull_request:\n  push:\n  workflow_dispatch:\n  merge_group:",
         "on: [merge_group, workflow_dispatch, push, pull_request]",
     );
@@ -190,7 +235,7 @@ fn native_yaml_twelve_on_is_string_not_boolean_and_sequences_are_equivalent() {
 
 #[test]
 fn repeats_retain_arbitrary_immutable_existing_pin_without_upgrade() {
-    let old = caller().replace(FIXTURE_SHA, RETAINED_FIXTURE_SHA);
+    let old = mutate_caller(FIXTURE_SHA, RETAINED_FIXTURE_SHA);
     assert_eq!(
         workflow::recognize_caller(&old).unwrap().recipe_sha(),
         RETAINED_FIXTURE_SHA
@@ -203,13 +248,13 @@ fn repeats_retain_arbitrary_immutable_existing_pin_without_upgrade() {
 #[test]
 fn caller_rejects_moving_short_wrong_repository_and_wrong_recipe_references() {
     for changed in [
-        caller().replace(FIXTURE_SHA, "main"),
-        caller().replace(FIXTURE_SHA, "v1.2.3"),
-        caller().replace(FIXTURE_SHA, "1234567"),
-        caller().replace(FIXTURE_SHA, &"0".repeat(40)),
-        caller().replace("hydratic-applications/hydragen/", "another/project/"),
-        caller().replace("hydragen-badge-check.yml", "another.yml"),
-        caller().replace(FIXTURE_SHA, &format!("{FIXTURE_SHA}/extra")),
+        mutate_caller(FIXTURE_SHA, "main"),
+        mutate_caller(FIXTURE_SHA, "v1.2.3"),
+        mutate_caller(FIXTURE_SHA, "1234567"),
+        mutate_caller(FIXTURE_SHA, &"0".repeat(40)),
+        mutate_caller("hydratic-applications/hydragen/", "another/project/"),
+        mutate_caller("hydragen-badge-check.yml", "another.yml"),
+        mutate_caller(FIXTURE_SHA, &format!("{FIXTURE_SHA}/extra")),
     ] {
         assert!(matches!(
             workflow::recognize_caller(&changed),
@@ -221,7 +266,7 @@ fn caller_rejects_moving_short_wrong_repository_and_wrong_recipe_references() {
 #[test]
 fn all_four_unfiltered_trigger_families_are_required() {
     for event in ["pull_request", "push", "workflow_dispatch", "merge_group"] {
-        let missing = caller().replace(&format!("  {event}:\n"), "");
+        let missing = mutate_caller(&format!("  {event}:\n"), "");
         assert!(workflow::recognize_caller(&missing).is_err(), "{event}");
     }
     for replacement in [
@@ -231,9 +276,7 @@ fn all_four_unfiltered_trigger_families_are_required() {
         "pull_request:\n    branches: [main]",
         "pull_request:\n    types: [opened]",
     ] {
-        assert!(
-            workflow::recognize_caller(&caller().replace("pull_request:", replacement)).is_err()
-        );
+        assert!(workflow::recognize_caller(&mutate_caller("pull_request:", replacement)).is_err());
     }
 }
 
@@ -246,7 +289,7 @@ fn default_branch_push_coverage_is_not_tied_to_literal_branch_or_path() {
         "paths-ignore: ['**']",
         "tags: ['v*']",
     ] {
-        let changed = caller().replace("  push:\n", &format!("  push:\n    {extra}\n"));
+        let changed = mutate_caller("  push:\n", &format!("  push:\n    {extra}\n"));
         assert!(workflow::recognize_caller(&changed).is_err());
     }
 }
@@ -254,21 +297,21 @@ fn default_branch_push_coverage_is_not_tied_to_literal_branch_or_path() {
 #[test]
 fn caller_refuses_permissions_secrets_inputs_conditions_and_other_jobs() {
     for changed in [
-        caller().replace("contents: read", "contents: write"),
-        caller().replace("contents: read", "contents: read\n  actions: read"),
-        caller().replace(
+        mutate_caller("contents: read", "contents: write"),
+        mutate_caller("contents: read", "contents: read\n  actions: read"),
+        mutate_caller(
             "    name: Hydragen badge",
             "    name: Hydragen badge\n    secrets: inherit",
         ),
-        caller().replace(
+        mutate_caller(
             "    name: Hydragen badge",
             "    name: Hydragen badge\n    if: github.event_name == 'push'",
         ),
-        caller().replace(
+        mutate_caller(
             "    name: Hydragen badge",
             "    name: Hydragen badge\n    with: {version: latest}",
         ),
-        caller().replace(
+        mutate_caller(
             "jobs:\n",
             "jobs:\n  unrelated: {runs-on: ubuntu-latest, steps: []}\n",
         ),
@@ -282,8 +325,8 @@ fn caller_refuses_permissions_secrets_inputs_conditions_and_other_jobs() {
 #[test]
 fn caller_rejects_changed_names_ids_and_unrelated_workflows() {
     for changed in [
-        caller().replace("name: Hydragen badge", "name: Another check"),
-        caller().replace("  badge:\n", "  another:\n"),
+        mutate_caller("name: Hydragen badge", "name: Another check"),
+        mutate_caller("  badge:\n", "  another:\n"),
         "name: Hydragen badge\non: push\njobs: {}\n".to_owned(),
         "{}".to_owned(),
         "".to_owned(),
@@ -296,14 +339,14 @@ fn caller_rejects_changed_names_ids_and_unrelated_workflows() {
 fn recursive_duplicate_keys_are_never_normalized_away() {
     for changed in [
         format!("{}name: Hydragen badge\n", caller()),
-        caller().replace("on:\n", "on: {push: null}\non:\n"),
-        caller().replace("contents: read", "contents: write\n  contents: read"),
-        caller().replace(
+        mutate_caller("on:\n", "on: {push: null}\non:\n"),
+        mutate_caller("contents: read", "contents: write\n  contents: read"),
+        mutate_caller(
             "    name: Hydragen badge",
             "    name: attacker\n    name: Hydragen badge",
         ),
-        caller().replace("  badge:\n", "  badge: {}\n  badge:\n"),
-        caller().replace("  push:\n", "  push:\n  push:\n"),
+        mutate_caller("  badge:\n", "  badge: {}\n  badge:\n"),
+        mutate_caller("  push:\n", "  push:\n  push:\n"),
     ] {
         assert_eq!(
             workflow::recognize_caller(&changed),
@@ -315,11 +358,11 @@ fn recursive_duplicate_keys_are_never_normalized_away() {
 #[test]
 fn true_false_and_numeric_keys_do_not_coerce_into_workflow_strings() {
     for changed in [
-        caller().replace("on:\n", "true:\n"),
-        caller().replace("on:\n", "false:\n"),
-        caller().replace("on:\n", "1:\n"),
-        caller().replace("name: Hydragen badge", "name: true"),
-        caller().replace("contents: read", "contents: false"),
+        mutate_caller("on:\n", "true:\n"),
+        mutate_caller("on:\n", "false:\n"),
+        mutate_caller("on:\n", "1:\n"),
+        mutate_caller("name: Hydragen badge", "name: true"),
+        mutate_caller("contents: read", "contents: false"),
     ] {
         assert_eq!(
             workflow::recognize_caller(&changed),
@@ -331,19 +374,19 @@ fn true_false_and_numeric_keys_do_not_coerce_into_workflow_strings() {
 #[test]
 fn yaml_aliases_merges_tags_multiple_documents_and_malformed_data_refuse() {
     for changed in [
-        caller().replace(
+        mutate_caller(
             "permissions:\n  contents: read",
             "permissions: &p {contents: read, <<: *p}",
         ),
-        caller().replace("name: Hydragen badge", "name: !!str Hydragen badge"),
-        caller().replace(
+        mutate_caller("name: Hydragen badge", "name: !!str Hydragen badge"),
+        mutate_caller(
             "name: Hydragen badge",
             "name: !!binary SHlkcmFnZW4gYmFkZ2U=",
         ),
-        caller().replace("name: Hydragen badge", "name: !custom Hydragen badge"),
+        mutate_caller("name: Hydragen badge", "name: !custom Hydragen badge"),
         format!("{}---\n{{}}\n", caller()),
-        caller().replace("contents: read", "contents: ["),
-        caller().replace("contents: read", "contents: .inf"),
+        mutate_caller("contents: read", "contents: ["),
+        mutate_caller("contents: read", "contents: .inf"),
     ] {
         assert_eq!(
             workflow::recognize_caller(&changed),
@@ -358,7 +401,7 @@ fn duplicate_event_sequence_and_extra_event_are_conflicts() {
         "[pull_request, push, merge_group, workflow_dispatch, push]",
         "[pull_request, push, merge_group, workflow_dispatch, release]",
     ] {
-        let changed = caller().replace(
+        let changed = mutate_caller(
             "on:\n  pull_request:\n  push:\n  workflow_dispatch:\n  merge_group:",
             &format!("on: {events}"),
         );

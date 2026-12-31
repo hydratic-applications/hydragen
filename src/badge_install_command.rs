@@ -2031,16 +2031,17 @@ mod tests {
                 completed_enforcement: None,
             }),
         };
+        let caller = std::path::Path::new(workflow::CALLER_PATH)
+            .components()
+            .collect::<PathBuf>();
+        let expected_caller = format!("Already created: {}", display(caller.display()));
         let unwrapped = crate::diagnostics::render_error(&error, plain());
         assert!(
             unwrapped.contains("Layer manifest left unchanged: layer.yaml")
                 || unwrapped.contains("layer manifest left unchanged: layer.yaml"),
             "{unwrapped}"
         );
-        assert!(
-            unwrapped.contains("Already created: .github/workflows/"),
-            "{unwrapped}"
-        );
+        assert!(unwrapped.contains(&expected_caller), "{unwrapped}");
         assert!(unwrapped.contains(&display(raw).to_string()), "{unwrapped}");
         assert!(
             !unwrapped.contains(&root.path().display().to_string()),
@@ -2055,6 +2056,7 @@ mod tests {
         );
         assert!(styled.contains("\x1b["), "{styled}");
         assert!(console::strip_ansi_codes(&styled).contains(&display(raw).to_string()));
+        assert!(console::strip_ansi_codes(&styled).contains(&expected_caller));
         let wrapped = crate::diagnostics::in_layer(Box::new(error), root.path(), root.path());
         assert_eq!(
             crate::diagnostics::render_error(wrapped.as_ref(), plain()),
@@ -2067,10 +2069,7 @@ mod tests {
             contextual.contains("Paths are relative to layer root"),
             "{contextual}"
         );
-        assert!(
-            contextual.contains("Already created: .github/workflows/"),
-            "{contextual}"
-        );
+        assert!(contextual.contains(&expected_caller), "{contextual}");
         assert!(crate::diagnostics::original_error(wrapped.as_ref()).is::<InvocationError>());
     }
 

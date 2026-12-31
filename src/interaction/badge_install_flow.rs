@@ -919,5 +919,5 @@ fn output_fault(stage: Stage) -> io::Result<()> {
 #[path = "badge_install_flow_terminal.rs"]
 mod terminal_tests;
 #[cfg(test)]
-#[path = "badge_install_flow_tests.rs"]
+#[path = "badge_install_flow_checks.rs"]
 mod tests;
