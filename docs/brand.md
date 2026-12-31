@@ -1,4 +1,4 @@
-# Hydragen: the name and icon
+# Hydragen: the name, domain, and icon
 
 ## The name
 
@@ -17,6 +17,21 @@ The resemblance to **hydrogen**, the lightest and simplest chemical element,
 expresses two [guiding values](../FOUNDATIONS.md#guiding-values): **performance**
 through fast, resource-efficient operations, and **DX — Developer Experience**
 through simplicity and ease of use.
+
+## Project domain
+
+The project maintainer registered `hydragen.dev` for Hydragen, as confirmed on
+31 December 2026. It is a project-controlled domain, not an example or placeholder.
+
+The compatibility-checking schemas and Python helper use
+`https://hydragen.dev/schemas/…` as JSON Schema identifiers: names that let one
+schema refer to another. The checker resolves these references to bundled local
+schema files and refuses external retrieval. These identifiers do not require
+DNS configuration or a running website.
+
+Domain registration does not establish schema hosting. Publishing schemas at
+those HTTPS addresses for editors or other external tools would require a
+separate hosting setup; the current implementation does not depend on it.
 
 ## The molecule: connected layers
 

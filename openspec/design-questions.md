@@ -805,3 +805,16 @@ design everything upfront.
       implemented by that change. Do not mark this integration complete merely
       because a local or PR check passes. See the
       [future publishing handoff](changes/establish-layer-compatibility/design.md#provide-checks-now-and-an-explicit-future-publishing-handoff).
+
+17. **Public schema hosting.** How should `hydragen.dev` serve authoritative
+    schemas alongside the planned landing page, and how should consumers select
+    schemas as CLI versions evolve?
+    - **Confirmed scope:** The maintainer intends a landing page at
+      `https://hydragen.dev/` and schema delivery beneath
+      `https://hydragen.dev/schemas/…`.
+    - **Initial draft:** The [schema-hosting proposal](changes/host-project-schemas/proposal.md)
+      proposes maintained-source publication without changing offline validation.
+      Provider, deployment triggers, URL versioning and retention, cache policy,
+      and reference-resolution details remain open for design. No hosting is
+      implemented or deployment authorised by that draft; CLI release publishing
+      in question 16 remains separate.
