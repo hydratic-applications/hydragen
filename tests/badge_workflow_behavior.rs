@@ -326,7 +326,12 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let temporary = tempfile::tempdir().unwrap();
-        let base = temporary.path().canonicalize().unwrap();
+        let base = temporary.path().to_owned();
+        // Unix root inspection uses physical paths. On Windows, keep tempfile's
+        // ordinary drive path: canonicalize produces a \\?\ path that is unsuitable
+        // for Git's HOME/config inputs, even though Rust can use it for file I/O.
+        #[cfg(not(windows))]
+        let base = base.canonicalize().unwrap();
         let root = base.join("repository");
         let home = base.join("home");
         let hooks = base.join("empty-hooks-and-template");
@@ -500,15 +505,31 @@ impl Fixture {
         let mut command = Command::new(env!("CARGO_BIN_EXE_hydragen"));
         self.environment(&mut command);
         command.args(CHECK_ARGS);
+        checker_profile(
+            &mut command,
+            std::env::var_os("LLVM_PROFILE_FILE"),
+            &self.home,
+        );
         // No Git (including status) or other fixture mutation between inventories.
         let output = capture(command);
         let after = inventory(&self.root);
-        assert_eq!(
-            before, after,
-            "{event:?}/{format:?}/{outcome:?}: repository changed"
+        assert!(
+            before == after,
+            "{event:?}/{format:?}/{outcome:?}: repository changed: {:?}",
+            changed_entries(&before, &after),
         );
         assert_outcome(output, event, format, outcome);
     }
+}
+
+fn checker_profile(command: &mut Command, configured: Option<OsString>, home: &Path) {
+    // env_clear must not redirect an instrumented checker to default.profraw in
+    // its repository cwd. Retain the coverage collector's exact configured path;
+    // without one, use a fixture-owned location outside the inspected repository.
+    command.env(
+        "LLVM_PROFILE_FILE",
+        configured.unwrap_or_else(|| home.join("checker-%m-%p.profraw").into_os_string()),
+    );
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -522,6 +543,97 @@ enum Kind {
 struct Entry {
     kind: Kind,
     permissions: fs::Permissions,
+}
+
+fn changed_entries(
+    before: &BTreeMap<PathBuf, Entry>,
+    after: &BTreeMap<PathBuf, Entry>,
+) -> BTreeMap<PathBuf, &'static str> {
+    let mut changes = BTreeMap::new();
+    for (path, old) in before {
+        match after.get(path) {
+            None => {
+                changes.insert(path.clone(), "removed");
+            }
+            Some(new) if old.kind != new.kind => {
+                changes.insert(path.clone(), "kind or content changed");
+            }
+            Some(new) if old.permissions != new.permissions => {
+                changes.insert(path.clone(), "permissions changed");
+            }
+            Some(_) => (),
+        }
+    }
+    for path in after.keys() {
+        if !before.contains_key(path) {
+            changes.insert(path.clone(), "added");
+        }
+    }
+    changes
+}
+
+#[test]
+fn checker_profiles_keep_collector_paths_or_use_fixture_home_without_host_settings() {
+    let temporary = tempfile::tempdir().unwrap();
+    let repository = temporary.path().join("repository");
+    let home = temporary.path().join("home");
+    let configured = temporary.path().join("collector-%m-%p.profraw");
+    for value in [Some(configured.clone().into_os_string()), None] {
+        let mut command = Command::new("never-started");
+        command.env_clear();
+        checker_profile(&mut command, value.clone(), &home);
+        let environment = command
+            .get_envs()
+            .map(|(key, value)| (key.to_owned(), value.unwrap().to_owned()))
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(environment.len(), 1);
+        let output = &environment[std::ffi::OsStr::new("LLVM_PROFILE_FILE")];
+        assert_eq!(
+            output,
+            &value.unwrap_or_else(|| home.join("checker-%m-%p.profraw").into_os_string()),
+        );
+        assert!(!Path::new(output).starts_with(&repository));
+    }
+}
+
+#[test]
+fn snapshot_difference_reports_git_entries_and_permissions_without_dumping_bytes() {
+    let temporary = tempfile::tempdir().unwrap();
+    let permissions = fs::metadata(temporary.path()).unwrap().permissions();
+    let entry = |bytes: &[u8]| Entry {
+        kind: Kind::File(bytes.to_owned()),
+        permissions: permissions.clone(),
+    };
+    let before = BTreeMap::from([
+        (PathBuf::from(".git/config"), entry(b"old")),
+        (PathBuf::from("removed"), entry(b"data")),
+    ]);
+    let after = BTreeMap::from([
+        (PathBuf::from(".git/config"), entry(b"new")),
+        (PathBuf::from("default.profraw"), entry(b"profile")),
+    ]);
+    assert_eq!(
+        changed_entries(&before, &after),
+        BTreeMap::from([
+            (PathBuf::from(".git/config"), "kind or content changed"),
+            (PathBuf::from("default.profraw"), "added"),
+            (PathBuf::from("removed"), "removed"),
+        ]),
+    );
+    assert!(changed_entries(&before, &before).is_empty());
+    let mut permissions_only = BTreeMap::from([
+        (PathBuf::from(".git/config"), entry(b"new")),
+        (PathBuf::from("default.profraw"), entry(b"profile")),
+    ]);
+    permissions_only
+        .get_mut(Path::new(".git/config"))
+        .unwrap()
+        .permissions
+        .set_readonly(!permissions.readonly());
+    assert_eq!(
+        changed_entries(&after, &permissions_only),
+        BTreeMap::from([(PathBuf::from(".git/config"), "permissions changed")]),
+    );
 }
 
 fn inventory(root: &Path) -> BTreeMap<PathBuf, Entry> {

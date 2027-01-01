@@ -1075,8 +1075,8 @@ mod coverage_contracts {
         let root = tempfile::tempdir().unwrap();
         let yaml = root.path().join("layer.yaml");
         let json = root.path().join("layer.json");
-        fs::write(&yaml, "name: selected\nhydragen: '=0.1.0'\n").unwrap();
-        fs::write(&json, r#"{"name":"fallback","hydragen":"=0.1.0"}"#).unwrap();
+        fs::write(&yaml, "name: selected\nhydragen: '=0.0.1'\n").unwrap();
+        fs::write(&json, r#"{"name":"fallback","hydragen":"=0.0.1"}"#).unwrap();
         let failure = prepare_add_inspecting_current(root.path(), &[], |path| {
             assert_eq!(path.file_name().unwrap(), "layer.yaml");
             fs::remove_file(path).unwrap();
@@ -1104,7 +1104,7 @@ mod coverage_contracts {
         assert_eq!(source.kind(), io::ErrorKind::NotFound);
         assert_eq!(
             fs::read_to_string(&json).unwrap(),
-            r#"{"name":"fallback","hydragen":"=0.1.0"}"#
+            r#"{"name":"fallback","hydragen":"=0.0.1"}"#
         );
         assert!(!yaml.exists());
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
@@ -1556,13 +1556,13 @@ mod tests {
         let temporary = tempfile::tempdir().unwrap();
         let directory = fs::canonicalize(temporary.path()).unwrap();
         let path = directory.join("layer.yaml");
-        fs::write(&path, "name: before\nhydragen: '=0.1.0'\n").unwrap();
+        fs::write(&path, "name: before\nhydragen: '=0.0.1'\n").unwrap();
         let mut cache = DirectoryCache::default();
         let first = cache.load(&directory).unwrap();
-        fs::write(&path, "name: after\nhydragen: '=0.1.0'\n").unwrap();
+        fs::write(&path, "name: after\nhydragen: '=0.0.1'\n").unwrap();
         let second = cache.load(&directory).unwrap();
         assert!(Arc::ptr_eq(&first, &second));
-        assert_eq!(second.source, "name: before\nhydragen: '=0.1.0'\n");
+        assert_eq!(second.source, "name: before\nhydragen: '=0.0.1'\n");
         assert_eq!(cache.discoveries.len(), 1);
 
         let inaccessible = directory.join("inaccessible");

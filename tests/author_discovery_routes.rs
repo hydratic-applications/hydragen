@@ -383,23 +383,23 @@ fn each_input_flag_keeps_project_and_identity_authors_out_of_flag_only_init() {
     for (arguments, expected) in [
         (
             vec!["init", "-n", "explicit"],
-            json!({"name": "explicit", "hydragen":"=0.1.0"}),
+            json!({"name": "explicit", "hydragen":"=0.0.1"}),
         ),
         (
             vec!["init", "-a", "Explicit team"],
-            json!({"name": "existing-project", "author": {"name": "Explicit team"}, "hydragen":"=0.1.0"}),
+            json!({"name": "existing-project", "author": {"name": "Explicit team"}, "hydragen":"=0.0.1"}),
         ),
         (
             vec!["init", "-d", "Existing layer"],
-            json!({"name": "existing-project", "description": "Existing layer", "hydragen":"=0.1.0"}),
+            json!({"name": "existing-project", "description": "Existing layer", "hydragen":"=0.0.1"}),
         ),
         (
             vec!["init", "--name", "explicit"],
-            json!({"name": "explicit", "hydragen":"=0.1.0"}),
+            json!({"name": "explicit", "hydragen":"=0.0.1"}),
         ),
         (
             vec!["init", "--author", "Explicit team"],
-            json!({"name": "existing-project", "author": {"name": "Explicit team"}, "hydragen":"=0.1.0"}),
+            json!({"name": "existing-project", "author": {"name": "Explicit team"}, "hydragen":"=0.0.1"}),
         ),
         (
             vec![
@@ -409,7 +409,7 @@ fn each_input_flag_keeps_project_and_identity_authors_out_of_flag_only_init() {
                 "--author-email",
                 "a@example.com",
             ],
-            json!({"name": "existing-project", "author": {"name": "Explicit team", "email":"a@example.com"}, "hydragen":"=0.1.0"}),
+            json!({"name": "existing-project", "author": {"name": "Explicit team", "email":"a@example.com"}, "hydragen":"=0.0.1"}),
         ),
         (
             vec![
@@ -419,11 +419,11 @@ fn each_input_flag_keeps_project_and_identity_authors_out_of_flag_only_init() {
                 "--author-url",
                 "https://example.com",
             ],
-            json!({"name": "existing-project", "author": {"name": "Explicit team", "url":"https://example.com"}, "hydragen":"=0.1.0"}),
+            json!({"name": "existing-project", "author": {"name": "Explicit team", "url":"https://example.com"}, "hydragen":"=0.0.1"}),
         ),
         (
             vec!["init", "--description", "Existing layer"],
-            json!({"name": "existing-project", "description": "Existing layer", "hydragen":"=0.1.0"}),
+            json!({"name": "existing-project", "description": "Existing layer", "hydragen":"=0.0.1"}),
         ),
     ] {
         let fixture = Fixture::new();
@@ -439,7 +439,7 @@ fn each_input_flag_keeps_project_and_identity_authors_out_of_flag_only_init() {
             fixture.assert_created(
                 &output,
                 format,
-                json!({"name": "existing-project", "hydragen":"=0.1.0"}),
+                json!({"name": "existing-project", "hydragen":"=0.0.1"}),
             );
         }
     }
@@ -453,7 +453,7 @@ fn explicit_non_interactive_before_or_after_init_does_not_discover_authors() {
         fixture.assert_created(
             &output,
             LayerManifestFormat::Yaml,
-            json!({"name": "existing-project", "hydragen":"=0.1.0"}),
+            json!({"name": "existing-project", "hydragen":"=0.0.1"}),
         );
     }
 }
@@ -479,7 +479,7 @@ fn directory_suggestions_use_only_the_basename_without_discovering_authors() {
         fixture.assert_created(
             &output,
             LayerManifestFormat::Json,
-            json!({"name": name, "hydragen":"=0.1.0"}),
+            json!({"name": name, "hydragen":"=0.0.1"}),
         );
         assert!(fixture.target.is_dir(), "directory spelling changed");
     }
@@ -526,7 +526,7 @@ fn explicit_names_bypass_unavailable_suggestions_without_conversion_or_discovery
         fixture.assert_created(
             &output,
             LayerManifestFormat::Yaml,
-            json!({"name": name, "hydragen":"=0.1.0"}),
+            json!({"name": name, "hydragen":"=0.0.1"}),
         );
     }
     for name in ["HT001", "Café", "two words"] {
@@ -547,7 +547,7 @@ fn ci_without_input_flags_does_not_discover_authors() {
         fixture.assert_created(
             &output,
             LayerManifestFormat::Yaml,
-            json!({"name": "existing-project", "hydragen":"=0.1.0"}),
+            json!({"name": "existing-project", "hydragen":"=0.0.1"}),
         );
     }
 }
@@ -568,7 +568,7 @@ fn captured_streams_with_null_or_live_piped_stdin_do_not_start_discovery() {
         fixture.assert_created(
             &output,
             LayerManifestFormat::Yaml,
-            json!({"name": "existing-project", "hydragen":"=0.1.0"}),
+            json!({"name": "existing-project", "hydragen":"=0.0.1"}),
         );
     }
 }
@@ -595,7 +595,7 @@ fn redirected_answer_file_is_not_read_and_does_not_supply_an_author() {
     fixture.assert_created(
         &output,
         LayerManifestFormat::Yaml,
-        json!({"name": "existing-project", "hydragen":"=0.1.0"}),
+        json!({"name": "existing-project", "hydragen":"=0.0.1"}),
     );
 }
 
@@ -607,7 +607,7 @@ fn explicit_author_is_preserved_without_discovery_and_blank_values_still_fail() 
     fixture.assert_created(
         &output,
         LayerManifestFormat::Yaml,
-        json!({"name": "existing-project", "author": {"name": author}, "hydragen":"=0.1.0"}),
+        json!({"name": "existing-project", "author": {"name": author}, "hydragen":"=0.0.1"}),
     );
 
     for author in ["", " \t\n", "\u{00a0}\u{2003}", "\u{85}"] {
@@ -627,7 +627,7 @@ fn only_the_first_creation_succeeds_without_changing_project_attribution() {
     fixture.assert_created(
         &output,
         LayerManifestFormat::Yaml,
-        json!({"name": "existing-project", "author": {"name": "Explicit team"}, "hydragen":"=0.1.0"}),
+        json!({"name": "existing-project", "author": {"name": "Explicit team"}, "hydragen":"=0.0.1"}),
     );
     let before = snapshot(fixture.sandbox.path());
     let output = fixture.run(&["init", "--author", "Replacement team"]);

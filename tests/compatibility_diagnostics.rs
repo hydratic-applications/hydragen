@@ -6,6 +6,12 @@ use std::time::{Duration, Instant, SystemTime};
 use hydragen::LayerManifestFormat;
 use serde_json::{Value, json};
 
+const CURRENT_SUPPORT: &str = concat!("=", env!("CARGO_PKG_VERSION"));
+const MISMATCH: &str = concat!(
+    "does not declare support for Hydragen ",
+    env!("CARGO_PKG_VERSION")
+);
+
 mod diagnostic_assert_support;
 mod diagnostic_body_support;
 #[cfg(unix)]
@@ -26,7 +32,7 @@ impl Fixture {
         fs::create_dir(&app).unwrap();
         fs::write(
             app.join("layer.json"),
-            r#"{"name":"app","hydragen":"=0.1.0"}"#,
+            json!({"name":"app","hydragen":CURRENT_SUPPORT}).to_string(),
         )
         .unwrap();
         fs::write(app.join("keep.txt"), "untouched user content\n").unwrap();
@@ -160,7 +166,13 @@ fn contains_prose(text: &str, expected: &str) -> bool {
     diagnostic_assert_support::contains(
         text,
         expected,
-        &["hydragen", "=VERSION", ">=LOWER <UPPER", "0.1.0", "=99.0.0"],
+        &[
+            "hydragen",
+            "=VERSION",
+            ">=LOWER <UPPER",
+            env!("CARGO_PKG_VERSION"),
+            "=99.0.0",
+        ],
     )
 }
 
@@ -205,7 +217,7 @@ fn missing_type_syntax_bounds_and_mismatch_are_distinct_in_every_format_without_
             ),
             (
                 Some(json!("=99.0.0")),
-                "does not declare support for Hydragen 0.1.0",
+                MISMATCH,
                 "Use a Hydragen release allowed",
             ),
         ] {
@@ -270,7 +282,7 @@ fn former_key_only_and_invalid_new_declarations_refuse_without_cli_mutation_in_e
                     "rules",
                     LayerManifestFormat::Json,
                     &json!({
-                        "name":"rules", "hydragen":"=0.1.0",
+                        "name":"rules", "hydragen":CURRENT_SUPPORT,
                         "questions":{"q":{"title":"Must not ask the old-key question","type":"boolean"}}
                     }),
                 );
@@ -322,10 +334,7 @@ fn unsupported_content_is_gated_before_invalid_names_authors_dependencies_and_qu
         fixture.source("rules", LayerManifestFormat::Json, &document);
         let before = snapshot(fixture.root.path());
         let text = refusal(&fixture.run(&["add", "../rules"]));
-        assert!(
-            contains_prose(&text, "does not declare support for Hydragen 0.1.0"),
-            "{text}"
-        );
+        assert!(contains_prose(&text, MISMATCH), "{text}");
         assert!(
             text.contains(
                 &Path::new("../rules")
@@ -363,10 +372,7 @@ fn current_compatibility_failures_precede_unrelated_content_and_source_resolutio
         (None, "Missing required 'hydragen' declaration."),
         (Some(json!("^1.2.3")), "Invalid 'hydragen' declaration."),
         (Some(json!(">=2.0.0 <1.0.0")), "range is empty or reversed"),
-        (
-            Some(json!("=99.0.0")),
-            "does not declare support for Hydragen 0.1.0",
-        ),
+        (Some(json!("=99.0.0")), MISMATCH),
     ] {
         let fixture = Fixture::new();
         let mut document = json!({
@@ -401,7 +407,7 @@ fn existing_and_requested_compatibility_failures_join_ordered_mixed_source_diagn
         "app",
         LayerManifestFormat::Json,
         &json!({
-            "name":"app", "hydragen":"=0.1.0", "dependencies":["../stored"]
+            "name":"app", "hydragen":CURRENT_SUPPORT, "dependencies":["../stored"]
         }),
     );
     fixture.source(
@@ -417,7 +423,7 @@ fn existing_and_requested_compatibility_failures_join_ordered_mixed_source_diagn
     fixture.source(
         "good",
         LayerManifestFormat::Json,
-        &json!({"name":"good","hydragen":"=0.1.0"}),
+        &json!({"name":"good","hydragen":CURRENT_SUPPORT}),
     );
     fixture.source(
         "unsupported",
@@ -476,12 +482,12 @@ fn duplicate_warnings_precede_current_or_requested_mismatch_without_lower_or_anc
         fixture.source(
             "rules",
             LayerManifestFormat::Json,
-            &json!({"name":"rules","hydragen":"=0.1.0"}),
+            &json!({"name":"rules","hydragen":CURRENT_SUPPORT}),
         );
         fixture.source(
             "",
             LayerManifestFormat::Yaml,
-            &json!({"name":"parent","hydragen":"=0.1.0"}),
+            &json!({"name":"parent","hydragen":CURRENT_SUPPORT}),
         );
         let directory = if current { "app" } else { "rules" };
         fixture.source(
@@ -500,10 +506,7 @@ fn duplicate_warnings_precede_current_or_requested_mismatch_without_lower_or_anc
             text.contains("layer.yaml") && text.contains("layer.json"),
             "{text}"
         );
-        assert!(
-            contains_prose(&text, "does not declare support for Hydragen 0.1.0"),
-            "{text}"
-        );
+        assert!(contains_prose(&text, MISMATCH), "{text}");
         assert_eq!(snapshot(fixture.root.path()), before);
     }
 }
@@ -517,7 +520,7 @@ fn semantic_repeats_and_answer_only_updates_cannot_bypass_current_or_existing_so
                 "app",
                 LayerManifestFormat::Json,
                 &json!({
-                    "name":"app", "hydragen":if current {"=99.0.0"} else {"=0.1.0"},
+                    "name":"app", "hydragen":if current {"=99.0.0"} else {CURRENT_SUPPORT},
                     "dependencies":["../rules"]
                 }),
             );
@@ -525,7 +528,7 @@ fn semantic_repeats_and_answer_only_updates_cannot_bypass_current_or_existing_so
                 "rules",
                 LayerManifestFormat::Json,
                 &json!({
-                    "name":"rules", "hydragen":if current {"=0.1.0"} else {"=99.0.0"},
+                    "name":"rules", "hydragen":if current {CURRENT_SUPPORT} else {"=99.0.0"},
                     "questions":{"q":{"type":"boolean"}}
                 }),
             );
@@ -535,10 +538,7 @@ fn semantic_repeats_and_answer_only_updates_cannot_bypass_current_or_existing_so
                 arguments.extend(["--answers", answers]);
             }
             let text = refusal(&fixture.run(&arguments));
-            assert!(
-                contains_prose(&text, "does not declare support for Hydragen 0.1.0"),
-                "{text}"
-            );
+            assert!(contains_prose(&text, MISMATCH), "{text}");
             assert_eq!(snapshot(fixture.root.path()), before);
         }
     }
@@ -550,12 +550,12 @@ fn unsupported_questionless_and_fully_answered_repeats_refuse_before_noop_or_for
         for fully_answered in [false, true] {
             for formatting_only in [false, true] {
                 let fixture = Fixture::new();
-                let declaration = if current { "=99.0.0" } else { "=0.1.0" };
+                let declaration = if current { "=99.0.0" } else { CURRENT_SUPPORT };
                 let mut destination = json!({
                     "name":"app", "hydragen":declaration, "dependencies":["../rules"]
                 });
                 let mut source = json!({
-                    "name":"rules", "hydragen":if current {"=0.1.0"} else {"=99.0.0"}
+                    "name":"rules", "hydragen":if current {CURRENT_SUPPORT} else {"=99.0.0"}
                 });
                 if fully_answered {
                     source["questions"] = json!({"q":{"type":"boolean"}});
@@ -590,7 +590,7 @@ fn unsupported_questionless_and_fully_answered_repeats_refuse_before_noop_or_for
                 diagnostic_body_support::assert_compact(&text);
                 assert!(
                     text.contains(&format!(
-                        "Layer '{}' does not declare support for Hydragen 0.1.0.",
+                        "Layer '{}' {MISMATCH}.",
                         if current { "app" } else { "rules" }
                     )),
                     "current={current}, fully_answered={fully_answered}, formatting_only={formatting_only}: {text}"
@@ -622,7 +622,7 @@ fn compatible_formatting_keeps_requirement_spelling_and_direct_only_scope_then_b
         "rules",
         LayerManifestFormat::Json,
         &json!({
-            "name":"rules", "hydragen":"=0.1.0+source.7",
+            "name":"rules", "hydragen":concat!("=", env!("CARGO_PKG_VERSION"), "+source.7"),
             "dependencies":["../absent-transitive", "published@1.2.3"]
         }),
     );
@@ -732,7 +732,7 @@ fn former_key_does_not_enable_guided_questions_when_hydragen_is_missing_or_inval
                 "rules",
                 LayerManifestFormat::Json,
                 &json!({
-                    "name":"rules", "hydragen":"=0.1.0",
+                    "name":"rules", "hydragen":CURRENT_SUPPORT,
                     "questions":{"q":{"title":"Must not ask the old-key question","type":"boolean"}}
                 }),
             );
@@ -793,14 +793,14 @@ fn eligible_split_stream_terminals_refuse_mismatch_without_prompts_in_styled_and
                     "app",
                     LayerManifestFormat::Json,
                     &json!({
-                        "name":"app", "hydragen":if current {"=99.0.0"} else {"=0.1.0"}
+                        "name":"app", "hydragen":if current {"=99.0.0"} else {CURRENT_SUPPORT}
                     }),
                 );
                 fixture.source(
                     "rules",
                     LayerManifestFormat::Json,
                     &json!({
-                        "name":"rules", "hydragen":if current {"=0.1.0"} else {"=99.0.0"},
+                        "name":"rules", "hydragen":if current {CURRENT_SUPPORT} else {"=99.0.0"},
                         "questions":{"q":{"title":"Must not ask this question","type":"string"}}
                     }),
                 );
@@ -822,10 +822,7 @@ fn eligible_split_stream_terminals_refuse_mismatch_without_prompts_in_styled_and
                     text.starts_with('\n') && !text.starts_with("\n\n"),
                     "exactly one terminal opening gap: {text:?}"
                 );
-                assert!(
-                    contains_prose(&text, "does not declare support for Hydragen 0.1.0"),
-                    "{text}"
-                );
+                assert!(contains_prose(&text, MISMATCH), "{text}");
                 assert!(
                     text.contains("Supported Hydragen versions: =99.0.0"),
                     "{text}"

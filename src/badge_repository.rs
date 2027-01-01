@@ -246,7 +246,10 @@ mod tests {
     use super::*;
     use std::{
         fs,
+        io::{self, Read},
         process::Command,
+        sync::mpsc,
+        thread,
         time::{Duration, Instant},
     };
 
@@ -258,8 +261,12 @@ mod tests {
 
     impl Fixture {
         fn new() -> Self {
-            let directory =
-                tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+            let parent = std::env::temp_dir();
+            // Preserve Unix physical-root fixtures without passing Windows
+            // canonicalize's \\?\ form through Git's HOME/config environment.
+            #[cfg(not(windows))]
+            let parent = parent.canonicalize().unwrap();
+            let directory = tempfile::tempdir_in(parent).unwrap();
             let repo = directory.path().join("repo");
             fs::create_dir(&repo).unwrap();
             let global = directory.path().join("global");
@@ -305,12 +312,12 @@ mod tests {
             ] {
                 command.env_remove(key);
             }
-            let output =
-                badge_root::fixture_capture(command, Instant::now() + Duration::from_secs(5))
-                    .expect("bounded local fixture setup");
+            let output = setup_capture(command);
             assert!(
                 output.status.success(),
-                "fixture Git command failed: {arguments:?}"
+                "fixture Git command failed: {arguments:?}; status: {}; stderr: {}",
+                output.status,
+                String::from_utf8_lossy(&output.outputs[1]),
             );
         }
 
@@ -325,6 +332,77 @@ mod tests {
 
         fn origin(&self, value: &str) {
             self.git(&self.repo, &["config", "--add", "remote.origin.url", value]);
+        }
+    }
+
+    // Use the existing owned runner, but retain stderr for setup failures rather
+    // than reducing it to root inspection's stderr_empty flag. The owner remains
+    // isolated with finite setup/cleanup and 64 KiB-per-stream output limits.
+    fn setup_capture(command: Command) -> crate::badge_process::Completed<Vec<u8>> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let (send, receive) = mpsc::sync_channel(1);
+        thread::spawn(move || {
+            let result = crate::badge_process::owned(
+                command,
+                || (Instant::now() >= deadline).then_some(crate::badge_process::Failure::Timeout),
+                |pipe, _| {
+                    thread::Builder::new().spawn(move || {
+                        let mut bytes = Vec::new();
+                        pipe.take(64 * 1024 + 1).read_to_end(&mut bytes)?;
+                        if bytes.len() > 64 * 1024 {
+                            return Err(io::Error::other("fixture Git output exceeded 64 KiB"));
+                        }
+                        Ok(bytes)
+                    })
+                },
+            );
+            let _ = send.send(result);
+        });
+        receive
+            .recv_timeout(
+                deadline.saturating_duration_since(Instant::now()) + crate::badge_process::CLEANUP,
+            )
+            .expect("bounded local fixture setup acknowledgement")
+            .expect("bounded local fixture setup")
+    }
+
+    #[test]
+    fn fixture_setup_retains_actual_git_stderr_on_failure() {
+        let fixture = Fixture::new();
+        let mut command = Command::new("git");
+        command.current_dir(&fixture.repo).arg("--not-a-git-option");
+        fixture.configure(&mut command);
+        let output = setup_capture(command);
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.outputs[1]).contains("--not-a-git-option"),
+            "Git's actual stderr must survive the setup capture",
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn fixture_configuration_uses_ordinary_windows_paths() {
+        let fixture = Fixture::new();
+        for path in [
+            fixture.directory.path(),
+            fixture.repo.as_path(),
+            fixture.global.as_path(),
+        ] {
+            assert!(
+                path.is_absolute()
+                    && !matches!(
+                        path.components().next(),
+                        Some(std::path::Component::Prefix(prefix))
+                            if matches!(
+                                prefix.kind(),
+                                std::path::Prefix::Verbatim(_)
+                                    | std::path::Prefix::VerbatimDisk(_)
+                                    | std::path::Prefix::VerbatimUNC(..)
+                            )
+                    ),
+                "fixture Git paths must be ordinary absolute paths: {path:?}",
+            );
         }
     }
 
@@ -367,11 +445,18 @@ mod tests {
             "[url \"https://github.com/\"]\n\tinsteadOf = gh:\n",
         )
         .unwrap();
-        fs::write(
-            &fixture.global,
-            format!("[include]\n\tpath = {}\n", included.display()),
-        )
-        .unwrap();
+        // Let Git encode native path backslashes/quoting rather than embedding
+        // an unescaped Windows path in configuration syntax.
+        fixture.git(
+            &fixture.repo,
+            &[
+                "config",
+                "--file",
+                fixture.global.to_str().unwrap(),
+                "include.path",
+                included.to_str().unwrap(),
+            ],
+        );
         assert_eq!(fixture.inspect(&fixture.repo).unwrap().repository(), "repo");
     }
 

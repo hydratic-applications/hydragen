@@ -2080,7 +2080,10 @@ mod tests {
         use hydragen::layer_manifest::{parse_source, validate_document};
         use serde_json::json;
 
-        let omitted = validate_document(&json!({"name": "app", "hydragen": "=0.1.0"})).unwrap();
+        let omitted = validate_document(
+            &json!({"name": "app", "hydragen": concat!("=", env!("CARGO_PKG_VERSION"))}),
+        )
+        .unwrap();
         assert_eq!(omitted.author, None);
         assert_eq!(omitted.description, None);
         for (literal, value) in [
@@ -2091,7 +2094,7 @@ mod tests {
             ("{}", json!({})),
         ] {
             assert!(
-                validate_document(&json!({"name": "app", "hydragen": "=0.1.0", "extra": value}))
+                validate_document(&json!({"name": "app", "hydragen": concat!("=", env!("CARGO_PKG_VERSION")), "extra": value}))
                     .is_ok()
             );
             for field in ["name", "author", "description", "$schema"] {
@@ -2099,13 +2102,14 @@ mod tests {
                     if format == LayerManifestFormat::Toml && value.is_null() {
                         continue; // TOML has no null value.
                     }
-                    let mut document = json!({"name": "app", "hydragen": "=0.1.0"});
+                    let mut document =
+                        json!({"name": "app", "hydragen": concat!("=", env!("CARGO_PKG_VERSION"))});
                     document[field] = value.clone();
                     let source = if format == LayerManifestFormat::Toml {
                         if field == "name" {
-                            format!("name = {literal}\nhydragen = '=0.1.0'\n")
+                            format!("name = {literal}\nhydragen = '=0.0.1'\n")
                         } else {
-                            format!("name = 'app'\nhydragen = '=0.1.0'\n'{field}' = {literal}\n")
+                            format!("name = 'app'\nhydragen = '=0.0.1'\n'{field}' = {literal}\n")
                         }
                     } else {
                         document.to_string()
@@ -2364,7 +2368,7 @@ mod tests {
         for (contents, expected) in [
             ("[", "Could not decode yaml layer manifest"),
             (
-                "name: Uppercase\nhydragen: '=0.1.0'\n",
+                "name: Uppercase\nhydragen: '=0.0.1'\n",
                 "Invalid layer manifest",
             ),
         ] {
@@ -2373,14 +2377,14 @@ mod tests {
             fs::create_dir(&app).unwrap();
             fs::write(
                 root.path().join("layer.yaml"),
-                "name: parent\nhydragen: '=0.1.0'\n",
+                "name: parent\nhydragen: '=0.0.1'\n",
             )
             .unwrap();
             let selected = app.join("layer.yaml");
             fs::write(&selected, contents).unwrap();
             fs::write(
                 app.join("layer.json"),
-                r#"{"name":"fallback","hydragen":"=0.1.0"}"#,
+                r#"{"name":"fallback","hydragen":"=0.0.1"}"#,
             )
             .unwrap();
             let errors =
@@ -2406,7 +2410,7 @@ mod tests {
         use std::fs;
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("layer.yaml");
-        let original = "name: app\nhydragen: '=0.1.0'\ndependencies: [bare-name]\n";
+        let original = "name: app\nhydragen: '=0.0.1'\ndependencies: [bare-name]\n";
         fs::write(&path, original).unwrap();
         let errors =
             hydragen::dependencies::prepare_add(root.path(), &["../unused".into()]).unwrap_err();
@@ -2450,7 +2454,7 @@ mod tests {
             "@scope/shared-config@1.2.3-beta.1+build.02",
         ] {
             let original =
-                format!("name: app\nhydragen: '=0.1.0'\ndependencies: ['{reference}']\n");
+                format!("name: app\nhydragen: '=0.0.1'\ndependencies: ['{reference}']\n");
             fs::write(&path, &original).unwrap();
             let plan = hydragen::dependencies::prepare_add(root.path(), &[]).unwrap();
             assert!(plan.is_noop());
@@ -2588,9 +2592,9 @@ mod tests {
             let dep = root.path().join("dep");
             fs::create_dir(&app).unwrap();
             fs::create_dir(&dep).unwrap();
-            fs::write(dep.join("layer.yaml"), "name: shared\nhydragen: '=0.1.0'\n").unwrap();
+            fs::write(dep.join("layer.yaml"), "name: shared\nhydragen: '=0.0.1'\n").unwrap();
             let original =
-                format!("name: app\nhydragen: '=0.1.0'\ndependencies: [../dep, {second}]\n");
+                format!("name: app\nhydragen: '=0.0.1'\ndependencies: [../dep, {second}]\n");
             fs::write(app.join("layer.yaml"), &original).unwrap();
             let errors = hydragen::dependencies::prepare_add(&app, &[]).unwrap_err();
             assert_eq!(errors.errors.len(), 1);
@@ -2641,12 +2645,12 @@ mod tests {
             fs::create_dir(&directory).unwrap();
             fs::write(
                 directory.join("layer.yaml"),
-                "name: shared\nhydragen: '=0.1.0'\n",
+                "name: shared\nhydragen: '=0.0.1'\n",
             )
             .unwrap();
         }
         let original =
-            "name: app\nhydragen: '=0.1.0'\ndependencies: [../dep, ../dep/., ../other]\n";
+            "name: app\nhydragen: '=0.0.1'\ndependencies: [../dep, ../dep/., ../other]\n";
         fs::write(app.join("layer.yaml"), original).unwrap();
         let errors =
             hydragen::dependencies::prepare_add(&app, &["../third".into(), "../missing".into()])
@@ -2746,7 +2750,7 @@ mod tests {
         let path = root.path().join("layer.yaml");
         for reference in [".", "app@1.2.3"] {
             let original =
-                format!("name: app\nhydragen: '=0.1.0'\ndependencies: ['{reference}']\n");
+                format!("name: app\nhydragen: '=0.0.1'\ndependencies: ['{reference}']\n");
             fs::write(&path, &original).unwrap();
             let errors = hydragen::dependencies::prepare_add(root.path(), &[]).unwrap_err();
             assert_eq!(errors.errors.len(), 1);
@@ -2943,11 +2947,11 @@ mod tests {
         let dependency = root.path().join("dependency");
         fs::create_dir(&app).unwrap();
         fs::create_dir(&dependency).unwrap();
-        let original = "name: app\nhydragen: '=0.1.0'\ndependencies: [../dependency]\n";
+        let original = "name: app\nhydragen: '=0.0.1'\ndependencies: [../dependency]\n";
         fs::write(app.join("layer.yaml"), original).unwrap();
         fs::write(
             root.path().join("shared.yaml"),
-            "name: shared\nhydragen: '=0.1.0'\n",
+            "name: shared\nhydragen: '=0.0.1'\n",
         )
         .unwrap();
         symlink(

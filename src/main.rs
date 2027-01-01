@@ -1695,7 +1695,7 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let path = root.path().join("layer.json");
             std::fs::write(&path,
-                r#"{"name":"app","hydragen":"=0.1.0","dependencies":["./absent",false],"answers":{"./absent":{"secret":"private"}}}"#,
+                r#"{"name":"app","hydragen":"=0.0.1","dependencies":["./absent",false],"answers":{"./absent":{"secret":"private"}}}"#,
             ).unwrap();
             let plan =
                 hydragen::removal::prepare_remove(root.path(), &["./absent".into()]).unwrap();
@@ -1764,7 +1764,7 @@ mod tests {
         let path = root.path().join("layer.json");
         std::fs::write(
             &path,
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["./absent",false],"answers":{"./absent":{}}}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["./absent",false],"answers":{"./absent":{}}}"#,
         )
         .unwrap();
         let plan = hydragen::removal::prepare_remove(root.path(), &["./absent".into()]).unwrap();
@@ -1823,7 +1823,7 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let path = root.path().join("layer.yaml");
             std::fs::write(&path,
-                "name: app\nhydragen: =0.1.0\ndependencies: [../absent]\nanswers:\n  ../absent:\n    obsolete: false\n"
+                "name: app\nhydragen: =0.0.1\ndependencies: [../absent]\nanswers:\n  ../absent:\n    obsolete: false\n"
             ).unwrap();
             let error = run_remove(
                 root.path(),
@@ -1849,7 +1849,7 @@ mod tests {
             assert!(!message.contains("cancel"));
             assert_eq!(
                 std::fs::read_to_string(path).unwrap(),
-                "name: app\nhydragen: =0.1.0\n"
+                "name: app\nhydragen: =0.0.1\n"
             );
             assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
         }
@@ -1862,7 +1862,7 @@ mod tests {
             let path = root.path().join("layer.yaml");
             std::fs::write(
                 &path,
-                "name: app\nhydragen: =0.1.0\ndependencies: [../absent]\n",
+                "name: app\nhydragen: =0.0.1\ndependencies: [../absent]\n",
             )
             .unwrap();
             let invocation = presentation::InvocationOutput::new(true);
@@ -1903,7 +1903,7 @@ mod tests {
             );
             assert_eq!(
                 std::fs::read_to_string(path).unwrap(),
-                "name: app\nhydragen: =0.1.0\n"
+                "name: app\nhydragen: =0.0.1\n"
             );
         }
     }
@@ -1954,7 +1954,7 @@ mod tests {
             // A failure exercises dispatch without writing completion to test stdout.
             std::fs::write(
                 root.path().join("layer.yaml"),
-                "name: app\nhydragen: =0.1.0\n",
+                "name: app\nhydragen: =0.0.1\n",
             )
             .unwrap();
             let cli = Cli::try_parse_from(arguments).unwrap();
@@ -1986,7 +1986,7 @@ mod tests {
             assert_eq!(body.matches("No files were changed.").count(), 1);
             assert_eq!(
                 std::fs::read_to_string(root.path().join("layer.yaml")).unwrap(),
-                "name: app\nhydragen: =0.1.0\n"
+                "name: app\nhydragen: =0.0.1\n"
             );
         }
     }
@@ -2002,16 +2002,16 @@ mod tests {
                 std::fs::create_dir(&dependency).unwrap();
                 std::fs::write(
                     dependency.join("layer.yaml"),
-                    "name: rules\nhydragen: '=0.1.0'\n",
+                    "name: rules\nhydragen: '=0.0.1'\n",
                 )
                 .unwrap();
                 let path = app.join("layer.yaml");
                 let original = match kind {
-                    "noop" => "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../rules\n",
+                    "noop" => "name: app\nhydragen: =0.0.1\ndependencies:\n  - ../rules\n",
                     "formatted" => {
-                        "name: app\nhydragen: '=0.1.0'\ndependencies: [../rules] # normalize\n"
+                        "name: app\nhydragen: '=0.0.1'\ndependencies: [../rules] # normalize\n"
                     }
-                    _ => "name: app\nhydragen: '=0.1.0'\n",
+                    _ => "name: app\nhydragen: '=0.0.1'\n",
                 };
                 std::fs::write(&path, original).unwrap();
                 let invocation = presentation::InvocationOutput::new(true);
@@ -2057,12 +2057,12 @@ mod tests {
                     assert_eq!(loaded.document["dependencies"][0], "../rules");
                     assert_eq!(
                         std::fs::read_to_string(&path).unwrap(),
-                        "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../rules\n"
+                        "name: app\nhydragen: =0.0.1\ndependencies:\n  - ../rules\n"
                     );
                 }
                 assert_eq!(
                     std::fs::read_to_string(dependency.join("layer.yaml")).unwrap(),
-                    "name: rules\nhydragen: '=0.1.0'\n"
+                    "name: rules\nhydragen: '=0.0.1'\n"
                 );
                 assert_eq!(std::fs::read_dir(&app).unwrap().count(), 1);
             }
@@ -2080,10 +2080,10 @@ mod tests {
                 std::fs::create_dir(&rules).unwrap();
                 std::fs::write(
                     rules.join("layer.json"),
-                    r#"{"name":"rules","hydragen":"=0.1.0","questions":{"q":{"type":"boolean"}}}"#,
+                    r#"{"name":"rules","hydragen":"=0.0.1","questions":{"q":{"type":"boolean"}}}"#,
                 )
                 .unwrap();
-                let mut document = serde_json::json!({"name":"app","hydragen":"=0.1.0"});
+                let mut document = serde_json::json!({"name":"app","hydragen":concat!("=", env!("CARGO_PKG_VERSION"))});
                 if kind != "combined" {
                     document["dependencies"] = serde_json::json!(["../rules"]);
                 }
@@ -2092,7 +2092,7 @@ mod tests {
                 }
                 let path = app.join("layer.json");
                 let original = if kind == "noop" {
-                    "{\n  \"name\": \"app\",\n  \"hydragen\": \"=0.1.0\",\n  \"dependencies\": [\n    \"../rules\"\n  ],\n  \"answers\": {\n    \"../rules\": {\n      \"q\": false\n    }\n  }\n}\n".to_owned()
+                    "{\n  \"name\": \"app\",\n  \"hydragen\": \"=0.0.1\",\n  \"dependencies\": [\n    \"../rules\"\n  ],\n  \"answers\": {\n    \"../rules\": {\n      \"q\": false\n    }\n  }\n}\n".to_owned()
                 } else {
                     document.to_string()
                 };
@@ -2145,7 +2145,7 @@ mod tests {
                 );
                 assert_eq!(
                     std::fs::read_to_string(rules.join("layer.json")).unwrap(),
-                    r#"{"name":"rules","hydragen":"=0.1.0","questions":{"q":{"type":"boolean"}}}"#
+                    r#"{"name":"rules","hydragen":"=0.0.1","questions":{"q":{"type":"boolean"}}}"#
                 );
                 assert_eq!(std::fs::read_dir(&app).unwrap().count(), 1);
             }
@@ -2162,12 +2162,12 @@ mod tests {
         std::fs::create_dir(&rules).unwrap();
         std::fs::write(
             app.join("layer.json"),
-            r#"{"name":"app","hydragen":"=0.1.0"}"#,
+            r#"{"name":"app","hydragen":"=0.0.1"}"#,
         )
         .unwrap();
         std::fs::write(
             rules.join("layer.json"),
-            r#"{"name":"rules","hydragen":"=0.1.0","questions":{"q":{"type":"boolean"}}}"#,
+            r#"{"name":"rules","hydragen":"=0.0.1","questions":{"q":{"type":"boolean"}}}"#,
         )
         .unwrap();
         let plan = hydragen::dependencies::prepare_add(&app, &["../rules".into()]).unwrap();
@@ -2209,7 +2209,7 @@ mod tests {
                     }
                     assert_eq!(
                         std::fs::read_to_string(app.join("layer.json")).unwrap(),
-                        r#"{"name":"app","hydragen":"=0.1.0"}"#
+                        r#"{"name":"app","hydragen":"=0.0.1"}"#
                     );
                     assert_eq!(std::fs::read_dir(&app).unwrap().count(), 1);
                 }
@@ -2261,7 +2261,7 @@ mod tests {
         }
         std::fs::write(
             app.join("layer.json"),
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../rules"],"answers":{"../rules":{"q":false}}}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["../rules"],"answers":{"../rules":{"q":false}}}"#,
         )
         .unwrap();
         let plan = hydragen::dependencies::prepare_add(&app, &["../rules".into()]).unwrap();
@@ -2371,7 +2371,7 @@ mod tests {
         let target = root.path().join("layer-b");
         std::fs::create_dir_all(&nested).unwrap();
         std::fs::create_dir(&target).unwrap();
-        std::fs::write(app.join("layer.yaml"), "name: app\nhydragen: '=0.1.0'\n").unwrap();
+        std::fs::write(app.join("layer.yaml"), "name: app\nhydragen: '=0.0.1'\n").unwrap();
         let mut output = Vec::new();
         let error = run_add(
             &nested,
@@ -2413,7 +2413,7 @@ mod tests {
         assert!(output.is_empty());
         assert_eq!(
             std::fs::read_to_string(app.join("layer.yaml")).unwrap(),
-            "name: app\nhydragen: '=0.1.0'\n"
+            "name: app\nhydragen: '=0.0.1'\n"
         );
         assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
     }

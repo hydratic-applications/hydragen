@@ -1,0 +1,5 @@
+# These assets are embedded in the CLI; checkout must preserve their LF bytes.
+/docs/assets/hydragen-icon.svg text eol=lf
+/templates/badges/caller.yml text eol=lf
+/templates/badges/check.yml text eol=lf
+/.github/workflows/hydragen-badge-check.yml text eol=lf

@@ -54,8 +54,11 @@ fn nested_source(kinds: &[Container], empty: bool) -> (String, Vec<usize>) {
 }
 
 fn manifest_source(kinds: &[Container], empty: bool) -> (String, usize) {
-    let prefix =
-        "// containers include the root\n{\"name\":\"depth\",\"hydragen\":\"=0.1.0\",\n\"extra\":";
+    let prefix = concat!(
+        "// containers include the root\n{\"name\":\"depth\",\"hydragen\":\"=",
+        env!("CARGO_PKG_VERSION"),
+        "\",\n\"extra\":"
+    );
     let (nested, openings) = nested_source(kinds, empty);
     let last_opening = prefix.len() + openings.last().unwrap();
     (format!("{prefix}{nested}}}\n"), last_opening)
@@ -283,7 +286,7 @@ fn jsonc_depth_real_cli_add_uses_the_default_stack_at_512_and_rejects_513_withou
             fs::create_dir(&destination).unwrap();
             fs::create_dir(&source).unwrap();
             let destination_path = destination.join("layer.json");
-            let original_destination = b"{\"name\":\"app\",\"hydragen\":\"=0.1.0\"}\n";
+            let original_destination = b"{\"name\":\"app\",\"hydragen\":\"=0.0.1\"}\n";
             fs::write(&destination_path, original_destination).unwrap();
             let (text, _) = manifest_source(&containers(depth - 1, shape), empty);
             let source_path = source.join("layer.jsonc");
@@ -314,7 +317,7 @@ fn jsonc_depth_real_cli_add_uses_the_default_stack_at_512_and_rejects_513_withou
                     serde_json::from_slice(&fs::read(&destination_path).unwrap()).unwrap();
                 assert_eq!(
                     document,
-                    serde_json::json!({"name":"app","hydragen":"=0.1.0","dependencies":["../source"]})
+                    serde_json::json!({"name":"app","hydragen":"=0.0.1","dependencies":["../source"]})
                 );
             } else {
                 // A normal usage failure is required, not a signal/abort or
@@ -368,7 +371,7 @@ fn jsonc_depth_real_cli_add_canonicalizes_deep_destinations_on_the_default_stack
             let (original_destination, _) = manifest_source(&kinds, empty);
             fs::write(&destination_path, &original_destination).unwrap();
             let source_path = source.join("layer.json");
-            let original_source = b"{\"name\":\"dependency\",\"hydragen\":\"=0.1.0\"}\n";
+            let original_source = b"{\"name\":\"dependency\",\"hydragen\":\"=0.0.1\"}\n";
             fs::write(&source_path, original_source).unwrap();
             let original_destination_entries = directory_entries(&destination);
             let original_source_entries = directory_entries(&source);

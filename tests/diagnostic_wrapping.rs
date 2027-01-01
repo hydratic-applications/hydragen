@@ -21,21 +21,21 @@ fn fixture(directory: &Path, filename: &str, name: &str) -> PathBuf {
     let content = match filename {
         "layer.yaml" | "layer.yml" => {
             format!(
-                "# Keep this layout unchanged.\nhydragen: =0.1.0\nname: {name}\ndependencies: [rules@1.0.0]\n"
+                "# Keep this layout unchanged.\nhydragen: =0.0.1\nname: {name}\ndependencies: [rules@1.0.0]\n"
             )
         }
         "layer.toml" => {
             format!(
-                "# Keep this layout unchanged.\nname = \"{name}\"\nhydragen = '=0.1.0'\ndependencies = [\"rules@1.0.0\"]\n"
+                "# Keep this layout unchanged.\nname = \"{name}\"\nhydragen = '=0.0.1'\ndependencies = [\"rules@1.0.0\"]\n"
             )
         }
         "layer.json" => {
             format!(
-                "{{ \"name\": \"{name}\", \"hydragen\": \"=0.1.0\", \"dependencies\": [\"rules@1.0.0\"] }}\n"
+                "{{ \"name\": \"{name}\", \"hydragen\": \"=0.0.1\", \"dependencies\": [\"rules@1.0.0\"] }}\n"
             )
         }
         "layer.jsonc" => format!(
-            "// Keep this layout unchanged.\n{{ \"name\": \"{name}\", \"hydragen\": \"=0.1.0\", \"dependencies\": [\"rules@1.0.0\"] }}\n"
+            "// Keep this layout unchanged.\n{{ \"name\": \"{name}\", \"hydragen\": \"=0.0.1\", \"dependencies\": [\"rules@1.0.0\"] }}\n"
         ),
         _ => unreachable!(),
     };

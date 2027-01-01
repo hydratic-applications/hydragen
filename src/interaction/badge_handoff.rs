@@ -889,5 +889,5 @@ fn test_fault(action: TerminalAction) -> io::Result<()> {
 #[path = "badge_handoff_terminal.rs"]
 mod terminal_tests;
 #[cfg(test)]
-#[path = "badge_handoff_tests.rs"]
+#[path = "badge_handoff_checks.rs"]
 mod tests;

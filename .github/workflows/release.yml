@@ -1,0 +1,222 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact version already committed in Cargo metadata and the badge recipe
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+# Serialize every version and retry in this repository, not just one branch.
+concurrency:
+  group: hydragen-release
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+  SOURCE_SHA: ${{ github.sha }}
+  REPOSITORY: ${{ github.repository }}
+  RELEASE_RUN_ID: ${{ github.run_id }}
+  RELEASE_ATTEMPT: ${{ github.run_attempt }}
+
+jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      artifact: ${{ steps.artifact.outputs.name }}
+    steps:
+      - name: Check out the dispatch commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Check release prerequisites before building
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/release.py prepare --version "$VERSION" --sha "$SOURCE_SHA" \
+            --repository "$REPOSITORY" --run-id "$RELEASE_RUN_ID" --attempt "$RELEASE_ATTEMPT"
+
+      - name: Install the packaging toolchain
+        run: rustup toolchain install 1.89.0 --profile minimal
+
+      - name: Package the clean source without publication credentials
+        env:
+          CARGO_REGISTRY_DEFAULT: crates-io
+        run: cargo +1.89.0 package --locked
+
+      - name: Install the archive in isolation and check all four badge outcomes
+        run: |
+          archive="$GITHUB_WORKSPACE/target/package/hydragen-$VERSION.crate"
+          cargo_bin="$(rustup which --toolchain 1.89.0 cargo)"
+          rustc_bin="$(rustup which --toolchain 1.89.0 rustc)"
+          rustdoc_bin="$(rustup which --toolchain 1.89.0 rustdoc)"
+          isolated="$(mktemp -d "$RUNNER_TEMP/release-archive.XXXXXX")"
+          mkdir -p "$isolated/home" "$isolated/cargo" "$isolated/source" "$isolated/work"
+          tar -xzf "$archive" -C "$isolated/source"
+          cd "$isolated/work"
+          env -i PATH=/usr/bin:/bin HOME="$isolated/home" CARGO_HOME="$isolated/cargo" \
+            RUSTC="$rustc_bin" RUSTDOC="$rustdoc_bin" \
+            "$cargo_bin" install --path "$isolated/source/hydragen-$VERSION" \
+            --locked --bin hydragen --root "$isolated/install" --target-dir "$isolated/target"
+          python3 "$GITHUB_WORKSPACE/scripts/check_distribution.py" \
+            "$archive" "$isolated/install/bin/hydragen"
+
+      - name: Record the approval evidence and summary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/release"
+          cp "target/package/hydragen-$VERSION.crate" "$RUNNER_TEMP/release/hydragen-$VERSION.crate"
+          python3 scripts/release.py prepare --version "$VERSION" --sha "$SOURCE_SHA" \
+            --repository "$REPOSITORY" --run-id "$RELEASE_RUN_ID" --attempt "$RELEASE_ATTEMPT" \
+            --archive "$RUNNER_TEMP/release/hydragen-$VERSION.crate" --evidence "$RUNNER_TEMP/release/evidence.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Choose this preparation attempt's artifact
+        id: artifact
+        run: printf 'name=release-%s-%s\n' "$RELEASE_RUN_ID" "$RELEASE_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      - name: Save the exact archive and approval evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Check out the same source commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download this preparation attempt only
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.prepare.outputs.artifact }}
+          path: ${{ runner.temp }}/approved
+
+      - name: Recheck approval evidence and environment protection
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/release.py verify --version "$VERSION" --sha "$SOURCE_SHA" \
+            --repository "$REPOSITORY" --run-id "$RELEASE_RUN_ID" --attempt "$RELEASE_ATTEMPT" \
+            --archive "$RUNNER_TEMP/approved/hydragen-$VERSION.crate" --evidence "$RUNNER_TEMP/approved/evidence.json"
+
+      - name: Install the same packaging toolchain
+        run: rustup toolchain install 1.89.0 --profile minimal
+
+      - name: Regenerate and verify the package before upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CARGO_REGISTRY_DEFAULT: crates-io
+        run: |
+          cargo +1.89.0 package --locked
+          python3 scripts/release.py verify --version "$VERSION" --sha "$SOURCE_SHA" \
+            --repository "$REPOSITORY" --run-id "$RELEASE_RUN_ID" --attempt "$RELEASE_ATTEMPT" \
+            --archive "target/package/hydragen-$VERSION.crate" --evidence "$RUNNER_TEMP/approved/evidence.json"
+
+      - name: Establish whether the exact registry version is absent or matching
+        id: registry
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          state="$(python3 scripts/release.py registry --version "$VERSION" --sha "$SOURCE_SHA" \
+            --repository "$REPOSITORY" --run-id "$RELEASE_RUN_ID" --attempt "$RELEASE_ATTEMPT" \
+            --archive "$RUNNER_TEMP/approved/hydragen-$VERSION.crate" --evidence "$RUNNER_TEMP/approved/evidence.json")"
+          case "$state" in
+            absent|matching) printf 'state=%s\n' "$state" >> "$GITHUB_OUTPUT" ;;
+            *) printf '%s\n' 'Registry state was not definite; publication refused.' >&2; exit 1 ;;
+          esac
+
+      # package already performed verification without credentials. --no-verify
+      # prevents Cargo's publish verification build from inheriting the token.
+      - name: Upload once only when the version is definitely absent
+        id: upload
+        if: steps.registry.outputs.state == 'absent'
+        continue-on-error: true
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          test -n "$CARGO_REGISTRY_TOKEN"
+          cargo +1.89.0 publish --locked --registry crates-io --no-verify
+
+      - name: Confirm the downloaded registry bytes, including uncertain upload results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPLOAD_OUTCOME: ${{ steps.upload.outcome }}
+        run: |
+          if ! python3 scripts/release.py confirm-published --version "$VERSION" --sha "$SOURCE_SHA" \
+            --repository "$REPOSITORY" --run-id "$RELEASE_RUN_ID" --attempt "$RELEASE_ATTEMPT" \
+            --archive "$RUNNER_TEMP/approved/hydragen-$VERSION.crate" --evidence "$RUNNER_TEMP/approved/evidence.json"; then
+            printf 'Registry confirmation failed (upload step: %s). Upload may already have succeeded; do not blindly republish.\n' "$UPLOAD_OUTCOME" >&2
+            exit 1
+          fi
+
+      - name: Install the exact registry version in isolation and check the badge checker
+        run: |
+          cargo_bin="$(rustup which --toolchain 1.89.0 cargo)"
+          rustc_bin="$(rustup which --toolchain 1.89.0 rustc)"
+          rustdoc_bin="$(rustup which --toolchain 1.89.0 rustdoc)"
+          isolated="$(mktemp -d "$RUNNER_TEMP/release-registry.XXXXXX")"
+          mkdir -p "$isolated/home" "$isolated/cargo" "$isolated/work"
+          cd "$isolated/work"
+          env -i PATH=/usr/bin:/bin HOME="$isolated/home" CARGO_HOME="$isolated/cargo" \
+            RUSTC="$rustc_bin" RUSTDOC="$rustdoc_bin" \
+            "$cargo_bin" install hydragen --version "=$VERSION" --registry crates-io \
+            --locked --bin hydragen --root "$isolated/install" --target-dir "$isolated/target"
+          python3 "$GITHUB_WORKSPACE/scripts/check_distribution.py" \
+            "$RUNNER_TEMP/approved/hydragen-$VERSION.crate" "$isolated/install/bin/hydragen"
+
+  tag:
+    needs: [prepare, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Check out only the approved helper source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download the same approval evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.prepare.outputs.artifact }}
+          path: ${{ runner.temp }}/approved
+
+      - name: Create the lightweight version tag without moving an existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/release.py tag --version "$VERSION" --sha "$SOURCE_SHA" \
+            --repository "$REPOSITORY" --run-id "$RELEASE_RUN_ID" --attempt "$RELEASE_ATTEMPT" \
+            --evidence "$RUNNER_TEMP/approved/evidence.json"

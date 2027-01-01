@@ -327,14 +327,14 @@ impl Case {
                 "toml-answer-representation" => {
                     fs::write(
                         case.app.join("layer.toml"),
-                        "name = 'app'\nhydragen = \"=0.1.0\"\n",
+                        "name = 'app'\nhydragen = \"=0.0.1\"\n",
                     )
                     .unwrap();
                     let rules = case.root.path().join("rules");
                     fs::create_dir(&rules).unwrap();
                     fs::write(
                         rules.join("layer.json"),
-                        r#"{"name":"rules","hydragen":"=0.1.0","questions":{"q":true}}"#,
+                        r#"{"name":"rules","hydragen":"=0.0.1","questions":{"q":true}}"#,
                     )
                     .unwrap();
                     case.arguments =
@@ -363,7 +363,7 @@ impl Case {
                 #[cfg(unix)]
                 "init-open-permission" | "replacement-create-permission" => {
                     if label == "replacement-create-permission" {
-                        case.add_fixture("name: app\nhydragen: =0.1.0\n");
+                        case.add_fixture("name: app\nhydragen: =0.0.1\n");
                         case.summary = format!(
                             "Could not create a sibling staging file at '{}'.",
                             case.layer_path(&case.app)
@@ -450,9 +450,9 @@ impl Case {
                     } else {
                         let noop = label == "add-noop-completion";
                         case.add_fixture(if noop {
-                            "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../rules\n"
+                            "name: app\nhydragen: =0.0.1\ndependencies:\n  - ../rules\n"
                         } else {
-                            "name: app\nhydragen: =0.1.0\n"
+                            "name: app\nhydragen: =0.0.1\n"
                         });
                         case.state = if noop { State::Noop } else { State::Updated };
                         case.summary = if noop {
@@ -484,7 +484,7 @@ impl Case {
         fs::create_dir(self.root.path().join("rules")).unwrap();
         fs::write(
             self.root.path().join("rules/layer.yaml"),
-            "name: rules\nhydragen: =0.1.0\n",
+            "name: rules\nhydragen: =0.0.1\n",
         )
         .unwrap();
         self.arguments = strings(&["add", "../rules"]);

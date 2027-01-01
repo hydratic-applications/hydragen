@@ -489,13 +489,13 @@ mod tests {
         std::fs::create_dir(root.path().join("source")).unwrap();
         std::fs::write(
             root.path().join("source/layer.json"),
-            r#"{"name":"rules","hydragen":"=0.1.0"}"#,
+            r#"{"name":"rules","hydragen":"=0.0.1"}"#,
         )
         .unwrap();
         for batch in [false, true] {
             std::fs::write(
                 root.path().join("layer.json"),
-                r#"{"name":"app","hydragen":"=0.1.0","dependencies":["./source","pub@1.2.3"]}"#,
+                r#"{"name":"app","hydragen":"=0.0.1","dependencies":["./source","pub@1.2.3"]}"#,
             )
             .unwrap();
             let requests = if batch {
@@ -547,7 +547,7 @@ mod tests {
             std::fs::write(
                 &path,
                 serde_json::json!({
-                    "name": name, "hydragen": "=0.1.0", "dependencies": ["./absent"]
+                    "name": name, "hydragen": concat!("=", env!("CARGO_PKG_VERSION")), "dependencies": ["./absent"]
                 })
                 .to_string(),
             )
@@ -682,7 +682,7 @@ mod tests {
         std::fs::create_dir(&app).unwrap();
         std::fs::write(
             app.join("layer.json"),
-            serde_json::json!({"name": "@example/app", "hydragen":"=0.1.0", "dependencies": existing}).to_string(),
+            serde_json::json!({"name": "@example/app", "hydragen":concat!("=", env!("CARGO_PKG_VERSION")), "dependencies": existing}).to_string(),
         )
         .unwrap();
         for directory in ["rules", "tooling", "other"] {
@@ -690,7 +690,7 @@ mod tests {
             std::fs::create_dir(&path).unwrap();
             std::fs::write(
                 path.join("layer.yaml"),
-                format!("name: '@example/{directory}'\nhydragen: '=0.1.0'\n"),
+                format!("name: '@example/{directory}'\nhydragen: '=0.0.1'\n"),
             )
             .unwrap();
         }
@@ -906,15 +906,15 @@ mod tests {
             std::fs::create_dir(&rules).unwrap();
             std::fs::write(
                 rules.join("layer.json"),
-                r#"{"name":"rules","hydragen":"=0.1.0","questions":{"q":true}}"#,
+                r#"{"name":"rules","hydragen":"=0.0.1","questions":{"q":true}}"#,
             )
             .unwrap();
             std::fs::write(
                 app.join("layer.json"),
                 if repeat {
-                    r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../rules"]}"#
+                    r#"{"name":"app","hydragen":"=0.0.1","dependencies":["../rules"]}"#
                 } else {
-                    r#"{"name":"app","hydragen":"=0.1.0"}"#
+                    r#"{"name":"app","hydragen":"=0.0.1"}"#
                 },
             )
             .unwrap();
@@ -979,7 +979,7 @@ mod tests {
         std::fs::create_dir(&app).unwrap();
         std::fs::write(
             app.join("layer.json"),
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../rules"]}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["../rules"]}"#,
         )
         .unwrap();
         for name in ["rules", "tooling"] {
@@ -988,7 +988,7 @@ mod tests {
             std::fs::write(
                 source.join("layer.json"),
                 serde_json::json!({
-                    "name": name, "hydragen": "=0.1.0", "questions": {"q": true}
+                    "name": name, "hydragen": concat!("=", env!("CARGO_PKG_VERSION")), "questions": {"q": true}
                 })
                 .to_string(),
             )
@@ -1049,7 +1049,7 @@ mod tests {
                 let tooling = name("tooling");
                 std::fs::create_dir(&app).unwrap();
                 let mut document = serde_json::json!({
-                    "name": destination, "hydragen":"=0.1.0",
+                    "name": destination, "hydragen":concat!("=", env!("CARGO_PKG_VERSION")),
                     "dependencies":["../rules","../tooling"]
                 });
                 if subset {
@@ -1064,7 +1064,7 @@ mod tests {
                     std::fs::write(
                         source.join("layer.json"),
                         serde_json::json!({
-                            "name": name(directory), "hydragen":"=0.1.0",
+                            "name": name(directory), "hydragen":concat!("=", env!("CARGO_PKG_VERSION")),
                             "questions": {"q": true, "r": true}
                         })
                         .to_string(),
@@ -1148,7 +1148,7 @@ mod tests {
         std::fs::create_dir(&app).unwrap();
         std::fs::write(
             app.join("layer.json"),
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../tooling","../rules","../ui"]}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["../tooling","../rules","../ui"]}"#,
         ).unwrap();
         for name in ["tooling", "rules", "ui"] {
             let source = root.path().join(name);
@@ -1156,7 +1156,7 @@ mod tests {
             std::fs::write(
                 source.join("layer.json"),
                 serde_json::json!({
-                    "name":name, "hydragen":"=0.1.0", "questions":{"q":true}
+                    "name":name, "hydragen":concat!("=", env!("CARGO_PKG_VERSION")), "questions":{"q":true}
                 })
                 .to_string(),
             )
@@ -1209,20 +1209,20 @@ mod tests {
         std::fs::create_dir(&app).unwrap();
         std::fs::write(
             app.join("layer.json"),
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../rules/./","../empty","../tools"],"answers":{"../rules/./":{"saved":false}}}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["../rules/./","../empty","../tools"],"answers":{"../rules/./":{"saved":false}}}"#,
         ).unwrap();
         for (directory, document) in [
             (
                 "rules",
-                serde_json::json!({"name":"design-system","hydragen":"=0.1.0","questions":{"saved":true,"a":true,"b":true}}),
+                serde_json::json!({"name":"design-system","hydragen":concat!("=", env!("CARGO_PKG_VERSION")),"questions":{"saved":true,"a":true,"b":true}}),
             ),
             (
                 "empty",
-                serde_json::json!({"name":"empty","hydragen":"=0.1.0"}),
+                serde_json::json!({"name":"empty","hydragen":concat!("=", env!("CARGO_PKG_VERSION"))}),
             ),
             (
                 "tools",
-                serde_json::json!({"name":"tooling","hydragen":"=0.1.0","questions":{"q":true}}),
+                serde_json::json!({"name":"tooling","hydragen":concat!("=", env!("CARGO_PKG_VERSION")),"questions":{"q":true}}),
             ),
         ] {
             let source = root.path().join(directory);

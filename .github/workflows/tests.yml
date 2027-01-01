@@ -38,6 +38,9 @@ jobs:
       - name: Run tests
         run: cargo test --locked
 
+      - name: Run release policy and workflow contract tests
+        run: python3 -m unittest discover -s tests/release -p 'test_*.py' -v
+
       - name: Install isolated policy-test dependency
         run: |
           python3 -m venv "$RUNNER_TEMP/coverage-venv"

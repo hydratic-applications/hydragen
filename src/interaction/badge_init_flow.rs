@@ -771,5 +771,5 @@ pub(crate) fn prepare_command_fixture<'inv>(
 }
 
 #[cfg(test)]
-#[path = "badge_init_flow_tests.rs"]
+#[path = "badge_init_flow_checks.rs"]
 mod tests;

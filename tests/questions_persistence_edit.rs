@@ -13,23 +13,23 @@ fn combined_candidates_keep_request_order_and_all_values_while_canonicalizing_fi
     for (format, source) in [
         (
             F::Json,
-            r#"{"hydragen":"=0.1.0","name":"app","dependencies":["../old","../z"],"answers":{"../z":{"saved":false}},"questions":{"own":{"prompt":"Keep?","choices":[false,true]}},"custom":"keep"}"#,
+            r#"{"hydragen":"=0.0.1","name":"app","dependencies":["../old","../z"],"answers":{"../z":{"saved":false}},"questions":{"own":{"prompt":"Keep?","choices":[false,true]}},"custom":"keep"}"#,
         ),
         (
             F::Jsonc,
-            "{\n\"hydragen\":\"=0.1.0\",\"name\":\"app\",\"dependencies\":[\"../old\" /* old */,\"../z\"],\n\"answers\":{\"../z\":{\"saved\":false /* saved */}},\n\"questions\":{\"own\":{\"prompt\":\"Keep?\",\"choices\":[false,true]}},\"custom\":\"keep\"\n}\n",
+            "{\n\"hydragen\":\"=0.0.1\",\"name\":\"app\",\"dependencies\":[\"../old\" /* old */,\"../z\"],\n\"answers\":{\"../z\":{\"saved\":false /* saved */}},\n\"questions\":{\"own\":{\"prompt\":\"Keep?\",\"choices\":[false,true]}},\"custom\":\"keep\"\n}\n",
         ),
         (
             F::Yaml,
-            "name: app\nhydragen: =0.1.0\ndependencies:\n  - '../old' # old\n  - '../z'\nanswers:\n  '../z':\n    saved: false # saved\nquestions: {own: {prompt: 'Keep?', choices: [false, true]}}\ncustom: keep\n",
+            "name: app\nhydragen: =0.0.1\ndependencies:\n  - '../old' # old\n  - '../z'\nanswers:\n  '../z':\n    saved: false # saved\nquestions: {own: {prompt: 'Keep?', choices: [false, true]}}\ncustom: keep\n",
         ),
         (
             F::Yml,
-            "name: app\nhydragen: =0.1.0\ndependencies: ['../old', '../z'] # old\nanswers: {'../z': {saved: false}}\nquestions: {own: {prompt: 'Keep?', choices: [false, true]}}\ncustom: keep\n",
+            "name: app\nhydragen: =0.0.1\ndependencies: ['../old', '../z'] # old\nanswers: {'../z': {saved: false}}\nquestions: {own: {prompt: 'Keep?', choices: [false, true]}}\ncustom: keep\n",
         ),
         (
             F::Toml,
-            "name='app'\nhydragen = '=0.1.0'\ndependencies=['../old','../z'] # old\nquestions.own = { prompt = 'Keep?', choices = [false, true] }\ncustom='keep'\n[answers.'../z']\nsaved=false # saved\n",
+            "name='app'\nhydragen = '=0.0.1'\ndependencies=['../old','../z'] # old\nquestions.own = { prompt = 'Keep?', choices = [false, true] }\ncustom='keep'\n[answers.'../z']\nsaved=false # saved\n",
         ),
     ] {
         let root = tempfile::tempdir().unwrap();
@@ -38,14 +38,14 @@ fn combined_candidates_keep_request_order_and_all_values_while_canonicalizing_fi
         let path = app.join(format.filename());
         fs::write(&path, source).unwrap();
         for (directory, document) in [
-            ("old", json!({"hydragen":"=0.1.0", "name":"old"})),
+            ("old", json!({"hydragen":"=0.0.1", "name":"old"})),
             (
                 "z",
-                json!({"hydragen":"=0.1.0", "name":"@team/zulu","questions":{"zeta":{"optional":true},"alpha":true}}),
+                json!({"hydragen":"=0.0.1", "name":"@team/zulu","questions":{"zeta":{"optional":true},"alpha":true}}),
             ),
             (
                 "a",
-                json!({"hydragen":"=0.1.0", "name":"@team/alpha","questions":{"zeta":true,"alpha":true}}),
+                json!({"hydragen":"=0.0.1", "name":"@team/alpha","questions":{"zeta":true,"alpha":true}}),
             ),
         ] {
             let directory = root.path().join(directory);
@@ -80,7 +80,7 @@ fn combined_candidates_keep_request_order_and_all_values_while_canonicalizing_fi
         )
         .unwrap();
         let expected = json!({
-            "hydragen":"=0.1.0", "name":"app", "dependencies":["../old","../z","../a"],
+            "hydragen":"=0.0.1", "name":"app", "dependencies":["../old","../z","../a"],
             "answers":{
                 "../z":{"saved":false,"alpha":0,"zeta":""},
                 "../a":{"alpha":true,"zeta":[1,"x"]}

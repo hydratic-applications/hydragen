@@ -16,7 +16,7 @@ In the source layer's `layer.yaml`:
 
 ```yaml
 name: shared-buttons
-hydragen: =0.1.0
+hydragen: =0.0.1
 questions:
   button_variant:
     prompt: Which button variant should this project use?
@@ -38,7 +38,7 @@ After `hydragen add ../shared-buttons`, the consumer might have:
 
 ```yaml
 name: my-project
-hydragen: =0.1.0
+hydragen: =0.0.1
 dependencies:
   - ../shared-buttons
 answers:
@@ -77,7 +77,7 @@ In contrast, `const` requires the answer to equal its value; it does not supply
 that value either.
 
 YAML/YML, JSON, JSONC, and TOML layer manifests use the same decoded content
-rules. These examples use this checkout's development declaration, `=0.1.0`;
+rules. These examples use this checkout's development declaration, `=0.0.1`;
 every source and consumer needs its own
 [compatibility declaration](layer-compatibility.md). Init generates compatibility,
 not question or answer placeholders.

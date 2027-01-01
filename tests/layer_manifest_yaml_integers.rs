@@ -9,6 +9,7 @@ use hydragen::{
 use serde_json::{Value, json};
 
 const YAML_FORMATS: [Format; 2] = [Format::Yaml, Format::Yml];
+const CURRENT_SUPPORT: &str = concat!("=", env!("CARGO_PKG_VERSION"));
 
 // Exact normal/overflow pairs from the runtime characterization. Keep these
 // independent of the range-check implementation and the maintained schema.
@@ -65,50 +66,50 @@ fn positions(scalar: &str) -> [(&'static str, bool, String); 9] {
         (
             "/name",
             false,
-            format!("hydragen: '=0.1.0'\nname: {scalar}"),
+            format!("hydragen: '{CURRENT_SUPPORT}'\nname: {scalar}"),
         ),
         (
             "/author",
             false,
-            format!("hydragen: '=0.1.0'\nname: root\nauthor: {scalar}"),
+            format!("hydragen: '{CURRENT_SUPPORT}'\nname: root\nauthor: {scalar}"),
         ),
         (
             "/description",
             false,
-            format!("hydragen: '=0.1.0'\nname: root\ndescription: {scalar}"),
+            format!("hydragen: '{CURRENT_SUPPORT}'\nname: root\ndescription: {scalar}"),
         ),
         (
             "/extra",
             false,
-            format!("hydragen: '=0.1.0'\nname: root\nextra: {scalar}"),
+            format!("hydragen: '{CURRENT_SUPPORT}'\nname: root\nextra: {scalar}"),
         ),
         (
             "/extra/nested",
             false,
-            format!("hydragen: '=0.1.0'\nname: root\nextra: {{nested: {scalar}}}"),
+            format!("hydragen: '{CURRENT_SUPPORT}'\nname: root\nextra: {{nested: {scalar}}}"),
         ),
         (
             "/extra/nested/0",
             false,
-            format!("hydragen: '=0.1.0'\nname: root\nextra: {{nested: [{scalar}]}}"),
+            format!("hydragen: '{CURRENT_SUPPORT}'\nname: root\nextra: {{nested: [{scalar}]}}"),
         ),
         // Explicit-key notation avoids YAML's 1,024-character simple-key limit,
         // so the large-number cases exercise numeric classification, not syntax.
         (
             "",
             true,
-            format!("hydragen: '=0.1.0'\nname: root\n? {scalar}\n: value"),
+            format!("hydragen: '{CURRENT_SUPPORT}'\nname: root\n? {scalar}\n: value"),
         ),
         (
             "/extra",
             true,
-            format!("hydragen: '=0.1.0'\nname: root\nextra:\n  ? {scalar}\n  : value"),
+            format!("hydragen: '{CURRENT_SUPPORT}'\nname: root\nextra:\n  ? {scalar}\n  : value"),
         ),
         (
             "/extra/nested/0",
             true,
             format!(
-                "hydragen: '=0.1.0'\nname: root\nextra:\n  nested:\n  - ? {scalar}\n    : value"
+                "hydragen: '{CURRENT_SUPPORT}'\nname: root\nextra:\n  nested:\n  - ? {scalar}\n    : value"
             ),
         ),
     ]
@@ -363,11 +364,11 @@ fn yaml_integer_looking_writer_strings_round_trip_in_optional_metadata_fields() 
                 assert_eq!(
                     output,
                     format!(
-                        "name: root\nauthor: \"{value}\"\ndescription: \"{value}\"\nhydragen: =0.1.0\n"
+                        "name: root\nauthor: \"{value}\"\ndescription: \"{value}\"\nhydragen: {CURRENT_SUPPORT}\n"
                     )
                 );
                 let mut expected = serde_json::to_value(&metadata).unwrap();
-                expected["hydragen"] = json!("=0.1.0");
+                expected["hydragen"] = json!(CURRENT_SUPPORT);
                 assert_eq!(read(format, &output).unwrap(), expected);
                 assert_eq!(serde_saphyr::from_str::<Value>(&output).unwrap(), expected);
             }
@@ -387,7 +388,7 @@ fn yaml_integer_guard_accepts_arbitrarily_padded_in_range_values() {
         ] {
             let document = read(
                 format,
-                &format!("hydragen: '=0.1.0'\nname: x\nextra: &n {scalar}\ncopy: [*n]"),
+                &format!("hydragen: '{CURRENT_SUPPORT}'\nname: x\nextra: &n {scalar}\ncopy: [*n]"),
             )
             .unwrap();
             assert_eq!(document["extra"], 1);
@@ -396,7 +397,7 @@ fn yaml_integer_guard_accepts_arbitrarily_padded_in_range_values() {
         let scalar = format!("-0B{}1", "0_".repeat(2048));
         let document = read(
             format,
-            &format!("hydragen: '=0.1.0'\nname: x\nextra: &n {scalar}\ncopy: [*n]"),
+            &format!("hydragen: '{CURRENT_SUPPORT}'\nname: x\nextra: &n {scalar}\ncopy: [*n]"),
         )
         .unwrap();
         assert_eq!(document["extra"], -1);
@@ -443,7 +444,7 @@ fn yaml_integer_guard_preserves_ordinary_numeric_looking_strings() {
         }
         // Scalar content inside comments and block strings is not tokenized or
         // reinterpreted by the integer guard.
-        let text = "# 0x10000000000000000\nhydragen: '=0.1.0'\nname: |-\n  0x10000000000000000\nextra: >-\n  0o2000000000000000000000\n";
+        let text = "# 0x10000000000000000\nhydragen: '=0.0.1'\nname: |-\n  0x10000000000000000\nextra: >-\n  0o2000000000000000000000\n";
         let document = read(format, text).unwrap();
         assert_eq!(document["name"], "0x10000000000000000");
         assert_eq!(document["extra"], "0o2000000000000000000000");
@@ -485,7 +486,7 @@ fn yaml_integer_explicit_numeric_tags_apply_even_to_quoted_scalars() {
         for scalar in ["18446744073709551616", "'18446744073709551616'"] {
             let document = read(
                 format,
-                &format!("hydragen: '=0.1.0'\nname: x\nextra: !!float {scalar}"),
+                &format!("hydragen: '{CURRENT_SUPPORT}'\nname: x\nextra: !!float {scalar}"),
             )
             .unwrap();
             assert_eq!(
@@ -507,7 +508,9 @@ fn yaml_integer_guard_uses_resolved_tag_uris_not_handle_spelling() {
         ] {
             let document = read(
                 format,
-                &format!("{prefix}hydragen: '=0.1.0'\nname: root\nauthor: !s!tr {scalar}"),
+                &format!(
+                    "{prefix}hydragen: '{CURRENT_SUPPORT}'\nname: root\nauthor: !s!tr {scalar}"
+                ),
             )
             .unwrap();
             assert_eq!(document["author"], scalar);
@@ -521,13 +524,13 @@ fn yaml_integer_guard_uses_resolved_tag_uris_not_handle_spelling() {
         }
         let document = read(
             format,
-            &format!("{prefix}hydragen: '=0.1.0'\nname: root\nauthor: !s!tr 0x10000000000000000"),
+            &format!("{prefix}hydragen: '{CURRENT_SUPPORT}'\nname: root\nauthor: !s!tr 0x10000000000000000"),
         )
         .unwrap();
         assert_eq!(document["author"], "0x10000000000000000");
         let document = read(
             format,
-            &format!("{prefix}hydragen: '=0.1.0'\nname: x\nextra: !i!nt '42'"),
+            &format!("{prefix}hydragen: '{CURRENT_SUPPORT}'\nname: x\nextra: !i!nt '42'"),
         )
         .unwrap();
         assert_eq!(document["extra"], 42);
@@ -558,14 +561,14 @@ fn yaml_integer_aliases_retain_the_original_anchor_type_and_bounds() {
                 ));
             }
             for spelling in [format!("'{scalar}'"), format!("!!str {scalar}")] {
-                let document = read(format, &format!("hydragen: '=0.1.0'\nname: root\nextra: &text {spelling}\nauthor: *text\ndescription: *text\nother: [*text]")).unwrap();
+                let document = read(format, &format!("hydragen: '{CURRENT_SUPPORT}'\nname: root\nextra: &text {spelling}\nauthor: *text\ndescription: *text\nother: [*text]")).unwrap();
                 for field in ["author", "description"] {
                     assert_eq!(document[field], scalar);
                 }
                 assert_eq!(document["other"][0], scalar);
                 let document = read(
                     format,
-                    &format!("hydragen: '=0.1.0'\nname: x\ntext: &text {spelling}\nextra:\n  ? *text\n  : value"),
+                    &format!("hydragen: '{CURRENT_SUPPORT}'\nname: x\ntext: &text {spelling}\nextra:\n  ? *text\n  : value"),
                 )
                 .unwrap();
                 assert_eq!(document["extra"][scalar], "value");
@@ -573,7 +576,7 @@ fn yaml_integer_aliases_retain_the_original_anchor_type_and_bounds() {
         }
         let document = read(
             format,
-            "hydragen: '=0.1.0'\nname: x\nnumber: &n 18446744073709551615\nextra: [*n]",
+            "hydragen: '=0.0.1'\nname: x\nnumber: &n 18446744073709551615\nextra: [*n]",
         )
         .unwrap();
         assert_eq!(document["extra"][0], json!(u64::MAX));
@@ -592,6 +595,6 @@ fn yaml_integer_aliases_retain_the_original_anchor_type_and_bounds() {
             read(format, &excessive_aliases),
             Err(LayerManifestError::Decode { .. })
         ));
-        assert!(read(format, "hydragen: '=0.1.0'\nname: x\na: &a [0]\nb: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]\nc: [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]\nd: [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]").is_ok());
+        assert!(read(format, "hydragen: '=0.0.1'\nname: x\na: &a [0]\nb: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]\nc: [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]\nd: [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]").is_ok());
     }
 }

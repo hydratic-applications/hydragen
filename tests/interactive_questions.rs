@@ -23,7 +23,7 @@ impl Fixture {
         fs::create_dir(&app).unwrap();
         fs::write(
             app.join("layer.json"),
-            r#"{"name":"app","hydragen":"=0.1.0"}"#,
+            r#"{"name":"app","hydragen":"=0.0.1"}"#,
         )
         .unwrap();
         fs::set_permissions(app.join("layer.json"), fs::Permissions::from_mode(0o640)).unwrap();
@@ -43,13 +43,13 @@ impl Fixture {
             fs::create_dir(&transitive).unwrap();
             let path = transitive.join("layer.json");
             let bytes =
-                br#"{"name":"transitive","hydragen":"=0.1.0","questions":{"never_collected":false}}"#
+                br#"{"name":"transitive","hydragen":"=0.0.1","questions":{"never_collected":false}}"#
                     .to_vec();
             fs::write(&path, &bytes).unwrap();
             self.sources.push((path, bytes));
         }
         let bytes = json!({
-            "name": name, "hydragen":"=0.1.0", "questions": questions,
+            "name": name, "hydragen":"=0.0.1", "questions": questions,
             // Graph checks may load this layer; answer collection must ignore it.
             "dependencies": ["../not-a-transitive-questionnaire"]
         })
@@ -118,7 +118,7 @@ fn retained_dependency_identity_is_shared_by_intro_question_error_and_saved_resu
                 fs::create_dir(&source).unwrap();
                 let source_path = source.join("layer.json");
                 let source_bytes = json!({
-                    "hydragen":"=0.1.0", "name":"design-system",
+                    "hydragen":"=0.0.1", "name":"design-system",
                     "questions":{"mode":{"title":"Choose mode","type":"string","minLength":2}}
                 })
                 .to_string()
@@ -130,7 +130,7 @@ fn retained_dependency_identity_is_shared_by_intro_question_error_and_saved_resu
                 if existing {
                     fs::write(
                         fixture.path(),
-                        json!({"hydragen":"=0.1.0", "name":"app","dependencies":[retained]})
+                        json!({"hydragen":"=0.0.1", "name":"app","dependencies":[retained]})
                             .to_string(),
                     )
                     .unwrap();
@@ -414,7 +414,7 @@ fn eligible_terminal_answer_files_never_open_sessions_for_complete_or_rejected_i
         }),
     );
     let original =
-        br#"{"hydragen":"=0.1.0","name":"app","dependencies":["../rules"],"answers":{"../rules":{"saved":false}}}"#;
+        br#"{"hydragen":"=0.0.1","name":"app","dependencies":["../rules"],"answers":{"../rules":{"saved":false}}}"#;
     let input = fixture.root.path().join("answers.json");
     for (label, contents, succeeds, cause) in [
         (
@@ -542,7 +542,7 @@ fn legacy_and_old_plus_new_keys_refuse_before_guided_opening_or_questions() {
                 "rules",
                 json!({"q":{"title":"Do not ask","type":"boolean"}}),
             );
-            let mut document = json!({"hydragen":"=0.1.0", "name":"app","dependencies":["../rules"],
+            let mut document = json!({"hydragen":"=0.0.1", "name":"app","dependencies":["../rules"],
                 "answers":{"rules":{"q":false}}});
             if both {
                 document["answers"]["../rules"] = json!({"q":true});
@@ -585,7 +585,7 @@ fn prompted_alias_readd_displays_and_persists_the_retained_reference_with_separa
             json!({"q/~":{"title":"Choose mode","type":"boolean"}}),
         );
         let retained = "../rules/./";
-        let document = json!({"hydragen":"=0.1.0", "name":"app","dependencies":[retained]});
+        let document = json!({"hydragen":"=0.0.1", "name":"app","dependencies":[retained]});
         let original = document.to_string().into_bytes();
         fs::write(fixture.path(), &original).unwrap();
         let before = fs::metadata(fixture.path()).unwrap();
@@ -1079,11 +1079,11 @@ fn guided_optional_skips_format_noncanonical_destination_then_repeat_without_wri
         );
         fs::write(
             fixture.path(),
-            "{ \"dependencies\": [\"../rules\"], \"name\": \"app\", \"hydragen\": \"=0.1.0\" }\r\n",
+            "{ \"dependencies\": [\"../rules\"], \"name\": \"app\", \"hydragen\": \"=0.0.1\" }\r\n",
         )
         .unwrap();
         let canonical =
-            b"{\n  \"name\": \"app\",\n  \"hydragen\": \"=0.1.0\",\n  \"dependencies\": [\n    \"../rules\"\n  ]\n}\n";
+            b"{\n  \"name\": \"app\",\n  \"hydragen\": \"=0.0.1\",\n  \"dependencies\": [\n    \"../rules\"\n  ]\n}\n";
         for formatting in [true, false] {
             let original = fs::read(fixture.path()).unwrap();
             let before = fs::metadata(fixture.path()).unwrap();
@@ -1130,7 +1130,7 @@ fn guided_optional_skips_format_noncanonical_destination_then_repeat_without_wri
             assert_eq!(fs::read(fixture.path()).unwrap(), canonical);
             assert_eq!(
                 fixture.stored(),
-                json!({"name":"app","hydragen":"=0.1.0","dependencies":["../rules"]}),
+                json!({"name":"app","hydragen":"=0.0.1","dependencies":["../rules"]}),
                 "Skipping must not persist an answer group or skip marker"
             );
             let after = fs::metadata(fixture.path()).unwrap();
@@ -1403,7 +1403,7 @@ fn inline_grammar_and_vertical_groups_stay_distinct_at_review_widths() {
         for no_color in [false, true] {
             for outcome in ["answers", "groups", "failures"] {
                 let mut fixture = Fixture::new();
-                let mut document = json!({"name":"app", "hydragen":"=0.1.0"});
+                let mut document = json!({"name":"app", "hydragen":"=0.0.1"});
                 for name in ["tooling", "rules", "ui"] {
                     fixture.source(
                         name,
@@ -1531,7 +1531,7 @@ fn guided_add_and_answer_only_completions_end_at_one_concise_outro() {
                 });
                 fixture.source("layer-a", question.clone());
                 let batch = kind == "batch-answer-only";
-                let mut document = json!({"name":"layer-b","hydragen":"=0.1.0"});
+                let mut document = json!({"name":"layer-b","hydragen":"=0.0.1"});
                 let mut args = vec!["add", "../layer-a"];
                 if kind != "added" {
                     document["dependencies"] = json!(["../layer-a"]);

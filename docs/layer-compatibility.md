@@ -8,7 +8,7 @@ For this development version, a minimal `layer.yaml` is:
 
 ```yaml
 name: shared-agent-rules
-hydragen: =0.1.0
+hydragen: =0.0.1
 ```
 
 The declaration is about **Hydragen**, not the layer's own release version, its
@@ -63,7 +63,7 @@ Guided, flag-only, and library init all derive `hydragen` from the executable's
 build-supplied package version:
 
 - A 0.x build or **any prerelease** writes `=VERSION`, retaining its complete
-  version text. This checkout at 0.1.0 writes `=0.1.0`.
+  version text. This checkout at 0.0.1 writes `=0.0.1`.
 - A final release with major version at least 1 writes an inclusive minimum of
   that release and an exclusive next-major bound, without build metadata.
   **Hypothetically**, 1.4.2 or 1.4.2+build.7 writes `>=1.4.2 <2.0.0`.
@@ -81,7 +81,7 @@ value assignments before child tables, so an object author can appear after
 ```toml
 name = "shared-agent-rules"
 description = "Coding-agent instructions shared across our projects."
-hydragen = "=0.1.0"
+hydragen = "=0.0.1"
 
 [author]
 name = "Example team"

@@ -230,15 +230,24 @@ fn snapshot_rejects_parent_traversal_absolute_escape_root_and_nonregular_target(
     let (_directory, root) = fixture();
     let (_outside_directory, outside) = fixture();
     fs::write(outside.join("README.md"), b"outside").unwrap();
-    for path in [
+    let mut traversal_paths = vec![
         PathBuf::from("../README.md"),
         PathBuf::from("docs/../README.md"),
-    ] {
+        Path::new("docs").join("..").join("README.md"),
+    ];
+    #[cfg(windows)]
+    traversal_paths.extend([
+        PathBuf::from(r"..\README.md"),
+        PathBuf::from(r"docs\..\README.md"),
+    ]);
+    for path in traversal_paths.drain(..) {
         let error = files::read_snapshot(&root, &path, MAX_SOURCE_BYTES).unwrap_err();
-        assert!(matches!(
-            error.failure,
-            Failure::Unsafe(UnsafePath::ParentTraversal)
-        ));
+        assert!(
+            matches!(error.failure, Failure::Unsafe(UnsafePath::ParentTraversal)),
+            "{error:?}"
+        );
+        assert_eq!(error.path, path, "retain the rejected native input");
+        assert!(error.staging_path.is_none());
     }
     for path in [outside.join("README.md"), root.clone()] {
         let error = files::read_snapshot(&root, &path, MAX_SOURCE_BYTES).unwrap_err();
@@ -253,6 +262,37 @@ fn snapshot_rejects_parent_traversal_absolute_escape_root_and_nonregular_target(
         error.failure,
         Failure::Unsafe(UnsafePath::NotRegularFile)
     ));
+}
+
+#[test]
+fn identical_byte_replacement_is_not_the_observed_file_even_for_a_noop_candidate() {
+    for candidate in [b"same".as_slice(), b"updated".as_slice()] {
+        let (_directory, root) = fixture();
+        let path = root.join("README.md");
+        let retained = root.join("retained-original");
+        fs::write(&path, b"same").unwrap();
+        let snapshot = files::read_snapshot(&root, &path, MAX_SOURCE_BYTES).unwrap();
+        fs::rename(&path, &retained).unwrap();
+        fs::write(&path, b"same").unwrap();
+        fs::set_permissions(&path, snapshot.permissions()).unwrap();
+        let before = entries(&root);
+        let error = files::replace_expected(&snapshot, candidate).unwrap_err();
+        assert!(
+            matches!(
+                error.failure,
+                Failure::Stale(StaleReason::IdentityOrMetadata)
+            ),
+            "{error:?}"
+        );
+        assert_eq!(error.write_state, WriteState::NotReplaced);
+        assert!(
+            error.staging_path.is_none(),
+            "identity check must precede staging"
+        );
+        assert_eq!(entries(&root), before);
+        assert_eq!(fs::read(&path).unwrap(), b"same");
+        assert_eq!(fs::read(&retained).unwrap(), b"same");
+    }
 }
 
 #[test]

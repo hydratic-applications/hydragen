@@ -3,6 +3,9 @@
 //! These are byte-oriented I/O policies, not layer manifest acceptance rules.
 //! Paths are checked before reading/staging and again before commit. Unix final
 //! opens use no-follow/nonblocking flags; Windows opens the reparse point itself.
+//! Windows identity observations require a successful handle-based FileIdInfo
+//! query (volume serial number plus the complete 128-bit file ID). Unsupported
+//! queries are errors, never timestamp-based or missing-identity matches.
 //! Path-based ancestor observations cannot eliminate all concurrent rename races.
 //! Rereading expected bytes is not atomic compare-and-swap: a concurrent writer
 //! can still change the destination between the final check and native rename.
@@ -13,13 +16,83 @@
 //! extended attributes, hard-link aliases, or already-open handles.
 
 use std::fmt;
-use std::fs::{self, File, Metadata, OpenOptions, Permissions};
+use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use tempfile::{Builder, TempPath};
 
 use crate::diagnostic_text::display;
+
+#[cfg(not(windows))]
+type Metadata = fs::Metadata;
+
+/// Windows identity and ordinary metadata observed from the same open handle.
+/// Creation times are metadata, not file identity: replacement can preserve them.
+#[cfg(windows)]
+#[derive(Clone, Debug)]
+struct Metadata {
+    native: fs::Metadata,
+    volume: u64,
+    file_id: [u8; 16],
+}
+
+#[cfg(windows)]
+impl std::ops::Deref for Metadata {
+    type Target = fs::Metadata;
+
+    fn deref(&self) -> &Self::Target {
+        &self.native
+    }
+}
+
+#[cfg(windows)]
+fn windows_metadata(
+    native: fs::Metadata,
+    identity: io::Result<windows_sys::Win32::Storage::FileSystem::FILE_ID_INFO>,
+) -> io::Result<Metadata> {
+    let identity = identity?;
+    Ok(Metadata {
+        native,
+        volume: identity.VolumeSerialNumber,
+        file_id: identity.FileId.Identifier,
+    })
+}
+
+fn handle_metadata(file: &File, path: &Path) -> Result<Metadata, Error> {
+    let native = file
+        .metadata()
+        .map_err(|source| io_error(Operation::InspectPath, path, source))?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx,
+        };
+        let mut information = std::mem::MaybeUninit::<FILE_ID_INFO>::uninit();
+        // SAFETY: file owns a live handle throughout the call. The output buffer
+        // has the exact FILE_ID_INFO size and alignment required by FileIdInfo;
+        // it is read only after Windows reports successful initialization.
+        let success = unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle(),
+                FileIdInfo,
+                information.as_mut_ptr().cast(),
+                std::mem::size_of::<FILE_ID_INFO>() as u32,
+            )
+        };
+        let identity = if success == 0 {
+            Err(io::Error::last_os_error())
+        } else {
+            // SAFETY: successful FileIdInfo query initialized this exact structure.
+            Ok(unsafe { information.assume_init() })
+        };
+        windows_metadata(native, identity)
+            .map_err(|source| io_error(Operation::InspectPath, path, source))
+    }
+    #[cfg(not(windows))]
+    Ok(native)
+}
 
 pub const MAX_SOURCE_BYTES: usize = 1024 * 1024;
 pub const MAX_READMES: usize = 32;
@@ -227,7 +300,7 @@ fn io_error(operation: Operation, path: &Path, source: io::Error) -> Error {
     error(operation, path, Failure::Io(source))
 }
 
-fn absolute(path: &Path) -> Result<PathBuf, Error> {
+fn reject_parent_traversal(path: &Path) -> Result<(), Error> {
     if path
         .components()
         .any(|component| component == Component::ParentDir)
@@ -238,11 +311,19 @@ fn absolute(path: &Path) -> Result<PathBuf, Error> {
             Failure::Unsafe(UnsafePath::ParentTraversal),
         ));
     }
+    Ok(())
+}
+
+fn absolute(path: &Path) -> Result<PathBuf, Error> {
+    reject_parent_traversal(path)?;
     std::path::absolute(path).map_err(|source| io_error(Operation::InspectPath, path, source))
 }
 
 fn root_and_path(root: &Path, path: &Path) -> Result<(PathBuf, PathBuf), Error> {
     let root = absolute(root)?;
+    // Joining onto a Windows verbatim root can normalize parent components.
+    // Reject them in the original native input before constructing the target.
+    reject_parent_traversal(path)?;
     let path = absolute(&if path.is_absolute() {
         path.to_owned()
     } else {
@@ -273,8 +354,25 @@ fn is_link(metadata: &Metadata) -> bool {
 }
 
 fn inspect(path: &Path) -> Result<Metadata, Error> {
+    #[cfg(not(windows))]
     let metadata = fs::symlink_metadata(path)
         .map_err(|source| io_error(Operation::InspectPath, path, source))?;
+    #[cfg(windows)]
+    let metadata = {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        };
+        // Metadata-only access admits directories without requesting their data.
+        // Open the final reparse point itself; the handle's metadata below must
+        // reject it rather than following it. Ancestor races remain as documented.
+        let file = OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+            .map_err(|source| io_error(Operation::InspectPath, path, source))?;
+        handle_metadata(&file, path)?
+    };
     if is_link(&metadata) {
         return Err(error(
             Operation::InspectPath,
@@ -444,7 +542,11 @@ fn same_identity(left: &Metadata, right: &Metadata) -> bool {
         use std::os::unix::fs::MetadataExt;
         left.dev() == right.dev() && left.ino() == right.ino()
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        left.volume == right.volume && left.file_id == right.file_id
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         // Portable observations are deliberately not described as immutable
         // handle identity. Final-open reparse checks and repeated bytes still apply.
@@ -520,9 +622,7 @@ pub fn read_snapshot(root: &Path, path: &Path, limit: usize) -> Result<SourceSna
         ));
     }
     let mut file = open_source(&path)?;
-    let opened = file
-        .metadata()
-        .map_err(|source| io_error(Operation::InspectPath, &path, source))?;
+    let opened = handle_metadata(&file, &path)?;
     if is_link(&opened) || !opened.is_file() || !same_metadata(&before, &opened) {
         return Err(error(
             Operation::ReadSource,
@@ -531,9 +631,7 @@ pub fn read_snapshot(root: &Path, path: &Path, limit: usize) -> Result<SourceSna
         ));
     }
     let original = bounded_bytes(&mut file, &path, limit)?;
-    let after = file
-        .metadata()
-        .map_err(|source| io_error(Operation::InspectPath, &path, source))?;
+    let after = handle_metadata(&file, &path)?;
     let current = check_target(&root, &path)?;
     if !same_metadata(&opened, &after)
         || !same_metadata(&after, &current)
@@ -716,10 +814,7 @@ fn replace_with(
             };
             result.map_err(|source| io_error(operation, &staging_path, source))?;
         }
-        staged
-            .as_file()
-            .metadata()
-            .map_err(|source| io_error(Operation::InspectPath, &staging_path, source))
+        handle_metadata(staged.as_file(), &staging_path)
     })();
     let mut staged = staged.into_temp_path();
     let result = prepared.and_then(|prepared_metadata| {
@@ -1641,6 +1736,63 @@ mod aggregate_tests {
             recheck_snapshot(&snapshot).unwrap_err().failure,
             Failure::Stale(_)
         ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_identity_uses_volume_and_all_file_id_bytes_not_identical_metadata() {
+        use windows_sys::Win32::Storage::FileSystem::{FILE_ID_128, FILE_ID_INFO};
+        let (_directory, root) = fixture();
+        let path = root.join("README.md");
+        fs::write(&path, b"same").unwrap();
+        let native = fs::metadata(&path).unwrap();
+        let observed = |volume, file_id| {
+            windows_metadata(
+                native.clone(),
+                Ok(FILE_ID_INFO {
+                    VolumeSerialNumber: volume,
+                    FileId: FILE_ID_128 {
+                        Identifier: file_id,
+                    },
+                }),
+            )
+            .unwrap()
+        };
+        let original = observed(7, [1; 16]);
+        assert!(same_identity(&original, &observed(7, [1; 16])));
+        assert!(same_metadata(&original, &observed(7, [1; 16])));
+        assert!(!same_identity(&original, &observed(8, [1; 16])));
+        for index in 0..16 {
+            let mut changed_id = [1; 16];
+            changed_id[index] = 2;
+            let replacement = observed(7, changed_id);
+            assert_eq!(original.created().unwrap(), replacement.created().unwrap());
+            assert_eq!(original.permissions(), replacement.permissions());
+            assert!(!same_identity(&original, &replacement));
+            assert!(!same_metadata(&original, &replacement));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn failed_windows_identity_query_has_no_timestamp_or_missing_identity_fallback() {
+        let (_directory, root) = fixture();
+        let path = root.join("README.md");
+        fs::write(&path, b"same").unwrap();
+        for code in [50, 5] {
+            // ERROR_NOT_SUPPORTED and ERROR_ACCESS_DENIED.
+            let native = fs::metadata(&path).unwrap();
+            let source =
+                windows_metadata(native, Err(io::Error::from_raw_os_error(code))).unwrap_err();
+            assert_eq!(source.raw_os_error(), Some(code));
+            let failure = io_error(Operation::InspectPath, &path, source);
+            assert_eq!(failure.path, path);
+            assert!(
+                matches!(failure.failure, Failure::Io(ref source) if source.raw_os_error() == Some(code))
+            );
+            assert!(failure.staging_path.is_none());
+            assert_eq!(fs::read(&path).unwrap(), b"same");
+        }
     }
 }
 
