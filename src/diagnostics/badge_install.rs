@@ -1111,15 +1111,12 @@ mod tests {
         };
         let mut model = execution_diagnostic(&error, &paths());
         ledger_details(&error.ledger, &paths(), &mut model.details);
-        let caller = Path::new(".github")
-            .join("workflows")
-            .join("hydragen-badge.yml");
         assert_rows(
             &model,
             &[
                 ("Layer manifest already created:", "layer.yaml"),
                 ("Directory already created:", ".github"),
-                ("Already created:", caller.to_str().unwrap()),
+                ("Already created:", ".github/workflows/hydragen-badge.yml"),
                 ("Partially created:", "README.md"),
             ],
         );
