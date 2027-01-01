@@ -56,10 +56,51 @@ simulations alone MUST NOT satisfy this requirement.
 ### Requirement: Publication is explicit and repeatable
 
 Maintained documentation SHALL give the working exact-version installation
-command and a concise manual preparation/publication/tag/verification procedure.
+command and a concise procedure for one manually triggered GitHub Actions release
+workflow, used for the first and subsequent releases. The workflow MUST NOT bump
+versions or publish in response to pushes, pull requests, or tags.
 Package/tag publication and test-repository writes MUST require explicit approval
 of their exact targets and reviewed source identities before execution. Missing
 approval or failed verification MUST leave the relevant delivery tasks incomplete.
+
+The workflow SHALL bind preparation, publication, registry verification, and
+tagging to one reviewed full source SHA on the trusted default branch. Successful
+maintained testing and coverage workflow runs, including their required jobs,
+MUST correspond to that exact main-branch source and repository. The input
+version MUST agree with package metadata and the reusable recipe. Preparation
+SHALL run without publication credentials and record the version, source, tag
+target, and archive identity for approval. A separately approved publishing job
+SHALL use a fixed, preconfigured environment with required reviewers, and MUST
+stop when that protection cannot be confirmed. It MUST NOT create environments,
+configure credentials, or weaken repository protections.
+
+Registry credentials MUST be available only to the upload step. Repository write
+permission MUST be limited to tagging after registry installation and checker
+verification succeed. Existing package versions or tags MUST NOT be overwritten.
+Uncertain upload results MUST be reported as potentially published rather than
+as rolled back. Retry MUST establish that any existing release matches the
+approved source and archive before continuing; uncertainty or conflicts block.
+The workflow MUST NOT claim to implement the stable compatibility safeguards
+required before final 1.0.0.
+
+#### Scenario: The first release uses the maintained publisher
+
+- **WHEN** the approved first version is released
+- **THEN** the same workflow used for later releases validates and packages the
+  source, waits for approval, publishes, verifies the registry install, and tags
+- **AND** no separate manual bootstrap upload is required
+
+#### Scenario: Approval protection is missing or unreadable
+
+- **WHEN** the fixed release environment is absent, lacks required reviewers, or
+  cannot be inspected
+- **THEN** publication stops without creating or changing an environment
+
+#### Scenario: A release is partially complete
+
+- **WHEN** upload may have succeeded but verification or tagging fails
+- **THEN** the workflow identifies the completed or uncertain external work
+- **AND** retry does not blindly republish or move a tag
 
 #### Scenario: External execution is not approved
 

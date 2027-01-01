@@ -178,3 +178,49 @@ contains 118 members and is 822,407 bytes compressed, with SHA-256
 Logs and inventory are retained in the approved temporary
 `hydragen-candidate-0-0-1` directory. It is not a published or approved release
 artifact, and hosted CI must still run against the updated PR head.
+
+## Automated release preparation — 1 January 2027
+
+All six hosted checks subsequently passed at the exact 0.0.1 head
+`eb165af7067b2eb8876ef7d36828566f9da243de`:
+[Testing](https://github.com/hydratic-applications/hydragen/actions/runs/52931339093)
+and [Coverage](https://github.com/hydratic-applications/hydragen/actions/runs/52931339102).
+That evidence predates the publisher below and is not its hosted verification.
+
+At the user's request, the first and later releases now share one manually
+triggered, approval-gated workflow. Local verification of the implementation:
+
+- All 27 standard-library release policy and workflow contract tests passed.
+  Network, GitHub protections, registry state, and tag mutations are mocked.
+- The two Cargo distribution regressions passed with Cargo 1.89.0.
+- Actionlint passed for the release and updated testing workflows, and strict
+  validation passed for this OpenSpec change.
+- Source review found and corrected GitHub's supported main-qualified workflow
+  run paths without relaxing workflow identity, source, branch, or event checks.
+- Actual packaging caught an unsupported `cargo package --registry` flag on
+  Cargo 1.89.0 stable. Both packaging steps now select crates.io through
+  `CARGO_REGISTRY_DEFAULT` and use the supported `cargo package --locked`.
+  Regression contracts cover that command; publish keeps its supported explicit
+  `--registry crates-io`.
+
+A clean temporary Git snapshot containing the implementation was packaged twice
+with Cargo 1.89.0 and locked dependencies. Both archives had SHA-256
+`aca99131c50943e8784ff7ecbb5828c27de91da3030c117cbb4697980eb650e4`.
+An isolated installation from that archive passed asset/version inspection and
+matching, stale, missing, and ambiguous badge checks without changing fixture
+files or permissions. Existing Rust warnings remained; no Rust runtime code was
+changed for the publisher.
+
+The temporary snapshot commit was
+`039cd1f59c5c6ad79069a3a696f59c505f61cfba`, not an approved release commit.
+Its result and logs are retained under the approved temporary
+`release-validation-9xz7kj_1` directory and `release-package-validation.log`.
+This establishes local packaging reproducibility and archive installation, not
+registry upload equivalence or hosted workflow execution.
+
+No release dispatch, environment/credential configuration, package upload, tag,
+merge, or live caller write was performed. Environment inspection with the real
+workflow token, approval enforcement, registry installation, and tagging remain
+unverified. The workflow must exist on the default branch and its documented
+operator setup must be completed before an authorised release. Production badge
+installation remains disabled.

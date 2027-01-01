@@ -4,6 +4,7 @@
 - [x] 1.2 Fix Cargo metadata and package contents so the archive includes its lockfile and all runtime assets. Add package/install smoke coverage that runs independently of the source checkout.
 - [x] 1.3 Under resource admission, install from the prepared archive using the recipe's toolchain/locked policy; verify version output and matching, stale, missing, and ambiguous badge checks.
 - [x] 1.4 Materialise the reusable workflow at `.github/workflows/hydragen-badge-check.yml` from the existing template with the intended exact tool/recipe versions. Test the rendered workflow and preserve its trusted-install and read-only boundaries.
+- [x] 1.5 Implement one manually triggered, approval-gated release workflow for first and later releases, with exact-source/version/package checks, least-privilege credentials, registry-install verification, and safe partial-failure handling. Test its policy without publication or repository-settings changes.
 
 ## 2. Publish and verify
 
@@ -14,5 +15,5 @@
 
 ## 3. Finish the distribution path
 
-- [ ] 3.1 Document the working exact-version install command and short manual release procedure; update the parent readiness record with actual published identities/results and only complete prerequisites whose evidence is satisfied.
-- [x] 3.2 Run relevant package/workflow regressions and strict OpenSpec validation. Confirm no badge activation, release framework, ruleset changes, or retired assessment machinery was introduced.
+- [ ] 3.1 Document the working exact-version install command and automated release workflow's setup, approval, and retry procedure; update the parent readiness record with actual published identities/results and only complete prerequisites whose evidence is satisfied.
+- [x] 3.2 Run relevant package/workflow regressions, including the new automated publisher policy, and strict OpenSpec validation. Confirm no badge activation, release framework, ruleset changes, or retired assessment machinery was introduced. Earlier package/CI verification remains recorded alongside the publisher's local evidence.
