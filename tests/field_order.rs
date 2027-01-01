@@ -47,7 +47,7 @@ fn metadata_and_complete_encoder_share_order_omissions_and_exact_strings() {
                     description,
                 };
                 let mut document = serde_json::to_value(&metadata).unwrap();
-                document["hydragen"] = json!("=0.1.0");
+                document["hydragen"] = json!(concat!("=", env!("CARGO_PKG_VERSION")));
                 let bytes = encode_metadata(&metadata, format).unwrap();
                 assert_eq!(bytes, encode_document(&document, format).unwrap());
                 let text = String::from_utf8(bytes).unwrap();
@@ -90,7 +90,7 @@ fn metadata_and_complete_encoder_share_order_omissions_and_exact_strings() {
 fn preferred_root_order_and_lexical_extras_apply_to_complete_output() {
     let document = json!({
         "zulu":false, "answers":{}, "questions":{}, "dependencies":["../z","../a"],
-        "description":"root description", "author":"Team", "name":"app", "hydragen":"=0.1.0",
+        "description":"root description", "author":"Team", "name":"app", "hydragen":"=0.0.1",
         "$schema":"https://example.invalid/schema", "alpha":0
     });
     for format in F::ALL {
@@ -136,36 +136,36 @@ fn alternative_root_orders_are_accepted_read_only_but_updates_converge() {
         (
             F::Yaml,
             vec![
-                "hydragen: '=0.1.0'\ndependencies: ['../old']\ncustom: true\nname: app",
-                "name: app\ncustom: true\nhydragen: '=0.1.0'\ndependencies:\n- ../old",
+                "hydragen: '=0.0.1'\ndependencies: ['../old']\ncustom: true\nname: app",
+                "name: app\ncustom: true\nhydragen: '=0.0.1'\ndependencies:\n- ../old",
             ],
         ),
         (
             F::Yml,
             vec![
-                "{hydragen: '=0.1.0', dependencies: ['../old'], custom: true, name: app}",
-                "{name: app, dependencies: ['../old'], custom: true, hydragen: '=0.1.0'}",
+                "{hydragen: '=0.0.1', dependencies: ['../old'], custom: true, name: app}",
+                "{name: app, dependencies: ['../old'], custom: true, hydragen: '=0.0.1'}",
             ],
         ),
         (
             F::Toml,
             vec![
-                "hydragen='=0.1.0'\ndependencies=['../old']\ncustom=true\nname='app'",
-                "name='app'\ncustom=true\ndependencies=['../old']\nhydragen='=0.1.0'",
+                "hydragen='=0.0.1'\ndependencies=['../old']\ncustom=true\nname='app'",
+                "name='app'\ncustom=true\ndependencies=['../old']\nhydragen='=0.0.1'",
             ],
         ),
         (
             F::Json,
             vec![
-                r#"{"hydragen":"=0.1.0","dependencies":["../old"],"custom":true,"name":"app"}"#,
-                r#"{"name":"app","custom":true,"dependencies":["../old"],"hydragen":"=0.1.0"}"#,
+                r#"{"hydragen":"=0.0.1","dependencies":["../old"],"custom":true,"name":"app"}"#,
+                r#"{"name":"app","custom":true,"dependencies":["../old"],"hydragen":"=0.0.1"}"#,
             ],
         ),
         (
             F::Jsonc,
             vec![
-                r#"{"hydragen":"=0.1.0","dependencies":["../old"],"custom":true,"name":"app",}"#,
-                "// comment\n{\"name\":\"app\",\"custom\":true,\"dependencies\":[\"../old\"],\"hydragen\":\"=0.1.0\"}",
+                r#"{"hydragen":"=0.0.1","dependencies":["../old"],"custom":true,"name":"app",}"#,
+                "// comment\n{\"name\":\"app\",\"custom\":true,\"dependencies\":[\"../old\"],\"hydragen\":\"=0.0.1\"}",
             ],
         ),
     ] {
@@ -180,7 +180,7 @@ fn alternative_root_orders_are_accepted_read_only_but_updates_converge() {
                 .unwrap();
             assert_eq!(
                 layer.document,
-                json!({"hydragen":"=0.1.0", "name":"app","dependencies":["../old"],"custom":true})
+                json!({"hydragen":"=0.0.1", "name":"app","dependencies":["../old"],"custom":true})
             );
             assert_eq!(layer.source, source);
             assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
@@ -206,34 +206,34 @@ fn flexible_order_does_not_relax_invalid_content_duplicates_or_syntax() {
         (
             F::Yaml,
             vec![
-                "hydragen: '=0.1.0'\ndependencies: []\nname: Invalid-Name",
-                "hydragen: '=0.1.0'\ndependencies: ['shared@latest']\nname: app",
-                "hydragen: '=0.1.0'\ndescription: '  '\nname: app",
+                "hydragen: '=0.0.1'\ndependencies: []\nname: Invalid-Name",
+                "hydragen: '=0.0.1'\ndependencies: ['shared@latest']\nname: app",
+                "hydragen: '=0.0.1'\ndescription: '  '\nname: app",
             ],
         ),
         (
             F::Yml,
-            vec!["{hydragen: '=0.1.0', description: '  ', name: app}"],
+            vec!["{hydragen: '=0.0.1', description: '  ', name: app}"],
         ),
         (
             F::Toml,
             vec![
-                "hydragen='=0.1.0'\ndependencies=[]\nname='Invalid-Name'",
-                "hydragen='=0.1.0'\ndependencies=['shared@latest']\nname='app'",
-                "hydragen='=0.1.0'\ndescription='  '\nname='app'",
-                "hydragen='=0.1.0'\ndependencies=[]\n[layer]\nname='nested-not-root'",
+                "hydragen='=0.0.1'\ndependencies=[]\nname='Invalid-Name'",
+                "hydragen='=0.0.1'\ndependencies=['shared@latest']\nname='app'",
+                "hydragen='=0.0.1'\ndescription='  '\nname='app'",
+                "hydragen='=0.0.1'\ndependencies=[]\n[layer]\nname='nested-not-root'",
             ],
         ),
         (
             F::Json,
             vec![
-                r#"{"hydragen":"=0.1.0","dependencies":[],"name":"Invalid-Name"}"#,
-                r#"{"hydragen":"=0.1.0","description":"  ","name":"app"}"#,
+                r#"{"hydragen":"=0.0.1","dependencies":[],"name":"Invalid-Name"}"#,
+                r#"{"hydragen":"=0.0.1","description":"  ","name":"app"}"#,
             ],
         ),
         (
             F::Jsonc,
-            vec![r#"{"hydragen":"=0.1.0","dependencies":["shared@latest"],"name":"app"}"#],
+            vec![r#"{"hydragen":"=0.0.1","dependencies":["shared@latest"],"name":"app"}"#],
         ),
     ] {
         for source in sources {

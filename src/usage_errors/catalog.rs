@@ -336,6 +336,13 @@ mod tests {
                 "hydragen init",
                 "hydragen add",
                 "hydragen remove",
+                "hydragen repo",
+                "hydragen repo install",
+                "hydragen repo install badge",
+                "hydragen repo refresh",
+                "hydragen repo refresh badge",
+                "hydragen repo check",
+                "hydragen repo check badge",
             ]
         );
         for (path, synopsis) in [

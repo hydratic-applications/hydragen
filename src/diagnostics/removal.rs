@@ -461,12 +461,12 @@ mod tests {
             std::fs::create_dir(&nested).unwrap();
             let content = match format {
                 hydragen::LayerManifestFormat::Toml => {
-                    "name = 'INVALID NAME'\nhydragen = '=0.1.0'\n"
+                    "name = 'INVALID NAME'\nhydragen = '=0.0.1'\n"
                 }
                 hydragen::LayerManifestFormat::Json | hydragen::LayerManifestFormat::Jsonc => {
-                    "{\"name\":\"INVALID NAME\",\"hydragen\":\"=0.1.0\"}\n"
+                    "{\"name\":\"INVALID NAME\",\"hydragen\":\"=0.0.1\"}\n"
                 }
-                _ => "name: INVALID NAME\nhydragen: '=0.1.0'\n",
+                _ => "name: INVALID NAME\nhydragen: '=0.0.1'\n",
             };
             std::fs::write(layer_root.join(format.filename()), content).unwrap();
             let failure =
@@ -633,7 +633,7 @@ mod tests {
         let path = root.path().join("layer.json");
         std::fs::write(
             &path,
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["./absent",42],"answers":{"./absent":{"q":"private"}}}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["./absent",42],"answers":{"./absent":{"q":"private"}}}"#,
         )
         .unwrap();
         let plan = hydragen::removal::prepare_remove(root.path(), &["./absent".into()]).unwrap();
@@ -679,7 +679,7 @@ mod tests {
         declarations.push(serde_json::json!(false));
         std::fs::write(
             root.path().join("layer.json"),
-            serde_json::json!({"name":"app","hydragen":"=0.1.0","dependencies":declarations,"answers":groups})
+            serde_json::json!({"name":"app","hydragen":concat!("=", env!("CARGO_PKG_VERSION")),"dependencies":declarations,"answers":groups})
                 .to_string(),
         )
         .unwrap();

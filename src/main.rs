@@ -1,4 +1,16 @@
 mod author_discovery;
+mod badge_cli;
+mod badge_clipboard;
+mod badge_enforcement;
+mod badge_install;
+mod badge_install_command;
+mod badge_install_execute;
+mod badge_interrupt;
+mod badge_preparation;
+mod badge_process;
+mod badge_provider;
+mod badge_repository;
+mod badge_root;
 mod diagnostic_body;
 mod diagnostic_layout;
 mod diagnostic_paths;
@@ -8,6 +20,7 @@ mod interaction;
 mod name_suggestion;
 mod presentation;
 mod question_prompts;
+mod repository_identity;
 mod usage_errors;
 
 use std::error::Error;
@@ -66,6 +79,71 @@ enum Command {
     Add(AddArgs),
     /// Remove dependencies from the current layer
     Remove(RemoveArgs),
+    /// Maintain repository support badges
+    Repo(RepoArgs),
+}
+
+#[derive(Args)]
+#[command(subcommand_required = true, after_help = help::documentation())]
+struct RepoArgs {
+    #[command(subcommand)]
+    command: RepoCommand,
+}
+
+#[derive(Subcommand)]
+enum RepoCommand {
+    /// Install repository integrations (not yet available)
+    Install(InstallArgs),
+    /// Refresh stored repository metadata
+    Refresh(RefreshArgs),
+    /// Check stored repository metadata without edits
+    Check(CheckArgs),
+}
+
+#[derive(Args)]
+#[command(subcommand_required = true, after_help = help::documentation())]
+struct InstallArgs {
+    #[command(subcommand)]
+    command: InstallCommand,
+}
+
+#[derive(Subcommand)]
+enum InstallCommand {
+    /// Install a support badge (not yet available)
+    #[command(after_help = help::badge_install())]
+    Badge {
+        /// Request required-check enforcement after installation (not yet available)
+        #[arg(long)]
+        require_check: bool,
+    },
+}
+
+#[derive(Args)]
+#[command(subcommand_required = true, after_help = help::documentation())]
+struct RefreshArgs {
+    #[command(subcommand)]
+    command: RefreshCommand,
+}
+
+#[derive(Subcommand)]
+enum RefreshCommand {
+    /// Refresh an existing stored-text support badge from the layer declaration
+    #[command(after_help = help::badge_refresh())]
+    Badge,
+}
+
+#[derive(Args)]
+#[command(subcommand_required = true, after_help = help::documentation())]
+struct CheckArgs {
+    #[command(subcommand)]
+    command: CheckCommand,
+}
+
+#[derive(Subcommand)]
+enum CheckCommand {
+    /// Check that a stored-text support badge matches the layer declaration
+    #[command(after_help = help::badge_check())]
+    Badge,
 }
 
 #[derive(Args)]
@@ -150,7 +228,23 @@ fn main() -> ExitCode {
     match run(cli, presentation, &invocation) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            if !interaction::is_reported_cancellation(error.as_ref()) {
+            // Borrow through typed layer-context wrappers without dropping the
+            // error that owns the badge session and interrupt registration.
+            let original = diagnostics::original_error(error.as_ref());
+            if let Some(install) = original.downcast_ref::<badge_install_command::InvocationError>()
+            {
+                install.warn_preparation_duplicates(presentation, &invocation);
+            }
+            if !interaction::is_reported_cancellation(original)
+                && !original
+                    .downcast_ref::<badge_install_command::InvocationError>()
+                    .is_some_and(badge_install_command::InvocationError::is_reported_cancellation)
+                && !original
+                    .downcast_ref::<badge_install_command::init::InvocationError>()
+                    .is_some_and(
+                        badge_install_command::init::InvocationError::is_reported_cancellation,
+                    )
+            {
                 let mut stderr = io::stderr().lock();
                 let _ = invocation.begin(&mut stderr).and_then(|()| {
                     write!(
@@ -240,6 +334,21 @@ fn run(
     presentation: presentation::Presentation,
     invocation: &presentation::InvocationOutput,
 ) -> Result<(), Box<dyn Error>> {
+    if let Command::Repo(RepoArgs {
+        command:
+            RepoCommand::Install(InstallArgs {
+                command: InstallCommand::Badge { require_check },
+            }),
+    }) = &cli.command
+    {
+        return run_badge_install(
+            *require_check,
+            cli.non_interactive,
+            presentation,
+            invocation,
+            std::env::current_dir,
+        );
+    }
     // Keep command-specific control flow and carry typed facts to shared composition.
     let directory = match &cli.command {
         Command::Add(_) => {
@@ -253,6 +362,7 @@ fn run(
         })?,
         Command::Init(_) => std::env::current_dir()
             .map_err(|source| diagnostics::CliIoError::CurrentDirectory { source }.into_io())?,
+        Command::Repo(_) => std::env::current_dir().map_err(badge_cli::Error::CurrentDirectory)?,
     };
     run_in_with(
         cli,
@@ -263,6 +373,27 @@ fn run(
         author_discovery::Preparation::start,
         interaction::collect_init_input,
     )
+}
+
+fn run_badge_install(
+    require_check: bool,
+    non_interactive: bool,
+    presentation: presentation::Presentation,
+    invocation: &presentation::InvocationOutput,
+    directory: impl FnOnce() -> io::Result<std::path::PathBuf>,
+) -> Result<(), Box<dyn Error>> {
+    // None, and the still-closed Some frontend gate, precede registration, cwd,
+    // any local/provider helper, and every native control. No fixture selector.
+    let release = badge_install::require_production_frontend().map_err(badge_cli::Error::from)?;
+    badge_install_command::run_available(
+        &release,
+        require_check,
+        non_interactive,
+        presentation,
+        invocation,
+        directory,
+    )
+    .map_err(|error| Box::new(error) as Box<dyn Error>)
 }
 
 // The same boundary is injected in tests to observe *all* discovery startup,
@@ -341,6 +472,20 @@ fn run_in_with(
                     invocation,
                 );
                 let prepared = inspection.prepare()?;
+                // Only an enabled guided badge route owns OS interrupts, and it
+                // must do so before author workers can start. Ordinary routes
+                // retain the injected input/discovery boundary.
+                hydragen::compatibility::ensure_ready()?;
+                if let Some(route) = badge_install_command::init::route(mode)? {
+                    return badge_install_command::init::run(
+                        route,
+                        prepared,
+                        presentation,
+                        invocation,
+                        start,
+                    )
+                    .map_err(|error| Box::new(error) as Box<dyn Error>);
+                }
                 let author = prepare_author(
                     mode,
                     directory,
@@ -407,6 +552,36 @@ fn run_in_with(
                     Some(root) => diagnostics::in_layer(Box::new(error), root, directory),
                     None => Box::new(error) as Box<dyn Error>,
                 });
+            }
+            Command::Repo(arguments) => {
+                let refresh = match arguments.command {
+                    RepoCommand::Install(InstallArgs {
+                        command: InstallCommand::Badge { require_check },
+                    }) => {
+                        // Direct-directory callers retain the earliest gate and
+                        // owned error lifetime; no registration can precede it.
+                        return run_badge_install(
+                            require_check,
+                            cli.non_interactive,
+                            presentation,
+                            invocation,
+                            || Ok(directory.to_owned()),
+                        );
+                    }
+                    RepoCommand::Refresh(RefreshArgs {
+                        command: RefreshCommand::Badge,
+                    }) => true,
+                    RepoCommand::Check(CheckArgs {
+                        command: CheckCommand::Badge,
+                    }) => false,
+                };
+                badge_cli::run(
+                    directory,
+                    refresh,
+                    presentation,
+                    invocation,
+                    &mut io::stdout().lock(),
+                )?;
             }
         }
         Ok(())
@@ -860,6 +1035,143 @@ mod tests {
     }
 
     #[test]
+    fn badge_graph_has_required_namespaces_recursive_help_and_no_help_commands() {
+        let paths: &[&[&str]] = &[
+            &["repo"],
+            &["repo", "install"],
+            &["repo", "refresh"],
+            &["repo", "check"],
+            &["repo", "install", "badge"],
+            &["repo", "refresh", "badge"],
+            &["repo", "check", "badge"],
+        ];
+        for decorated in [false, true] {
+            for path in paths {
+                let mut arguments = vec!["hydragen"];
+                arguments.extend_from_slice(path);
+                for flag in ["--help", "-h"] {
+                    let mut help_args = arguments.clone();
+                    help_args.push(flag);
+                    let output = parse_output(&help_args, decorated);
+                    let plain = console::strip_ansi_codes(&output.text);
+                    assert_eq!(output.exit_code, 0, "{help_args:?}: {plain}");
+                    assert!(!output.stderr);
+                    assert!(
+                        plain.contains(&format!("hydragen {}", path.join(" "))),
+                        "{plain}"
+                    );
+                    assert_eq!(output.text.contains('\x1b'), decorated);
+                }
+                let mut invalid = arguments.clone();
+                invalid.push("--unknown");
+                let output = parse_output(&invalid, decorated);
+                assert_eq!(output.exit_code, 2);
+                assert!(output.stderr);
+                assert!(!console::strip_ansi_codes(&output.text).contains("subcommand"));
+                assert!(
+                    console::strip_ansi_codes(&output.text)
+                        .contains(&format!("hydragen {}", path.join(" ")))
+                );
+                if path.len() < 3 {
+                    let output = parse_output(&arguments, decorated);
+                    assert_eq!(output.exit_code, 2);
+                    assert!(output.stderr);
+                    assert!(output.text.contains("command"));
+                }
+                let mut invalid = arguments;
+                invalid.push("help");
+                assert_eq!(parse_output(&invalid, decorated).exit_code, 2);
+            }
+        }
+        fn inspect(command: &clap::Command) {
+            assert!(command.find_subcommand("help").is_none());
+            for child in command.get_subcommands() {
+                inspect(child);
+            }
+        }
+        inspect(&Cli::command());
+    }
+
+    #[test]
+    fn badge_authority_is_install_only_and_interaction_control_is_global() {
+        for task in ["install", "refresh", "check"] {
+            let base = ["hydragen", "repo", task, "badge"];
+            for position in 1..=base.len() {
+                let mut arguments = base.to_vec();
+                arguments.insert(position, "--non-interactive");
+                let cli = Cli::try_parse_from(arguments).unwrap();
+                assert!(cli.non_interactive);
+            }
+            let mut require = base.to_vec();
+            require.push("--require-check");
+            if task == "install" {
+                assert!(Cli::try_parse_from(require).is_ok());
+            } else {
+                let output = parse_output(&require, false);
+                assert_eq!(output.exit_code, 2);
+                assert!(output.stderr);
+            }
+            let mut retired = base.to_vec();
+            retired.push("--refresh-only");
+            assert_eq!(parse_output(&retired, false).exit_code, 2);
+        }
+        for args in [
+            vec!["hydragen", "repo", "--require-check", "install", "badge"],
+            vec!["hydragen", "repo", "install", "--require-check", "badge"],
+        ] {
+            assert_eq!(parse_output(&args, false).exit_code, 2);
+        }
+    }
+
+    #[test]
+    fn install_availability_refuses_before_cwd_and_interrupt_registration() {
+        for require_check in [false, true] {
+            let error = run_badge_install(
+                require_check,
+                false,
+                presentation::Presentation {
+                    decorated: false,
+                    basic: false,
+                },
+                &presentation::InvocationOutput::new(false),
+                || panic!("closed availability must precede cwd"),
+            )
+            .unwrap_err();
+            assert!(error.is::<badge_cli::Error>());
+            assert!(
+                diagnostics::error_message(error.as_ref()).contains("No repository was inspected")
+            );
+        }
+    }
+
+    #[test]
+    fn interim_badge_installation_refuses_without_any_operational_callback() {
+        for enforcement in [false, true] {
+            let mut arguments = vec!["hydragen", "repo", "install", "badge"];
+            if enforcement {
+                arguments.push("--require-check");
+            }
+            let cli = Cli::try_parse_from(arguments).unwrap();
+            let error = run_in(
+                cli,
+                Path::new("/does-not-exist/invalid-layer"),
+                presentation::Presentation {
+                    decorated: false,
+                    basic: false,
+                },
+                |_, _| panic!("install must not select prompts"),
+                |_| panic!("install must not prepare author discovery"),
+                |_, _, _| panic!("install must not collect input"),
+            )
+            .unwrap_err();
+            assert!(error.is::<badge_cli::Error>());
+            let text = diagnostics::error_message(error.as_ref());
+            assert!(text.contains("not yet available"));
+            assert!(text.contains("No repository was inspected"));
+        }
+    }
+
+    #[test]
     fn root_missing_input_and_explicit_help_keep_distinct_streams_and_statuses() {
         for decorated in [false, true] {
             let root = parse_output(&["hydragen"], decorated);
@@ -870,7 +1182,15 @@ mod tests {
                 "{}",
                 root.text
             );
-            for detail in ["Usage: hydragen", "Commands:", "init", "add", "--help"] {
+            for detail in [
+                "Usage: hydragen",
+                "Commands:",
+                "init",
+                "add",
+                "remove",
+                "repo",
+                "--help",
+            ] {
                 assert!(
                     console::strip_ansi_codes(&root.text).contains(detail),
                     "{detail}: {}",
@@ -1375,7 +1695,7 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let path = root.path().join("layer.json");
             std::fs::write(&path,
-                r#"{"name":"app","hydragen":"=0.1.0","dependencies":["./absent",false],"answers":{"./absent":{"secret":"private"}}}"#,
+                r#"{"name":"app","hydragen":"=0.0.1","dependencies":["./absent",false],"answers":{"./absent":{"secret":"private"}}}"#,
             ).unwrap();
             let plan =
                 hydragen::removal::prepare_remove(root.path(), &["./absent".into()]).unwrap();
@@ -1444,7 +1764,7 @@ mod tests {
         let path = root.path().join("layer.json");
         std::fs::write(
             &path,
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["./absent",false],"answers":{"./absent":{}}}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["./absent",false],"answers":{"./absent":{}}}"#,
         )
         .unwrap();
         let plan = hydragen::removal::prepare_remove(root.path(), &["./absent".into()]).unwrap();
@@ -1503,7 +1823,7 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let path = root.path().join("layer.yaml");
             std::fs::write(&path,
-                "name: app\nhydragen: =0.1.0\ndependencies: [../absent]\nanswers:\n  ../absent:\n    obsolete: false\n"
+                "name: app\nhydragen: =0.0.1\ndependencies: [../absent]\nanswers:\n  ../absent:\n    obsolete: false\n"
             ).unwrap();
             let error = run_remove(
                 root.path(),
@@ -1529,7 +1849,7 @@ mod tests {
             assert!(!message.contains("cancel"));
             assert_eq!(
                 std::fs::read_to_string(path).unwrap(),
-                "name: app\nhydragen: =0.1.0\n"
+                "name: app\nhydragen: =0.0.1\n"
             );
             assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
         }
@@ -1542,7 +1862,7 @@ mod tests {
             let path = root.path().join("layer.yaml");
             std::fs::write(
                 &path,
-                "name: app\nhydragen: =0.1.0\ndependencies: [../absent]\n",
+                "name: app\nhydragen: =0.0.1\ndependencies: [../absent]\n",
             )
             .unwrap();
             let invocation = presentation::InvocationOutput::new(true);
@@ -1583,7 +1903,7 @@ mod tests {
             );
             assert_eq!(
                 std::fs::read_to_string(path).unwrap(),
-                "name: app\nhydragen: =0.1.0\n"
+                "name: app\nhydragen: =0.0.1\n"
             );
         }
     }
@@ -1634,7 +1954,7 @@ mod tests {
             // A failure exercises dispatch without writing completion to test stdout.
             std::fs::write(
                 root.path().join("layer.yaml"),
-                "name: app\nhydragen: =0.1.0\n",
+                "name: app\nhydragen: =0.0.1\n",
             )
             .unwrap();
             let cli = Cli::try_parse_from(arguments).unwrap();
@@ -1666,7 +1986,7 @@ mod tests {
             assert_eq!(body.matches("No files were changed.").count(), 1);
             assert_eq!(
                 std::fs::read_to_string(root.path().join("layer.yaml")).unwrap(),
-                "name: app\nhydragen: =0.1.0\n"
+                "name: app\nhydragen: =0.0.1\n"
             );
         }
     }
@@ -1682,16 +2002,16 @@ mod tests {
                 std::fs::create_dir(&dependency).unwrap();
                 std::fs::write(
                     dependency.join("layer.yaml"),
-                    "name: rules\nhydragen: '=0.1.0'\n",
+                    "name: rules\nhydragen: '=0.0.1'\n",
                 )
                 .unwrap();
                 let path = app.join("layer.yaml");
                 let original = match kind {
-                    "noop" => "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../rules\n",
+                    "noop" => "name: app\nhydragen: =0.0.1\ndependencies:\n  - ../rules\n",
                     "formatted" => {
-                        "name: app\nhydragen: '=0.1.0'\ndependencies: [../rules] # normalize\n"
+                        "name: app\nhydragen: '=0.0.1'\ndependencies: [../rules] # normalize\n"
                     }
-                    _ => "name: app\nhydragen: '=0.1.0'\n",
+                    _ => "name: app\nhydragen: '=0.0.1'\n",
                 };
                 std::fs::write(&path, original).unwrap();
                 let invocation = presentation::InvocationOutput::new(true);
@@ -1737,12 +2057,12 @@ mod tests {
                     assert_eq!(loaded.document["dependencies"][0], "../rules");
                     assert_eq!(
                         std::fs::read_to_string(&path).unwrap(),
-                        "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../rules\n"
+                        "name: app\nhydragen: =0.0.1\ndependencies:\n  - ../rules\n"
                     );
                 }
                 assert_eq!(
                     std::fs::read_to_string(dependency.join("layer.yaml")).unwrap(),
-                    "name: rules\nhydragen: '=0.1.0'\n"
+                    "name: rules\nhydragen: '=0.0.1'\n"
                 );
                 assert_eq!(std::fs::read_dir(&app).unwrap().count(), 1);
             }
@@ -1760,10 +2080,10 @@ mod tests {
                 std::fs::create_dir(&rules).unwrap();
                 std::fs::write(
                     rules.join("layer.json"),
-                    r#"{"name":"rules","hydragen":"=0.1.0","questions":{"q":{"type":"boolean"}}}"#,
+                    r#"{"name":"rules","hydragen":"=0.0.1","questions":{"q":{"type":"boolean"}}}"#,
                 )
                 .unwrap();
-                let mut document = serde_json::json!({"name":"app","hydragen":"=0.1.0"});
+                let mut document = serde_json::json!({"name":"app","hydragen":concat!("=", env!("CARGO_PKG_VERSION"))});
                 if kind != "combined" {
                     document["dependencies"] = serde_json::json!(["../rules"]);
                 }
@@ -1772,7 +2092,7 @@ mod tests {
                 }
                 let path = app.join("layer.json");
                 let original = if kind == "noop" {
-                    "{\n  \"name\": \"app\",\n  \"hydragen\": \"=0.1.0\",\n  \"dependencies\": [\n    \"../rules\"\n  ],\n  \"answers\": {\n    \"../rules\": {\n      \"q\": false\n    }\n  }\n}\n".to_owned()
+                    "{\n  \"name\": \"app\",\n  \"hydragen\": \"=0.0.1\",\n  \"dependencies\": [\n    \"../rules\"\n  ],\n  \"answers\": {\n    \"../rules\": {\n      \"q\": false\n    }\n  }\n}\n".to_owned()
                 } else {
                     document.to_string()
                 };
@@ -1825,7 +2145,7 @@ mod tests {
                 );
                 assert_eq!(
                     std::fs::read_to_string(rules.join("layer.json")).unwrap(),
-                    r#"{"name":"rules","hydragen":"=0.1.0","questions":{"q":{"type":"boolean"}}}"#
+                    r#"{"name":"rules","hydragen":"=0.0.1","questions":{"q":{"type":"boolean"}}}"#
                 );
                 assert_eq!(std::fs::read_dir(&app).unwrap().count(), 1);
             }
@@ -1842,12 +2162,12 @@ mod tests {
         std::fs::create_dir(&rules).unwrap();
         std::fs::write(
             app.join("layer.json"),
-            r#"{"name":"app","hydragen":"=0.1.0"}"#,
+            r#"{"name":"app","hydragen":"=0.0.1"}"#,
         )
         .unwrap();
         std::fs::write(
             rules.join("layer.json"),
-            r#"{"name":"rules","hydragen":"=0.1.0","questions":{"q":{"type":"boolean"}}}"#,
+            r#"{"name":"rules","hydragen":"=0.0.1","questions":{"q":{"type":"boolean"}}}"#,
         )
         .unwrap();
         let plan = hydragen::dependencies::prepare_add(&app, &["../rules".into()]).unwrap();
@@ -1889,7 +2209,7 @@ mod tests {
                     }
                     assert_eq!(
                         std::fs::read_to_string(app.join("layer.json")).unwrap(),
-                        r#"{"name":"app","hydragen":"=0.1.0"}"#
+                        r#"{"name":"app","hydragen":"=0.0.1"}"#
                     );
                     assert_eq!(std::fs::read_dir(&app).unwrap().count(), 1);
                 }
@@ -1941,7 +2261,7 @@ mod tests {
         }
         std::fs::write(
             app.join("layer.json"),
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../rules"],"answers":{"../rules":{"q":false}}}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["../rules"],"answers":{"../rules":{"q":false}}}"#,
         )
         .unwrap();
         let plan = hydragen::dependencies::prepare_add(&app, &["../rules".into()]).unwrap();
@@ -2051,7 +2371,7 @@ mod tests {
         let target = root.path().join("layer-b");
         std::fs::create_dir_all(&nested).unwrap();
         std::fs::create_dir(&target).unwrap();
-        std::fs::write(app.join("layer.yaml"), "name: app\nhydragen: '=0.1.0'\n").unwrap();
+        std::fs::write(app.join("layer.yaml"), "name: app\nhydragen: '=0.0.1'\n").unwrap();
         let mut output = Vec::new();
         let error = run_add(
             &nested,
@@ -2093,7 +2413,7 @@ mod tests {
         assert!(output.is_empty());
         assert_eq!(
             std::fs::read_to_string(app.join("layer.yaml")).unwrap(),
-            "name: app\nhydragen: '=0.1.0'\n"
+            "name: app\nhydragen: '=0.0.1'\n"
         );
         assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
     }

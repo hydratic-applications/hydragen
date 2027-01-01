@@ -388,7 +388,11 @@ pub fn assert_case(text: &str, case: &Case) {
             .find_map(|line| line.strip_prefix("  Commands: "))
             .expect("missing command choices");
         assert_eq!(
-            choices, "init, add, or remove",
+            choices, "init, add, remove, or repo",
+            "root command inventory changed: {text}"
+        );
+        assert!(
+            !choices.contains("help"),
             "removed help command advertised: {text}"
         );
         assert_eq!(

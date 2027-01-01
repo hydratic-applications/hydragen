@@ -15,7 +15,7 @@ fn write_layer(directory: &Path, name: &str, dependencies: &[&str]) {
     fs::create_dir_all(directory).unwrap();
     fs::write(
         directory.join("layer.json"),
-        json!({"hydragen":"=0.1.0", "name": name, "dependencies": dependencies, "custom": {"untouched": true}})
+        json!({"hydragen":"=0.0.1", "name": name, "dependencies": dependencies, "custom": {"untouched": true}})
             .to_string(),
     )
     .unwrap();
@@ -101,8 +101,8 @@ fn nested_invocation_crosses_git_boundaries_and_uses_the_declaring_base() {
 fn nearest_occupied_directory_blocks_valid_parent_and_lower_priority_fallback() {
     for (content, decoder_failure) in [
         ("hydragen: =0.1.0\nbroken: [", true),
-        ("hydragen: '=0.1.0'\nname: Uppercase", false),
-        ("hydragen: '=0.1.0'\nname: child\ndependencies: null", false),
+        ("hydragen: '=0.0.1'\nname: Uppercase", false),
+        ("hydragen: '=0.0.1'\nname: child\ndependencies: null", false),
     ] {
         let (_temporary, app) = fixture();
         let child = app.join("child");
@@ -140,12 +140,12 @@ fn current_priority_selects_each_supported_format_without_parent_search_changes(
         fs::remove_file(app.join("layer.json")).unwrap();
         let text = match format {
             LayerManifestFormat::Yaml | LayerManifestFormat::Yml => {
-                "# comment\nname: app\nhydragen: '=0.1.0'\n"
+                "# comment\nname: app\nhydragen: '=0.0.1'\n"
             }
-            LayerManifestFormat::Toml => "# comment\nname = 'app'\nhydragen = '=0.1.0'\n",
-            LayerManifestFormat::Json => "{\"name\":\"app\",\"hydragen\":\"=0.1.0\"}",
+            LayerManifestFormat::Toml => "# comment\nname = 'app'\nhydragen = '=0.0.1'\n",
+            LayerManifestFormat::Json => "{\"name\":\"app\",\"hydragen\":\"=0.0.1\"}",
             LayerManifestFormat::Jsonc => {
-                "{/* comment */\"name\":\"app\",\"hydragen\":\"=0.1.0\",}"
+                "{/* comment */\"name\":\"app\",\"hydragen\":\"=0.0.1\",}"
             }
         };
         fs::write(app.join(format.filename()), text).unwrap();
@@ -167,16 +167,16 @@ fn targets_use_each_selected_format_and_validate_it_without_lower_priority_fallb
         }
         let text = match format {
             LayerManifestFormat::Yaml | LayerManifestFormat::Yml => {
-                "name: target\nhydragen: '=0.1.0'\ndependencies: ['../not-followed']"
+                "name: target\nhydragen: '=0.0.1'\ndependencies: ['../not-followed']"
             }
             LayerManifestFormat::Toml => {
-                "name = 'target'\nhydragen = '=0.1.0'\ndependencies = ['../not-followed']"
+                "name = 'target'\nhydragen = '=0.0.1'\ndependencies = ['../not-followed']"
             }
             LayerManifestFormat::Json => {
-                "{\"name\":\"target\",\"hydragen\":\"=0.1.0\",\"dependencies\":[\"../not-followed\"]}"
+                "{\"name\":\"target\",\"hydragen\":\"=0.0.1\",\"dependencies\":[\"../not-followed\"]}"
             }
             LayerManifestFormat::Jsonc => {
-                "{/* comment */\"name\":\"target\",\"hydragen\":\"=0.1.0\",\"dependencies\":[\"../not-followed\"],}"
+                "{/* comment */\"name\":\"target\",\"hydragen\":\"=0.0.1\",\"dependencies\":[\"../not-followed\"],}"
             }
         };
         let selected = target.join(format.filename());
@@ -253,7 +253,7 @@ fn unavailable_current_prerequisite_stops_before_any_argument_inspection() {
     write_layer(&target, "target", &[]);
     fs::write(
         target.join("layer.yaml"),
-        "name: target\nhydragen: '=0.1.0'",
+        "name: target\nhydragen: '=0.0.1'",
     )
     .unwrap();
     fs::write(app.join("layer.json"), "{bad").unwrap();
@@ -421,7 +421,7 @@ fn transitive_local_load_failures_are_incomplete_with_selected_file_and_first_ca
     for source in [
         "{".to_owned(),
         json!({"name":"d","hydragen":"=99.0.0"}).to_string(),
-        json!({"name":"Invalid","hydragen":"=0.1.0"}).to_string(),
+        json!({"name":"Invalid","hydragen":"=0.0.1"}).to_string(),
     ] {
         let (temporary, app) = fixture();
         write_layer(&temporary.path().join("b"), "b", &["../d", "../missing"]);
@@ -466,7 +466,7 @@ fn shared_graph_observations_are_cached_and_warnings_remain_first_observation_or
     write_layer(&d, "d", &[]);
     fs::write(
         d.join("layer.yaml"),
-        "name: d\nhydragen: '=0.1.0'\ndependencies: [../missing]\n",
+        "name: d\nhydragen: '=0.0.1'\ndependencies: [../missing]\n",
     )
     .unwrap();
     let failure = prepare_add(&app, &args(&["../b", "../c"])).unwrap_err();
@@ -544,7 +544,7 @@ fn existing_broken_sources_and_independent_arguments_are_all_checked_in_order() 
     fs::create_dir(temporary.path().join("old-bad")).unwrap();
     fs::write(
         temporary.path().join("old-bad/layer.yaml"),
-        "name: Uppercase\nhydragen: '=0.1.0'",
+        "name: Uppercase\nhydragen: '=0.0.1'",
     )
     .unwrap();
     let bad = temporary.path().join("new-bad");
@@ -552,7 +552,7 @@ fn existing_broken_sources_and_independent_arguments_are_all_checked_in_order() 
     fs::write(bad.join("layer.yaml"), "name: [").unwrap();
     fs::write(
         bad.join("layer.json"),
-        "{\"name\":\"fallback\",\"hydragen\":\"=0.1.0\"}",
+        "{\"name\":\"fallback\",\"hydragen\":\"=0.0.1\"}",
     )
     .unwrap();
     let failure =
@@ -977,23 +977,23 @@ fn in_memory_source_parsing_reuses_guarded_decoders_and_schema_without_file_acce
     for (format, source) in [
         (
             LayerManifestFormat::Yaml,
-            "# keep\r\nname: app\r\nhydragen: '=0.1.0'\r\ndependencies: []\r\ncustom: !!str yes",
+            "# keep\r\nname: app\r\nhydragen: '=0.0.1'\r\ndependencies: []\r\ncustom: !!str yes",
         ),
         (
             LayerManifestFormat::Yml,
-            "name: app\nhydragen: '=0.1.0'\ndependencies: []\ncustom: [1, true]",
+            "name: app\nhydragen: '=0.0.1'\ndependencies: []\ncustom: [1, true]",
         ),
         (
             LayerManifestFormat::Toml,
-            "# keep\nname = 'app'\nhydragen = '=0.1.0'\ndependencies = []\n[custom]\nx = true",
+            "# keep\nname = 'app'\nhydragen = '=0.0.1'\ndependencies = []\n[custom]\nx = true",
         ),
         (
             LayerManifestFormat::Json,
-            "{\"name\":\"app\",\"hydragen\":\"=0.1.0\",\"dependencies\":[],\"custom\":true}",
+            "{\"name\":\"app\",\"hydragen\":\"=0.0.1\",\"dependencies\":[],\"custom\":true}",
         ),
         (
             LayerManifestFormat::Jsonc,
-            "{/*keep*/\"name\":\"app\",\"hydragen\":\"=0.1.0\",\"dependencies\":[],\"custom\":true,}",
+            "{/*keep*/\"name\":\"app\",\"hydragen\":\"=0.0.1\",\"dependencies\":[],\"custom\":true,}",
         ),
     ] {
         let parsed = layer_manifest::parse_source(&nonexistent, format, source.to_owned()).unwrap();
@@ -1043,11 +1043,11 @@ fn in_memory_source_parsing_reuses_guarded_decoders_and_schema_without_file_acce
     for (format, source) in [
         (
             LayerManifestFormat::Json,
-            "{\"name\":\"Uppercase\",\"hydragen\":\"=0.1.0\"}",
+            "{\"name\":\"Uppercase\",\"hydragen\":\"=0.0.1\"}",
         ),
         (
             LayerManifestFormat::Yaml,
-            "name: app\nhydragen: '=0.1.0'\ndependencies: [bare]",
+            "name: app\nhydragen: '=0.0.1'\ndependencies: [bare]",
         ),
     ] {
         assert!(
@@ -1070,7 +1070,7 @@ mod unix {
     #[test]
     fn lower_priority_current_symlink_does_not_refuse_the_regular_selected_file() {
         let (temporary, app) = fixture();
-        fs::write(app.join("layer.yaml"), "name: app\nhydragen: '=0.1.0'\n").unwrap();
+        fs::write(app.join("layer.yaml"), "name: app\nhydragen: '=0.0.1'\n").unwrap();
         fs::remove_file(app.join("layer.json")).unwrap();
         symlink(temporary.path().join("absent"), app.join("layer.json")).unwrap();
         let plan = prepare_add(&app, &[]).unwrap();
@@ -1084,7 +1084,7 @@ mod unix {
             let (temporary, app) = fixture();
             let original = temporary.path().join("original.yaml");
             if !dangling {
-                fs::write(&original, "name: original\nhydragen: '=0.1.0'\n").unwrap();
+                fs::write(&original, "name: original\nhydragen: '=0.0.1'\n").unwrap();
             }
             symlink(&original, app.join("layer.yaml")).unwrap();
             let before = snapshot(temporary.path());
@@ -1105,7 +1105,7 @@ mod unix {
         let target = temporary.path().join("target");
         write_layer(&target, "fallback", &[]);
         let actual = temporary.path().join("actual.yaml");
-        fs::write(&actual, "name: selected\nhydragen: '=0.1.0'\n").unwrap();
+        fs::write(&actual, "name: selected\nhydragen: '=0.0.1'\n").unwrap();
         symlink(&actual, target.join("layer.yaml")).unwrap();
         let plan = prepare_add(&app, &args(&["../target"])).unwrap();
         assert_eq!(plan.added()[0].name, "selected");
@@ -1125,7 +1125,7 @@ mod unix {
         write_layer(&target, "target", &[]);
         fs::write(
             target.join("layer.yaml"),
-            "name: target\nhydragen: '=0.1.0'",
+            "name: target\nhydragen: '=0.0.1'",
         )
         .unwrap();
         symlink(&target, temporary.path().join("alias")).unwrap();

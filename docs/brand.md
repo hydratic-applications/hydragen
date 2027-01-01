@@ -39,6 +39,45 @@ and what the current layer adds, modifies, or deletes.
 It also reflects **DRY — Don't Repeat Yourself**: shared content retains an
 authoritative source rather than becoming independently maintained copies.
 
+## Support badge artwork and styles
+
+A [Hydragen support badge](badges.md) displays a layer manifest's declared
+Hydragen support, not proof of tested compatibility. Use the original
+[Hydragen icon](assets/hydragen-icon.svg), created by Leyton Blackler, with its
+geometry, transparent cut-throughs, and cyan `#15C8EB` fill unchanged.
+
+The default Shields style is `flat`. All five native styles are supported:
+`flat`, `flat-square`, `plastic`, `for-the-badge`, and `social`. Use standard
+Shields typography and the label **Hydragen**, with white text and `#20262e`
+for both label and value backgrounds where the native style honours them.
+Both `labelColor` and `color` are needed to set the two backgrounds.
+Link the badge to the [Hydragen repository](https://github.com/hydratic-applications/hydragen)
+and use descriptive alt text such as `Declared Hydragen support`. Do not
+manually duplicate the declaration in alt text, where it could become stale.
+
+Native `social` retains its light split layout. The original cyan icon has lower
+contrast there; this is an accepted limitation, not a reason to recolour it.
+Native `for-the-badge` uppercases the label and value: for example,
+`=1.0.0-rc.1+build.7` appears as `=1.0.0-RC.1+BUILD.7`. Prerelease case can affect
+meaning, so choose a case-preserving style when the declaration contains letters.
+There is no casing override.
+
+### Permission to use the icon in support badges
+
+Leyton Blackler, the icon's author, approved this permission:
+
+> Leyton Blackler permits copying, displaying, and redistributing the Hydragen
+> icon as part of a Hydragen support badge in public or private projects,
+> regardless of the project's licence. No attribution notice is required. The
+> badge must not imply endorsement, certification, or tested compatibility.
+> This permission does not relicense Hydragen's software or grant rights to use
+> the icon for unrelated branding.
+
+This narrow permission covers the original icon in support badges, not all
+artwork in the repository. Hydragen's software remains
+[GPL-3.0-or-later](../README.md#license); third-party icons retain their own
+terms in the [third-party notices](../THIRD_PARTY_NOTICES.md#feather-badge-icons).
+
 ## Wordmark
 
 The [Hydragen wordmark](assets/hydragen-wordmark.png) uses

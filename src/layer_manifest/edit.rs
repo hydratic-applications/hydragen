@@ -359,12 +359,12 @@ mod tests {
         std::fs::create_dir(&source).unwrap();
         std::fs::write(
             app.join("layer.json"),
-            r#"{"name":"app","hydragen":"=0.1.0"}"#,
+            r#"{"name":"app","hydragen":"=0.0.1"}"#,
         )
         .unwrap();
         std::fs::write(
             source.join("layer.json"),
-            r#"{"name":"source","hydragen":"=0.1.0","questions":{"q":{"type":"integer"}}}"#,
+            r#"{"name":"source","hydragen":"=0.0.1","questions":{"q":{"type":"integer"}}}"#,
         )
         .unwrap();
         let plan = crate::dependencies::prepare_add(&app, &["../source".into()]).unwrap();
@@ -411,7 +411,7 @@ mod tests {
         assert!(error.source().is_none());
         assert_eq!(layer.document, before);
 
-        layer.document = serde_json::json!({"name": "UPPER", "hydragen": "=0.1.0"});
+        layer.document = serde_json::json!({"name": "UPPER", "hydragen": concat!("=", env!("CARGO_PKG_VERSION"))});
         let before = layer.document.clone();
         let error = append_dependencies_and_answers(&layer, &[], &answers).unwrap_err();
         assert!(matches!(&error, EditError::InvalidCandidate { .. }));
@@ -448,7 +448,7 @@ mod tests {
         parse_source(
             Path::new("/diagnostic-only/layer.json"),
             LayerManifestFormat::Json,
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../old"],"custom":{"keep":true}}"#.into(),
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["../old"],"custom":{"keep":true}}"#.into(),
         )
         .unwrap()
     }
@@ -458,12 +458,12 @@ mod tests {
         let original = original();
         let expected = expected_document(&original, &["../new"]).unwrap();
         for candidate in [
-            r#"{"name":"other","hydragen":"=0.1.0","dependencies":["../old","../new"],"custom":{"keep":true}}"#,
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../old","../new"],"custom":{"keep":false}}"#,
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../new","../old"],"custom":{"keep":true}}"#,
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../old","../new"],"custom":{}}"#,
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../old"],"custom":{"keep":true}}"#,
-            r#"{"name":"app","hydragen":">=0.1.0  <1.0.0","dependencies":["../old","../new"],"custom":{"keep":true}}"#,
+            r#"{"name":"other","hydragen":"=0.0.1","dependencies":["../old","../new"],"custom":{"keep":true}}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["../old","../new"],"custom":{"keep":false}}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["../new","../old"],"custom":{"keep":true}}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["../old","../new"],"custom":{}}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["../old"],"custom":{"keep":true}}"#,
+            r#"{"name":"app","hydragen":">=0.0.1  <1.0.0","dependencies":["../old","../new"],"custom":{"keep":true}}"#,
         ] {
             assert!(matches!(
                 verify_candidate(&original, &expected, candidate.into()),
@@ -477,9 +477,9 @@ mod tests {
         let original = original();
         let expected = expected_document(&original, &["../new"]).unwrap();
         for candidate in [
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../old","../new",],"custom":{"keep":true}}"#,
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../old","../new"],"custom":{"keep":true,"keep":true}}"#,
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["bare-name"],"custom":{"keep":true}}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["../old","../new",],"custom":{"keep":true}}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["../old","../new"],"custom":{"keep":true,"keep":true}}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["bare-name"],"custom":{"keep":true}}"#,
         ] {
             assert!(matches!(
                 verify_candidate(&original, &expected, candidate.into()),
@@ -494,7 +494,7 @@ mod tests {
         let original = parse_source(
             Path::new("/diagnostic-only/layer.json"),
             LayerManifestFormat::Json,
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../old","@team/zulu@1.0.0"],"answers":{"@team/zulu":{"saved":false}},"custom":{"keep":true}}"#.into(),
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["../old","@team/zulu@1.0.0"],"answers":{"@team/zulu":{"saved":false}},"custom":{"keep":true}}"#.into(),
         ).unwrap();
         let mut expected = expected_document(&original, &["../new"]).unwrap();
         expected["answers"]["@team/zulu"]["new"] =

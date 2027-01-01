@@ -67,7 +67,7 @@ fn layer(directory: &Path, name: &str) {
     fs::create_dir_all(directory).unwrap();
     fs::write(
         directory.join("layer.json"),
-        json!({"name": name, "hydragen":"=0.1.0"}).to_string(),
+        json!({"name": name, "hydragen":"=0.0.1"}).to_string(),
     )
     .unwrap();
 }
@@ -77,7 +77,7 @@ fn stored_missing_reference_escapes_heading_and_path_without_losing_layout() {
     let root = tempfile::tempdir().unwrap();
     let reference = "./missing\u{1b}[2J\u{1b}[Hforged-success\r\n\t\u{7f}\u{85}\u{202e}\u{2028}";
     let original =
-        json!({"name": "app", "hydragen":"=0.1.0", "dependencies": [reference]}).to_string();
+        json!({"name": "app", "hydragen":"=0.0.1", "dependencies": [reference]}).to_string();
     fs::write(root.path().join("layer.json"), &original).unwrap();
     let output = run(root.path(), &["add", "../new"]);
     assert!(!output.status.success());
@@ -160,7 +160,7 @@ fn current_directory_duplicate_warnings_and_missing_paths_are_safe() {
     let root = tempfile::tempdir().unwrap();
     let app = root.path().join("app\u{1b}[H\r\n\t");
     layer(&app, "app");
-    fs::write(app.join("layer.yaml"), "name: app\nhydragen: =0.1.0\n").unwrap();
+    fs::write(app.join("layer.yaml"), "name: app\nhydragen: =0.0.1\n").unwrap();
     let output = run(&app, &["add", "./missing\u{1b}[2J\n"]);
     assert!(!output.status.success());
     let stderr = safe_text(&output.stderr);
@@ -230,11 +230,11 @@ fn representation_refusal_under_control_containing_directory_keeps_path_safe() {
     fs::create_dir(&app).unwrap();
     let nested = app.join("src");
     fs::create_dir(&nested).unwrap();
-    let original = "name = 'app'\nhydragen = '=0.1.0'\n";
+    let original = "name = 'app'\nhydragen = '=0.0.1'\n";
     fs::write(app.join("layer.toml"), original).unwrap();
     let rules = root.path().join("rules");
     fs::create_dir(&rules).unwrap();
-    let source = r#"{"name":"rules","hydragen":"=0.1.0","questions":{"q":true}}"#;
+    let source = r#"{"name":"rules","hydragen":"=0.0.1","questions":{"q":true}}"#;
     fs::write(rules.join("layer.json"), source).unwrap();
     let output = run(
         &nested,
@@ -270,7 +270,7 @@ fn answer_key_collision_references_are_inert_and_checked_without_opening_sources
     fs::create_dir(&app).unwrap();
     let reference = "../missing\x1b[2J\n~\u{202e}";
     let original =
-        serde_json::json!({"hydragen":"=0.1.0", "name":"app","dependencies":[reference,reference]})
+        serde_json::json!({"hydragen":"=0.0.1", "name":"app","dependencies":[reference,reference]})
             .to_string();
     let path = app.join("layer.json");
     fs::write(&path, &original).unwrap();
@@ -296,23 +296,23 @@ fn parser_errors_from_all_formats_cannot_create_terminal_commands_or_lines() {
     for (filename, source) in [
         (
             "layer.yaml",
-            "name: app\nhydragen: =0.1.0\ncustom: \"bad\u{1b}[2J\"\n",
+            "name: app\nhydragen: =0.0.1\ncustom: \"bad\u{1b}[2J\"\n",
         ),
         (
             "layer.yml",
-            "name: app\nhydragen: =0.1.0\ncustom: \"bad\u{1b}[2J\"\n",
+            "name: app\nhydragen: =0.0.1\ncustom: \"bad\u{1b}[2J\"\n",
         ),
         (
             "layer.toml",
-            "name = 'app'\nhydragen = \"=0.1.0\"\ncustom = \"bad\u{1b}[2J\"\n",
+            "name = 'app'\nhydragen = \"=0.0.1\"\ncustom = \"bad\u{1b}[2J\"\n",
         ),
         (
             "layer.json",
-            "{\"name\":\"app\",\"hydragen\":\"=0.1.0\",\"custom\":\"bad\u{1b}[2J\"}",
+            "{\"name\":\"app\",\"hydragen\":\"=0.0.1\",\"custom\":\"bad\u{1b}[2J\"}",
         ),
         (
             "layer.jsonc",
-            "{\"name\":\"app\",\"hydragen\":\"=0.1.0\",\"custom\":\"bad\u{1b}[2J\"}",
+            "{\"name\":\"app\",\"hydragen\":\"=0.0.1\",\"custom\":\"bad\u{1b}[2J\"}",
         ),
     ] {
         fs::write(root.path().join(filename), source).unwrap();

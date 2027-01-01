@@ -950,7 +950,7 @@ mod tests {
             root.path().join("layer.json"),
             json!({
                 "name": "app",
-                "hydragen": "=0.1.0",
+                "hydragen": concat!("=", env!("CARGO_PKG_VERSION")),
                 "dependencies": ["../missing", "./invalid", r"C:\foreign", "@team/ui@1.2.3"],
                 "answers": {"../missing": {"legacy": null}}
             })
@@ -985,10 +985,10 @@ mod tests {
         let source = root.path().join("source");
         fs::create_dir(&source).unwrap();
         let source_path = source.join("layer.json");
-        fs::write(&source_path, r#"{"name":"rules","hydragen":"=0.1.0"}"#).unwrap();
+        fs::write(&source_path, r#"{"name":"rules","hydragen":"=0.0.1"}"#).unwrap();
         fs::write(
             root.path().join("layer.json"),
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["./source"]}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["./source"]}"#,
         )
         .unwrap();
         let mut cache = IdentityCache::default();
@@ -1025,10 +1025,10 @@ mod tests {
         let source = root.path().join("source");
         fs::create_dir(&source).unwrap();
         let source_path = source.join("layer.json");
-        fs::write(&source_path, r#"{"name":"rules","hydragen":"=0.1.0"}"#).unwrap();
+        fs::write(&source_path, r#"{"name":"rules","hydragen":"=0.0.1"}"#).unwrap();
         fs::write(
             root.path().join("layer.json"),
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["./source"]}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["./source"]}"#,
         )
         .unwrap();
         let mut plan = prepare_with(root.path(), &requests(&["./source"]), |_, _, _, _| {
@@ -1059,7 +1059,7 @@ mod tests {
         fs::write(
             root.path().join("layer.json"),
             json!({
-                "name": "app", "hydragen": "=0.1.0",
+                "name": "app", "hydragen": concat!("=", env!("CARGO_PKG_VERSION")),
                 "dependencies": ["./first", "./second", "pub@1.0.0"]
             })
             .to_string(),
@@ -1098,7 +1098,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         fs::write(
             root.path().join("layer.json"),
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["./source"]}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["./source"]}"#,
         )
         .unwrap();
         let failure = prepare_with(root.path(), &requests(&["name"]), |_, _, _, _| {
@@ -1124,7 +1124,7 @@ mod tests {
     fn unrepresentable_candidate_is_refused_before_staging_or_replacement() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("layer.toml");
-        let original = "name = 'app'\nhydragen = '=0.1.0'\ndependencies = ['./missing']\n";
+        let original = "name = 'app'\nhydragen = '=0.0.1'\ndependencies = ['./missing']\n";
         fs::write(&path, original).unwrap();
         let mut plan = prepare_remove(root.path(), &requests(&["./missing"])).unwrap();
         // Simulate an unrepresentable intended value at the preparation boundary.
@@ -1142,7 +1142,7 @@ mod tests {
         fs::write(
             root.path().join("layer.json"),
             json!({
-                "name":"app", "hydragen":"=0.1.0", "dependencies":["./a","./b"]
+                "name":"app", "hydragen":concat!("=", env!("CARGO_PKG_VERSION")), "dependencies":["./a","./b"]
             })
             .to_string(),
         )

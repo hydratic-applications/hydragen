@@ -11,6 +11,7 @@ mod diagnostic_style_support;
 struct Token {
     text: String,
     string: bool,
+    offset: usize,
 }
 
 // Only tokens needed for sink detection: comments and whitespace cannot hide an
@@ -51,6 +52,7 @@ fn tokens(source: &str) -> Vec<Token> {
             result.push(Token {
                 text: source[start..i.min(bytes.len())].to_owned(),
                 string: true,
+                offset: start - 1,
             });
             i += 1;
         } else if bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' {
@@ -61,6 +63,7 @@ fn tokens(source: &str) -> Vec<Token> {
             result.push(Token {
                 text: source[start..i].to_owned(),
                 string: false,
+                offset: start,
             });
         } else {
             // ASCII punctuation is enough; skip an entire Unicode character.
@@ -68,6 +71,7 @@ fn tokens(source: &str) -> Vec<Token> {
             result.push(Token {
                 text: ch.to_string(),
                 string: false,
+                offset: i,
             });
             i += ch.len_utf8();
         }
@@ -237,9 +241,9 @@ fn function(source: &str, name: &str) -> String {
         .unwrap_or_else(|| panic!("missing delivery boundary {name}"));
     let body = &source[start..];
     let open = body.find('{').unwrap();
+    let content = &body[open + 1..];
     let mut depth = 1;
-    let mut result = String::new();
-    for token in tokens(&body[open + 1..]) {
+    for token in tokens(content) {
         if !token.string {
             if token.text == "{" {
                 depth += 1;
@@ -249,18 +253,13 @@ fn function(source: &str, name: &str) -> String {
             }
         }
         if depth == 0 {
-            break;
-        }
-        if token.string {
-            result.push('"');
-            result.push_str(&token.text);
-            result.push('"');
-        } else {
-            result.push_str(&token.text);
+            // Keep the original lexical boundaries. Reassembling token text
+            // without separators merges `return super` into `returnsuper`,
+            // and can manufacture comments from separate punctuation tokens.
+            return content[..token.offset].to_owned();
         }
     }
-    assert_eq!(depth, 0, "unterminated guarded function {name}");
-    result
+    panic!("unterminated guarded function {name}");
 }
 
 fn boundary(source: &str, name: &str, required: &str) {
@@ -334,6 +333,47 @@ fn new_prose_labels_and_plain_body_delivery_cannot_bypass_shared_composition() {
     }
     let diagnostics = fs::read_to_string(root.join("src/diagnostics.rs")).unwrap();
     boundary(&diagnostics, "render_error", ".render(presentation)");
+    let operations = fs::read_to_string(root.join("src/diagnostics/operations.rs")).unwrap();
+    boundary(
+        &operations,
+        "diagnostic_in",
+        "super::badge_install::diagnostic_in(",
+    );
+    boundary(
+        &operations,
+        "diagnostic_in",
+        "super::badges::diagnostic_in(",
+    );
+    boundary(&operations, "diagnostic_in", ".diagnostic_in(paths)");
+    let badge_command = fs::read_to_string(root.join("src/badge_install_command.rs")).unwrap();
+    boundary(
+        &badge_command,
+        "compact_cancellation",
+        ".render(presentation)",
+    );
+    // Badge controls/snippets keep native rendering. Guard only their compact
+    // diagnostic adapters, not unrelated native prompts or immutable snippets.
+    for filename in [
+        "src/badge_install_command.rs",
+        "src/badge_install_execute.rs",
+        "src/badge_init_command.rs",
+        "src/interaction/badge_handoff.rs",
+    ] {
+        let source = fs::read_to_string(root.join(filename)).unwrap();
+        let adapter = function(&source, "diagnostic_in");
+        assert!(
+            prose_bypasses(&adapter).is_empty(),
+            "untyped badge diagnostic label in {filename}"
+        );
+        assert!(
+            formatted_prose_bypasses(&adapter).is_empty(),
+            "lost badge literal boundary in {filename}"
+        );
+        assert!(
+            !adapter.contains(".body("),
+            "flattened badge delivery in {filename}"
+        );
+    }
     boundary(&diagnostics, "report_observation", "report_observation_to(");
     boundary(&diagnostics, "report_observation_to", "report_warning_to(");
     boundary(&diagnostics, "report_warning", "report_warning_to(");
@@ -441,6 +481,60 @@ fn formatted_prose_guard_rejects_data_but_keeps_explicit_literals_and_authored_c
                 "presentation.diagnostic_parts("
             ))
             .is_err()
+        );
+    }
+}
+
+#[test]
+fn returned_badge_adapter_boundaries_keep_lexical_separation_and_reject_mutants() {
+    let source = r#"
+        fn diagnostic(error: &Error) {
+            unrelated();
+        }
+        fn diagnostic_in(error: &Error, paths: &PathContext) {
+            // A comment brace must not end this function: }
+            if explicit {
+                return super::badge_install::diagnostic_in(error, paths,);
+            }
+            if offline {
+                return super::badges::diagnostic_in(error, paths);
+            }
+            return error.diagnostic_in(paths);
+        }
+        fn unrelated_after() { model.body(); }
+    "#;
+    let extracted = function(source, "diagnostic_in");
+    assert!(extracted.contains("return super::badge_install::diagnostic_in"));
+    assert!(!extracted.contains("unrelated_after"));
+    assert!(!extracted.contains("model.body()"));
+    for required in [
+        "super::badge_install::diagnostic_in(",
+        "super::badges::diagnostic_in(",
+        ".diagnostic_in(paths)",
+    ] {
+        boundary(source, "diagnostic_in", required);
+    }
+
+    for mutant in [
+        // A string/comment cannot stand in for the actual typed adapter call.
+        r#"fn diagnostic_in() { native("super::badge_install::diagnostic_in("); }"#,
+        "fn diagnostic_in() { /* super::badge_install::diagnostic_in( */ native(); }",
+        // A real call in a neighbouring function cannot satisfy this boundary.
+        "fn diagnostic() { return super::badge_install::diagnostic_in(error, paths); } fn diagnostic_in() { native(); }",
+        "fn diagnostic_in() { return super::badge_install::diagnostic(error, paths); }",
+        // Even with the required call present, flattening remains forbidden.
+        "fn diagnostic_in() { return super::badge_install::diagnostic_in(error, paths).body(); }",
+        "fn diagnostic_in() { let model = super::badge_install::diagnostic_in(error, paths); return model . /* opaque comment */ body (); }",
+        "fn diagnostic_in() { let model = super::badge_install::diagnostic_in(error, paths); return presentation.diagnostic(model); }",
+    ] {
+        assert!(
+            std::panic::catch_unwind(|| boundary(
+                mutant,
+                "diagnostic_in",
+                "super::badge_install::diagnostic_in("
+            ))
+            .is_err(),
+            "badge adapter mutant bypassed structured-delivery guard: {mutant}"
         );
     }
 }

@@ -28,11 +28,11 @@ fn actual_question_and_schema_delivery_keeps_context_before_tips_and_related_row
             let rules = root.path().join("rules");
             fs::create_dir(&app).unwrap();
             fs::create_dir(&rules).unwrap();
-            let original = b"name: app\nhydragen: =0.1.0\n";
+            let original = b"name: app\nhydragen: =0.0.1\n";
             fs::write(app.join("layer.yaml"), original).unwrap();
             fs::write(
                 rules.join("layer.json"),
-                json!({"hydragen":"=0.1.0", "name":"rules","questions":questions}).to_string(),
+                json!({"hydragen":"=0.0.1", "name":"rules","questions":questions}).to_string(),
             )
             .unwrap();
             let mut args = vec!["add", "../rules", "--non-interactive"];
@@ -94,7 +94,7 @@ fn label_like_hostile_source_data_stays_inert_and_ordinary_unicode_is_not_double
     let root = tempfile::tempdir().unwrap();
     let app = root.path().join("app");
     fs::create_dir(&app).unwrap();
-    let original = b"name: app\nhydragen: =0.1.0\n";
+    let original = b"name: app\nhydragen: =0.0.1\n";
     fs::write(app.join("layer.yaml"), original).unwrap();
     let source = "../Tip: 配置\\literal\nCause:\x1b[2J\u{202e}";
     for width in [32, 80] {
@@ -128,10 +128,10 @@ fn added_dependency_with_recorded_answers_has_only_the_dependency_completion() {
     let rules = root.path().join("rules");
     fs::create_dir(&app).unwrap();
     fs::create_dir(&rules).unwrap();
-    fs::write(app.join("layer.yaml"), "name: app\nhydragen: =0.1.0\n").unwrap();
+    fs::write(app.join("layer.yaml"), "name: app\nhydragen: =0.0.1\n").unwrap();
     fs::write(
         rules.join("layer.json"),
-        json!({"hydragen":"=0.1.0", "name":"rules","questions":{"variant":{"type":"boolean"}}})
+        json!({"hydragen":"=0.0.1", "name":"rules","questions":{"variant":{"type":"boolean"}}})
             .to_string(),
     )
     .unwrap();

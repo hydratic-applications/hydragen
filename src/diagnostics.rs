@@ -31,6 +31,18 @@ impl std::error::Error for LayerContextError {
     }
 }
 
+/// Inspect the underlying command error without discarding its owning wrapper.
+/// Only this module's typed context wrappers are peeled, never arbitrary source
+/// chains (which may contain independently meaningful failure or ownership data).
+pub(crate) fn original_error<'a>(
+    mut error: &'a (dyn std::error::Error + 'static),
+) -> &'a (dyn std::error::Error + 'static) {
+    while let Some(contextual) = error.downcast_ref::<LayerContextError>() {
+        error = contextual.source.as_ref();
+    }
+    error
+}
+
 pub(crate) fn in_layer(
     source: Box<dyn std::error::Error>,
     root: &std::path::Path,
@@ -56,6 +68,14 @@ pub(crate) fn in_layer(
 }
 
 mod add_verification;
+mod badge_install;
+pub(crate) use badge_install::ledger_details as badge_ledger_details;
+pub(crate) use badge_install::preflight_in as badge_install_preflight_in;
+pub(crate) use badge_install::{
+    execution_diagnostic as badge_execution_diagnostic,
+    verification_diagnostic as badge_verification_diagnostic,
+};
+mod badges;
 mod content;
 mod io_context;
 mod operations;
@@ -64,6 +84,9 @@ pub(crate) mod removal;
 
 pub(crate) use removal::RemoveCommandError;
 
+pub(crate) use badge_install::diagnostic as badge_install_invocation;
+pub(crate) use badge_install::preflight as badge_install_preflight;
+pub(crate) use badges::diagnostic as badge_diagnostic;
 pub(crate) use io_context::{CliIoError, CompletionChannel};
 
 #[derive(Debug)]
@@ -153,6 +176,21 @@ impl std::error::Error for AddCommandError {
 #[cfg(test)]
 pub fn error_message(error: &(dyn std::error::Error + 'static)) -> String {
     operations::diagnostic(error).body()
+}
+
+/// Init badge integration retains this structured creation state before moving
+/// its owner into the invocation error. Do not flatten and reparse the body.
+pub(crate) fn init_creation(
+    error: &hydragen::InitCreationError,
+) -> crate::diagnostic_body::Diagnostic {
+    operations::creation(error)
+}
+
+pub(crate) fn init_creation_in(
+    error: &hydragen::InitCreationError,
+    paths: &PathContext,
+) -> crate::diagnostic_body::Diagnostic {
+    operations::creation_in(error, paths)
 }
 
 /// Keep roles intact through the terminal boundary; Display/body is plain only.
@@ -315,6 +353,40 @@ mod tests {
     use super::*;
     use hydragen::{InitCreationError, InitError};
     use std::fs;
+
+    #[test]
+    fn original_error_peels_only_owned_layer_context_not_arbitrary_sources() {
+        #[derive(Debug)]
+        struct Retained(io::Error);
+        impl fmt::Display for Retained {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                fmt::Display::fmt(&self.0, f)
+            }
+        }
+        impl std::error::Error for Retained {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                Some(&self.0)
+            }
+        }
+        let retained: Box<dyn std::error::Error> = Box::new(Retained(io::Error::other("original")));
+        let first = in_layer(
+            retained,
+            std::path::Path::new("/repo"),
+            std::path::Path::new("/repo/sub"),
+        );
+        let second = in_layer(
+            first,
+            std::path::Path::new("/repo"),
+            std::path::Path::new("/repo/sub"),
+        );
+        let original = original_error(second.as_ref());
+        assert!(original.is::<Retained>());
+        assert!(original.source().unwrap().is::<io::Error>());
+        assert!(
+            second.is::<LayerContextError>(),
+            "inspection does not consume the owning context"
+        );
+    }
 
     fn failed_observation(path: PathBuf) -> CreatedLayerManifest {
         use hydragen::layer_manifest::schema;
@@ -924,7 +996,7 @@ mod tests {
                 decorated: true,
                 basic: false,
             };
-            let styled = presentation.diagnostic(Severity::Error, &message);
+            let styled = render_error(&error, presentation);
             assert!(styled.contains("\u{1b}[31m"), "{styled:?}");
             assert!(!styled.contains("\u{1b}[2J"), "{styled:?}");
             let plain = console::strip_ansi_codes(&styled);
@@ -1026,15 +1098,20 @@ mod tests {
         fs::write(directory.path().join("layer.json"), "{}").unwrap();
         fs::write(directory.path().join("layer.yaml"), "[").unwrap();
         let discovery = hydragen::discover(directory.path()).unwrap();
-        let warning = duplicate_warning(&discovery).unwrap().body();
+        let warning_model = duplicate_warning(&discovery).unwrap();
+        let warning = warning_model.body();
+        assert!(warning.contains("layer.yaml and layer.json."));
+        assert!(warning.contains("layer.yaml takes priority"));
         let error = discovery.load().unwrap_err();
         let output = format!(
-            "{}\nError: {error}\n",
-            Presentation {
-                decorated: false,
-                basic: false
-            }
-            .diagnostic(Severity::Warning, &warning)
+            "{}Error: {error}\n",
+            warning_model.render_severity(
+                Presentation {
+                    decorated: false,
+                    basic: false
+                },
+                Severity::Warning
+            )
         );
         assert!(output.starts_with("Warning: Multiple layer manifests"));
         assert!(output.contains("layer.yaml and layer.json."));
@@ -1094,20 +1171,24 @@ mod tests {
                 directory: "/project".into(),
             }),
         };
-        let warning = observation_warning(&created).unwrap().body();
+        let warning_model = observation_warning(&created).unwrap();
+        let warning = warning_model.body();
         assert!(warning.contains("was created, but duplicate checking failed."));
         assert!(warning.contains("No layer manifest found in '.'."));
         assert!(warning.contains("Inspect the reported paths"));
         assert!(!warning.contains("hydragen init"));
         assert!(!warning.contains("No files were changed"));
         for decorated in [false, true] {
-            let output = Presentation {
-                decorated,
-                basic: false,
-            }
-            .diagnostic(Severity::Warning, &warning);
+            let output = warning_model.render_severity(
+                Presentation {
+                    decorated,
+                    basic: false,
+                },
+                Severity::Warning,
+            );
             assert_eq!(output.matches("Warning:").count(), 1);
-            assert!(output.lines().skip(1).all(|line| !line.contains('\x1b')));
+            assert!(output.contains(&crate::help::diagnostic_label("Tip:", decorated)));
+            crate::diagnostic_body::assert_neutral_supporting(&output);
         }
     }
 

@@ -13,6 +13,7 @@ use crate::{Author, Metadata};
 mod decode;
 pub mod edit;
 mod encode;
+pub mod reporting;
 pub mod schema;
 
 pub use encode::encode_document;
@@ -184,6 +185,8 @@ fn ensure_compatibility_ready(
     })
 }
 
+/// Shared selected-only I/O, without validation or eligibility policy.
+/// Callers prepare their required schema/runtime machinery before reading.
 fn read_selected(
     discovery: &LayerManifestDiscovery,
 ) -> Result<(&LayerManifestCandidate, String), LayerManifestError> {
@@ -259,15 +262,7 @@ pub fn parse_source(
     let observed = observe_source(path, format, source)?;
     check_observed_compatibility(&observed)?;
     let document = observed.document;
-    let questions =
-        schema::validate_and_compile(&document).map_err(|source| LayerManifestError::Metadata {
-            path: path.to_owned(),
-            source: MetadataError::from(source),
-        })?;
-    let metadata = extract_metadata(&document).map_err(|source| LayerManifestError::Metadata {
-        path: path.to_owned(),
-        source,
-    })?;
+    let (metadata, questions) = validate_content(path, &document)?;
     Ok(LoadedLayerManifest {
         path: path.to_owned(),
         format,
@@ -280,6 +275,25 @@ pub fn parse_source(
         source: observed.source,
         questions,
     })
+}
+
+/// Complete content checks shared by operational loading (after eligibility)
+/// and reporting. Offline answer associations and question compilation must not
+/// be skipped by either route.
+fn validate_content(
+    path: &Path,
+    document: &Value,
+) -> Result<(Metadata, crate::questions::schema::CompiledQuestions), LayerManifestError> {
+    let questions =
+        schema::validate_and_compile(document).map_err(|source| LayerManifestError::Metadata {
+            path: path.to_owned(),
+            source: MetadataError::from(source),
+        })?;
+    let metadata = extract_metadata(document).map_err(|source| LayerManifestError::Metadata {
+        path: path.to_owned(),
+        source,
+    })?;
+    Ok((metadata, questions))
 }
 
 /// Check operational eligibility without requiring unrelated metadata, questions,
@@ -637,7 +651,7 @@ mod compatibility_tests {
         let observed = observe_source(
             Path::new("layer.json"),
             LayerManifestFormat::Json,
-            json!({"name":false,"hydragen":"=0.1.0","questions":[false]}).to_string(),
+            json!({"name":false,"hydragen":concat!("=", env!("CARGO_PKG_VERSION")),"questions":[false]}).to_string(),
         )
         .unwrap();
         check_observed_compatibility(&observed).unwrap();
@@ -954,7 +968,7 @@ mod compatibility_tests {
                 "name":"example",
                 "author":{"name":"A","email":"a@example.invalid"},
                 "description":"Purpose",
-                "hydragen":">=0.1.0   <99.0.0",
+                "hydragen":">=0.0.1   <99.0.0",
                 "dependencies":[],
                 "questions":{},
                 "answers":{},
@@ -963,7 +977,7 @@ mod compatibility_tests {
             let bytes = encode_document(&document, format).unwrap();
             let source = String::from_utf8(bytes.clone()).unwrap();
             let loaded = parse_source(Path::new(format.filename()), format, source).unwrap();
-            assert_eq!(loaded.compatibility, ">=0.1.0   <99.0.0");
+            assert_eq!(loaded.compatibility, ">=0.0.1   <99.0.0");
             assert_eq!(loaded.document, document);
             let candidate = edit::append_dependencies(&loaded, &["../shared"]).unwrap();
             let updated = parse_source(Path::new(format.filename()), format, candidate).unwrap();

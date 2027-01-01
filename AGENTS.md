@@ -902,6 +902,43 @@ layer manifest discovery or loading, schema preparation, prompts, or writes.
 Test both captured-output execution and real terminal sessions, with bounded
 waits and child-process cleanup.
 
+### Repository support badges
+
+Keep badge work separate from ordinary init/add. A support badge displays the
+layer author's complete `hydragen` declaration, not a release version, certification,
+or proof of tested compatibility. Use the maintained original icon, URL builders,
+structural recognition and schema-backed validation; never load runtime assets
+from OpenSpec or introduce another declaration grammar.
+
+`repo refresh badge` and `repo check badge` are prompt-free and offline. They
+confirm the invocation working-tree root without redirecting a nested invocation.
+Check never writes; refresh may update only one unambiguous stored-text badge's
+declaration. Neither edits the layer manifest, fetches images or inspects remote
+enforcement. Reporting validation does not grant operational compatibility.
+
+Installation requires operational eligibility and its own verified plan. Ordinary,
+flag-only and non-opted-in init retain their existing layer-manifest-only write
+policy. Once installation is available, eligible guided badge consent may permit
+only the scoped README/checker writes in the plan; it is not authority to alter
+Git state or repository settings. Init must create its layer manifest exclusively
+and report duplicate observations before managed badge writes. Explicit installation
+must leave its layer manifest unchanged.
+
+Remote required-check changes require separate explicit enforcement intent.
+Omission never means remove, inspect or assert the health of remote enforcement.
+Keep any authorised mutation additive and app-bound, preserve existing protections,
+and report local, configured, execution-unverified and uncertain states separately.
+No badge operation authorises login, broader scopes, Actions enablement, visibility
+changes, commits or pushes. Implementation tests must use fixtures unless real
+integration access and mutations were separately authorised.
+
+Production installation remains gated on genuine published tooling and a public
+tagged recipe identity; see the
+[readiness record](openspec/changes/add-layer-support-badges/distribution-readiness.md).
+Do not bypass that gate with invented pins, incidental publication or a partial
+success claim. Pure preparation/template tests do not establish live rendering,
+published-package behaviour, CI execution or required-rule acceptance.
+
 ### Local dependency addition
 
 Require explicit source arguments for `hydragen add <source> [<source> ...]`.

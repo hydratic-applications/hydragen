@@ -23,6 +23,203 @@ pub(super) enum Failure {
     Abandoned,
 }
 
+// Explicitly supplied by one test; no ambient observer or release logging.
+#[cfg(test)]
+// Snapshot fields are intentionally consumed by derived Debug, not acceptance logic.
+#[allow(dead_code)]
+pub(super) mod diagnostic {
+    use super::*;
+    use std::sync::Mutex;
+
+    pub const CAPACITY: usize = 64;
+
+    #[derive(Clone, Copy, Debug)]
+    pub enum Lane {
+        Identity,
+        Context,
+        Worker,
+        Parent,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    pub enum Stop {
+        SourceDeadline,
+        Inactive,
+        Reservation,
+        Overflow,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    pub enum CaptureState {
+        Ready,
+        Missing,
+        Io(io::ErrorKind, Option<i32>),
+        Panicked,
+        Overflow,
+        Unfinished,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    pub enum TestOutcome {
+        ContextPidTimeout,
+        Completed,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    pub enum Event {
+        Admission,
+        Stop(Stop),
+        SpawnAttempt,
+        SpawnResult(Result<(), (io::ErrorKind, Option<i32>)>),
+        CaptureSetup(usize, CaptureState),
+        ChildStatus(bool, Option<i32>),
+        WaitError(io::ErrorKind, Option<i32>),
+        Cleanup {
+            acknowledged: bool,
+            captures_finished: [Option<bool>; 2],
+        },
+        CaptureResult(usize, CaptureState),
+        Return(Result<(), Failure>),
+        IdentityPublicationCompleted,
+        CallbackEntry,
+        WorkerStarted,
+        WorkerBodyCompleted,
+        WorkerObserved {
+            finished: bool,
+        },
+        FinalOutcome(TestOutcome),
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    pub struct Entry {
+        pub lane: Lane,
+        pub logical_elapsed: Duration,
+        pub deadline_elapsed: Option<Duration>,
+        pub real_elapsed: Duration,
+        pub event: Event,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    pub struct History {
+        pub entries: [Option<Entry>; CAPACITY],
+        pub len: usize,
+        pub truncated: bool,
+    }
+
+    pub struct Observer {
+        base: Instant,
+        real_start: Instant,
+        history: Mutex<History>,
+        lost: AtomicBool,
+        context_capture_setups: std::sync::atomic::AtomicU8,
+    }
+
+    impl Observer {
+        pub fn new(base: Instant) -> Self {
+            Self {
+                base,
+                real_start: Instant::now(),
+                history: Mutex::new(History {
+                    entries: [None; CAPACITY],
+                    len: 0,
+                    truncated: false,
+                }),
+                lost: AtomicBool::new(false),
+                context_capture_setups: std::sync::atomic::AtomicU8::new(0),
+            }
+        }
+
+        pub fn record(
+            &self,
+            lane: Lane,
+            context: &Context,
+            deadline: Option<Instant>,
+            event: Event,
+        ) {
+            let entry = Entry {
+                lane,
+                logical_elapsed: context.now().saturating_duration_since(self.base),
+                deadline_elapsed: deadline.map(|time| time.saturating_duration_since(self.base)),
+                real_elapsed: self.real_start.elapsed(),
+                event,
+            };
+            // Never wait for a recorder, panic on poison, or hold this lock
+            // across a child operation, callback, or schema publication.
+            let retained = if let Ok(mut history) = self.history.try_lock() {
+                let index = history.len;
+                if index < CAPACITY {
+                    history.entries[index] = Some(entry);
+                    history.len += 1;
+                    true
+                } else {
+                    history.truncated = true;
+                    false
+                }
+            } else {
+                self.lost.store(true, Ordering::Relaxed);
+                false
+            };
+            // Readiness polling must not contend with the history writer and
+            // manufacture dropped evidence. Publish only retained setup events.
+            if retained
+                && matches!(lane, Lane::Context)
+                && let Event::CaptureSetup(index @ 0..=1, CaptureState::Ready) = event
+            {
+                self.context_capture_setups
+                    .fetch_or(1 << index, Ordering::Release);
+            }
+        }
+
+        pub fn context_capture_setups_ready(&self) -> bool {
+            self.context_capture_setups.load(Ordering::Acquire) == 0b11
+        }
+
+        pub fn snapshot(&self) -> Option<History> {
+            self.history.try_lock().ok().map(|history| {
+                let mut copy = *history;
+                copy.truncated |= self.lost.load(Ordering::Relaxed);
+                copy
+            })
+        }
+    }
+
+    pub struct Observation<'a> {
+        pub observer: &'a Observer,
+        pub lane: Lane,
+    }
+
+    impl Observation<'_> {
+        pub fn record(&self, context: &Context, deadline: Option<Instant>, event: Event) {
+            self.observer.record(self.lane, context, deadline, event);
+        }
+    }
+}
+
+// In non-test builds these checks are exactly the original expressions.
+#[cfg(not(test))]
+macro_rules! observed_check {
+    ($observation:ident, $context:ident, $deadline:ident, $reason:ident, $value:expr) => {
+        $value
+    };
+}
+
+#[cfg(test)]
+macro_rules! observed_check {
+    ($observation:ident, $context:ident, $deadline:ident, $reason:ident, $value:expr) => {{
+        let value = $value;
+        if value {
+            if let Some(observation) = $observation {
+                observation.record(
+                    $context,
+                    $deadline,
+                    diagnostic::Event::Stop(diagnostic::Stop::$reason),
+                );
+            }
+        }
+        value
+    }};
+}
+
 struct Reservation(Context);
 impl Drop for Reservation {
     fn drop(&mut self) {
@@ -79,7 +276,32 @@ fn run_with_spawn(
     source_deadline: Option<Instant>,
     spawn: impl FnOnce(CommandWrap) -> io::Result<Box<dyn ChildWrapper>>,
 ) -> Result<Vec<u8>, Failure> {
-    run_owned(command, context, source_deadline, spawn, capture)
+    run_owned(
+        command,
+        context,
+        source_deadline,
+        spawn,
+        capture,
+        #[cfg(test)]
+        None,
+    )
+}
+
+#[cfg(test)]
+pub(super) fn run_observed(
+    command: Command,
+    context: &Context,
+    deadline: Option<Instant>,
+    observation: &diagnostic::Observation<'_>,
+) -> Result<Vec<u8>, Failure> {
+    run_owned(
+        command,
+        context,
+        deadline,
+        |mut command| command.spawn(),
+        capture,
+        Some(observation),
+    )
 }
 
 fn run_owned(
@@ -88,12 +310,33 @@ fn run_owned(
     source_deadline: Option<Instant>,
     spawn: impl FnOnce(CommandWrap) -> io::Result<Box<dyn ChildWrapper>>,
     mut capture_reader: impl FnMut(Box<dyn Read + Send>) -> io::Result<Capture>,
+    #[cfg(test)] observation: Option<&diagnostic::Observation<'_>>,
 ) -> Result<Vec<u8>, Failure> {
-    if source_deadline.is_some_and(|deadline| context.now() >= deadline)
-        || !context.reserve_process()
-    {
+    #[cfg(test)]
+    let record = |event| {
+        if let Some(observation) = observation {
+            observation.record(context, source_deadline, event);
+        }
+    };
+    if observed_check!(
+        observation,
+        context,
+        source_deadline,
+        SourceDeadline,
+        source_deadline.is_some_and(|deadline| context.now() >= deadline)
+    ) || observed_check!(
+        observation,
+        context,
+        source_deadline,
+        Reservation,
+        !context.reserve_process()
+    ) {
+        #[cfg(test)]
+        record(diagnostic::Event::Return(Err(Failure::Unavailable)));
         return Err(Failure::Unavailable);
     }
+    #[cfg(test)]
+    record(diagnostic::Event::Admission);
     let _reservation = Reservation(context.clone());
     command
         .stdin(Stdio::null())
@@ -105,10 +348,35 @@ fn run_owned(
     #[cfg(windows)]
     command.wrap(process_wrap::std::JobObject);
     // OS spawn and every child operation are deliberately outside the state lock.
-    let mut child = spawn(command).map_err(|_| Failure::Unavailable)?;
+    #[cfg(test)]
+    record(diagnostic::Event::SpawnAttempt);
+    let mut child = spawn(command).map_err(|_error| {
+        #[cfg(test)]
+        {
+            record(diagnostic::Event::SpawnResult(Err((
+                _error.kind(),
+                _error.raw_os_error(),
+            ))));
+            record(diagnostic::Event::Return(Err(Failure::Unavailable)));
+        }
+        Failure::Unavailable
+    })?;
+    #[cfg(test)]
+    record(diagnostic::Event::SpawnResult(Ok(())));
     let mut captures = Vec::with_capacity(2);
-    let mut failed =
-        !context.active() || source_deadline.is_some_and(|deadline| context.now() >= deadline);
+    let mut failed = observed_check!(
+        observation,
+        context,
+        source_deadline,
+        Inactive,
+        !context.active()
+    ) || observed_check!(
+        observation,
+        context,
+        source_deadline,
+        SourceDeadline,
+        source_deadline.is_some_and(|deadline| context.now() >= deadline)
+    );
     if !failed {
         for reader in [
             child
@@ -120,7 +388,21 @@ fn run_owned(
                 .take()
                 .map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
         ] {
-            match reader.map(&mut capture_reader) {
+            #[cfg(test)]
+            let index = captures.len();
+            let captured = reader.map(&mut capture_reader);
+            #[cfg(test)]
+            record(diagnostic::Event::CaptureSetup(
+                index,
+                match &captured {
+                    Some(Ok(_)) => diagnostic::CaptureState::Ready,
+                    Some(Err(error)) => {
+                        diagnostic::CaptureState::Io(error.kind(), error.raw_os_error())
+                    }
+                    None => diagnostic::CaptureState::Missing,
+                },
+            ));
+            match captured {
                 Some(Ok(capture)) => captures.push(capture),
                 _ => {
                     failed = true;
@@ -131,12 +413,27 @@ fn run_owned(
     }
     let mut status = None;
     while !failed {
-        if !context.active()
-            || source_deadline.is_some_and(|deadline| context.now() >= deadline)
-            || captures
+        if observed_check!(
+            observation,
+            context,
+            source_deadline,
+            Inactive,
+            !context.active()
+        ) || observed_check!(
+            observation,
+            context,
+            source_deadline,
+            SourceDeadline,
+            source_deadline.is_some_and(|deadline| context.now() >= deadline)
+        ) || observed_check!(
+            observation,
+            context,
+            source_deadline,
+            Overflow,
+            captures
                 .iter()
                 .any(|capture| capture.overflow.load(Ordering::Acquire))
-        {
+        ) {
             failed = true;
             break;
         }
@@ -150,11 +447,21 @@ fn run_owned(
         let exited = child.try_wait();
         match exited {
             Ok(Some(exited)) => {
+                #[cfg(test)]
+                record(diagnostic::Event::ChildStatus(
+                    exited.success(),
+                    exited.code(),
+                ));
                 status = Some(exited);
                 break;
             }
             Ok(None) => thread::sleep(POLL),
-            Err(_) => {
+            Err(_error) => {
+                #[cfg(test)]
+                record(diagnostic::Event::WaitError(
+                    _error.kind(),
+                    _error.raw_os_error(),
+                ));
                 failed = true;
                 break;
             }
@@ -193,15 +500,58 @@ fn run_owned(
         }
         thread::sleep(Duration::from_millis(1));
     }
+    #[cfg(test)]
+    {
+        if let Some(status) = status {
+            record(diagnostic::Event::ChildStatus(
+                status.success(),
+                status.code(),
+            ));
+        }
+        record(diagnostic::Event::Cleanup {
+            acknowledged: cleanup_acknowledged,
+            captures_finished: std::array::from_fn(|index| {
+                captures
+                    .get(index)
+                    .map(|capture| capture.thread.is_finished())
+            }),
+        });
+    }
     let mut outputs = Vec::with_capacity(2);
     let mut abandoned = !cleanup_acknowledged;
+    #[cfg(test)]
+    let mut capture_index = 0;
     for capture in captures {
+        #[cfg(test)]
+        let index = {
+            let index = capture_index;
+            capture_index += 1;
+            index
+        };
         if capture.thread.is_finished() {
-            match capture.thread.join() {
+            let joined = capture.thread.join();
+            #[cfg(test)]
+            record(diagnostic::Event::CaptureResult(
+                index,
+                match &joined {
+                    Ok(Ok(output)) if output.len() <= LIMIT => diagnostic::CaptureState::Ready,
+                    Ok(Err(error)) => {
+                        diagnostic::CaptureState::Io(error.kind(), error.raw_os_error())
+                    }
+                    Ok(Ok(_)) => diagnostic::CaptureState::Overflow,
+                    Err(_) => diagnostic::CaptureState::Panicked,
+                },
+            ));
+            match joined {
                 Ok(Ok(output)) if output.len() <= LIMIT => outputs.push(output),
                 _ => failed = true,
             }
         } else {
+            #[cfg(test)]
+            record(diagnostic::Event::CaptureResult(
+                index,
+                diagnostic::CaptureState::Unfinished,
+            ));
             // Detach only this lane's bounded reader; caller must abort the lane.
             abandoned = true;
         }
@@ -217,14 +567,22 @@ fn run_owned(
         while !matches!(child.try_wait(), Ok(Some(_))) {
             thread::sleep(POLL);
         }
+        #[cfg(test)]
+        record(diagnostic::Event::Return(Err(Failure::Abandoned)));
         return Err(Failure::Abandoned);
     }
     if abandoned {
+        #[cfg(test)]
+        record(diagnostic::Event::Return(Err(Failure::Abandoned)));
         return Err(Failure::Abandoned);
     }
     if failed || !status.is_some_and(|status| status.success()) || outputs.len() != 2 {
+        #[cfg(test)]
+        record(diagnostic::Event::Return(Err(Failure::Unavailable)));
         return Err(Failure::Unavailable);
     }
+    #[cfg(test)]
+    record(diagnostic::Event::Return(Ok(())));
     Ok(outputs.remove(0))
 }
 
@@ -848,6 +1206,7 @@ pub(super) mod tests {
                         capture(reader)
                     }
                 },
+                None,
             );
             assert_eq!(result, Err(Failure::Unavailable));
             assert_eq!(calls, failed_capture);
@@ -901,6 +1260,193 @@ pub(super) mod tests {
                 Err(Failure::Unavailable)
             );
         }
+    }
+
+    #[test]
+    fn context_original_deadline_stops_and_reaps_a_ready_native_child() {
+        use super::diagnostic::{
+            CaptureState, Event, Lane, Observation, Observer, Stop, TestOutcome,
+        };
+        use std::sync::{atomic::AtomicU64, mpsc};
+
+        let directory = tempfile::tempdir().unwrap();
+        let pid_path = directory.path().join("context-pid");
+        let base = Instant::now();
+        let elapsed = Arc::new(AtomicU64::new(250));
+        let time = elapsed.clone();
+        let context = Context::with_clock_for_tests(Arc::new(move || {
+            base + Duration::from_millis(time.load(Ordering::SeqCst))
+        }));
+        let deadline = base + Duration::from_millis(500);
+        struct CloseOnDrop(Context);
+        impl Drop for CloseOnDrop {
+            fn drop(&mut self) {
+                self.0.close_for_tests();
+            }
+        }
+        // An assertion failure must also stop the real child while the policy
+        // clock is stationary. No additional cleanup wait or cutoff is added.
+        let _cleanup = CloseOnDrop(context.clone());
+        let observer = Arc::new(Observer::new(base));
+        let worker_observer = observer.clone();
+        let worker_context = context.clone();
+        let worker_pid = pid_path.clone();
+        let (done, complete) = mpsc::channel();
+        // PID and both capture setups share this one original startup allowance.
+        let until = Instant::now() + Duration::from_secs(2);
+        let worker = thread::spawn(move || {
+            worker_observer.record(Lane::Worker, &worker_context, None, Event::WorkerStarted);
+            let observation = Observation {
+                observer: &worker_observer,
+                lane: Lane::Context,
+            };
+            let mut command = shell("printf '%s' \"$$\" > \"$PID\"; exec /bin/sleep 30");
+            command.env("PID", worker_pid);
+            let result = run_observed(command, &worker_context, Some(deadline), &observation);
+            worker_observer.record(
+                Lane::Worker,
+                &worker_context,
+                None,
+                Event::WorkerBodyCompleted,
+            );
+            done.send(result).unwrap();
+        });
+        let pid = loop {
+            if let Ok(text) = std::fs::read_to_string(&pid_path)
+                && let Ok(pid) = text.parse::<libc::pid_t>()
+                && observer.context_capture_setups_ready()
+            {
+                break pid;
+            }
+            assert!(
+                Instant::now() < until,
+                "context PID and capture setups were not ready; {}",
+                {
+                    observer.record(
+                        Lane::Parent,
+                        &context,
+                        None,
+                        Event::WorkerObserved {
+                            finished: worker.is_finished(),
+                        },
+                    );
+                    observer.record(
+                        Lane::Parent,
+                        &context,
+                        None,
+                        Event::FinalOutcome(TestOutcome::ContextPidTimeout),
+                    );
+                    format!("parent-runner history: {:?}", observer.snapshot())
+                }
+            );
+            thread::yield_now();
+        };
+        elapsed.store(499, Ordering::SeqCst);
+        assert!(complete.try_recv().is_err());
+        elapsed.store(500, Ordering::SeqCst);
+        let result = complete.recv_timeout(Duration::from_secs(2)).unwrap();
+        observer.record(
+            Lane::Parent,
+            &context,
+            None,
+            Event::WorkerObserved {
+                finished: worker.is_finished(),
+            },
+        );
+        worker.join().unwrap();
+        let history = observer.snapshot().expect("runner history unavailable");
+        assert!(!history.truncated, "runner history truncated: {history:?}");
+        let entries: Vec<_> = history.entries[..history.len]
+            .iter()
+            .map(|entry| entry.expect("missing runner history entry"))
+            .collect();
+        assert_eq!(result, Err(Failure::Unavailable), "{history:?}");
+        let stops: Vec<_> = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| matches!(entry.event, Event::Stop(_)))
+            .collect();
+        assert_eq!(stops.len(), 1, "{history:?}");
+        let (stop_index, stop) = stops[0];
+        assert!(matches!(stop.lane, Lane::Context), "{history:?}");
+        assert!(
+            matches!(stop.event, Event::Stop(Stop::SourceDeadline)),
+            "{history:?}"
+        );
+        assert_eq!(stop.logical_elapsed, Duration::from_millis(500));
+        assert_eq!(stop.deadline_elapsed, Some(Duration::from_millis(500)));
+        for stream in [0, 1] {
+            assert!(
+                entries[..stop_index].iter().any(|entry| {
+                    matches!(entry.lane, Lane::Context)
+                        && entry.logical_elapsed == Duration::from_millis(250)
+                        && entry.deadline_elapsed == Some(Duration::from_millis(500))
+                        && matches!(
+                            entry.event,
+                            Event::CaptureSetup(index, CaptureState::Ready) if index == stream
+                        )
+                }),
+                "missing capture setup for stream {stream}: {history:?}"
+            );
+        }
+        let cleanup_index = entries
+            .iter()
+            .position(|entry| {
+                matches!(entry.lane, Lane::Context)
+                    && matches!(
+                        entry.event,
+                        Event::Cleanup {
+                            acknowledged: true,
+                            captures_finished: [Some(true), Some(true)]
+                        }
+                    )
+            })
+            .expect("missing acknowledged child/capture cleanup");
+        let return_index = entries
+            .iter()
+            .position(|entry| {
+                matches!(entry.lane, Lane::Context)
+                    && matches!(entry.event, Event::Return(Err(Failure::Unavailable)))
+            })
+            .expect("missing unavailable runner return");
+        assert!(
+            stop_index < cleanup_index && cleanup_index < return_index,
+            "{history:?}"
+        );
+        for stream in [0, 1] {
+            assert!(
+                entries[cleanup_index + 1..return_index]
+                    .iter()
+                    .any(|entry| {
+                        matches!(entry.lane, Lane::Context)
+                            && matches!(
+                                entry.event,
+                                Event::CaptureResult(index, CaptureState::Ready) if index == stream
+                            )
+                    }),
+                "missing successful bounded capture for stream {stream}: {history:?}"
+            );
+        }
+        let mut status = 0;
+        // SAFETY: pid is the completed fixture subprocess's PID.
+        assert_eq!(
+            unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) },
+            -1
+        );
+        assert_eq!(
+            io::Error::last_os_error().raw_os_error(),
+            Some(libc::ECHILD)
+        );
+        // SAFETY: signal zero observes existence without delivering a signal.
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+        assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
+        observer.record(
+            Lane::Parent,
+            &context,
+            None,
+            Event::FinalOutcome(TestOutcome::Completed),
+        );
+        eprintln!("parent-runner history: {:?}", observer.snapshot());
     }
 
     #[test]
@@ -1013,6 +1559,7 @@ pub(super) mod tests {
                     capture(reader)
                 }
             },
+            None,
         );
         assert_eq!(result, Err(Failure::Abandoned));
         assert_eq!(captures, 2);

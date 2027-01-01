@@ -21,14 +21,39 @@ fn unchanged(mut model: Diagnostic) -> Diagnostic {
 
 pub(super) fn diagnostic(error: &(dyn Error + 'static)) -> Diagnostic {
     if let Some(contextual) = error.downcast_ref::<super::LayerContextError>() {
-        let mut model = diagnostic_in(contextual.source.as_ref(), &contextual.paths);
+        let mut model = diagnostic_in(super::original_error(error), &contextual.paths);
         contextual.paths.explain(&mut model);
         return model;
     }
-    diagnostic_in(error, &PathContext::default())
+    // Unwrapped badge command errors retain their confirmed repository/selected
+    // layer root. Explicit CLI context above remains authoritative when present.
+    let root = if let Some(error) =
+        error.downcast_ref::<crate::badge_install_command::InvocationError>()
+    {
+        error.diagnostic_root()
+    } else if let Some(error) =
+        error.downcast_ref::<crate::badge_install_command::init::InvocationError>()
+    {
+        error.diagnostic_root()
+    } else if let Some(error) = error.downcast_ref::<crate::badge_cli::Error>() {
+        error.diagnostic_root()
+    } else {
+        None
+    };
+    diagnostic_in(error, &PathContext::new(root, root))
 }
 
 fn diagnostic_in(error: &(dyn Error + 'static), paths: &PathContext) -> Diagnostic {
+    if let Some(error) = error.downcast_ref::<crate::badge_install_command::InvocationError>() {
+        return super::badge_install::diagnostic_in(error, paths);
+    }
+    if let Some(error) = error.downcast_ref::<crate::badge_install_command::init::InvocationError>()
+    {
+        return error.diagnostic_in(paths);
+    }
+    if let Some(error) = error.downcast_ref::<crate::badge_cli::Error>() {
+        return super::badges::diagnostic_in(error, paths);
+    }
     if let Some(error) = error.downcast_ref::<AuthorInputError>() {
         return author_input(error);
     }
@@ -312,7 +337,7 @@ pub(super) fn init(error: &InitError) -> Diagnostic {
     init_in(error, &PathContext::default())
 }
 
-fn init_in(error: &InitError, paths: &PathContext) -> Diagnostic {
+pub(super) fn init_in(error: &InitError, paths: &PathContext) -> Diagnostic {
     let mut model = match error {
         InitError::InvalidMetadata { field } => {
             let flag = format!("--{}", display(field));
@@ -399,12 +424,11 @@ fn init_in(error: &InitError, paths: &PathContext) -> Diagnostic {
     model
 }
 
-#[cfg(test)]
-fn creation(error: &InitCreationError) -> Diagnostic {
+pub(super) fn creation(error: &InitCreationError) -> Diagnostic {
     creation_in(error, &PathContext::default())
 }
 
-fn creation_in(error: &InitCreationError, paths: &PathContext) -> Diagnostic {
+pub(super) fn creation_in(error: &InitCreationError, paths: &PathContext) -> Diagnostic {
     match error.state {
         InitCreationState::NotCreated => init_in(&error.error, paths),
         InitCreationState::PossiblyPartial => {

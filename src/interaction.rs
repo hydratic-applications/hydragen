@@ -21,6 +21,18 @@ use crate::presentation::{self, Presentation};
 #[path = "interaction/author_terminal.rs"]
 mod author_tests;
 mod author_wait;
+// Deliberately inactive until separately reviewed frontend integration.
+#[allow(dead_code)]
+pub(crate) mod badge_enforcement_choice;
+#[allow(dead_code)]
+pub(crate) mod badge_handoff;
+#[allow(dead_code)]
+pub(crate) mod badge_init_flow;
+#[allow(dead_code)]
+pub(crate) mod badge_install_flow;
+#[allow(dead_code)]
+pub(crate) mod badge_install_handoff;
+mod foreground_wait;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AuthorAction {
@@ -71,6 +83,31 @@ impl Drop for QuestionThemeScope<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ActionCompletion {
+    ReadmeCheckRequested,
+}
+
+type ActionCompletionState = Arc<Mutex<Option<ActionCompletion>>>;
+
+struct ActionCompletionScope<'a> {
+    state: &'a ActionCompletionState,
+    previous: Option<ActionCompletion>,
+}
+
+impl<'a> ActionCompletionScope<'a> {
+    fn enter(state: &'a ActionCompletionState, action: ActionCompletion) -> Self {
+        let previous = state.lock().unwrap().replace(action);
+        Self { state, previous }
+    }
+}
+
+impl Drop for ActionCompletionScope<'_> {
+    fn drop(&mut self) {
+        *self.state.lock().unwrap() = self.previous;
+    }
+}
+
 fn optional_label(label: &str, style: console::Style) -> String {
     format!("{label} {}", style.dim().apply_to("(optional)"))
 }
@@ -85,6 +122,7 @@ struct InitTheme {
     author: AuthorThemeState,
     answers: bool,
     question: QuestionThemeState,
+    action_completion: ActionCompletionState,
 }
 
 impl cliclack::Theme for InitTheme {
@@ -106,6 +144,9 @@ impl cliclack::Theme for InitTheme {
         state: &cliclack::ThemeState,
         cursor: &cliclack::StringCursor,
     ) -> String {
+        if let Some(completed) = self.completed_action(state) {
+            return completed;
+        }
         if self.answers {
             return self.answer_input(state, cursor);
         }
@@ -365,6 +406,9 @@ impl cliclack::Theme for InitTheme {
         state: &cliclack::ThemeState,
         cursor: &cliclack::StringCursor,
     ) -> String {
+        if let Some(completed) = self.completed_action(state) {
+            return completed;
+        }
         // Cliclack passes the placeholder cursor here, not the actual empty
         // input. Optional blank submission must not complete with its hint text.
         let optional_answer = self
@@ -403,6 +447,21 @@ impl cliclack::Theme for InitTheme {
 }
 
 impl InitTheme {
+    fn completed_action(&self, state: &cliclack::ThemeState) -> Option<String> {
+        if !matches!(state, cliclack::ThemeState::Submit) {
+            return None;
+        }
+        let action = (*self.action_completion.lock().unwrap())?;
+        let label = match action {
+            ActionCompletion::ReadmeCheckRequested => "Check requested",
+        };
+        Some(format!(
+            "{}  {}\n",
+            cliclack::Theme::bar_color(self, state).apply_to("│"),
+            self.presentation.style().dim().apply_to(label)
+        ))
+    }
+
     fn answer_input(
         &self,
         state: &cliclack::ThemeState,
@@ -462,9 +521,22 @@ pub struct GuidedSession {
     cancelled: Arc<AtomicBool>,
     author: AuthorThemeState,
     question: QuestionThemeState,
+    action_completion: ActionCompletionState,
 }
 
 impl GuidedSession {
+    fn action_completion(&self, action: ActionCompletion) -> ActionCompletionScope<'_> {
+        ActionCompletionScope::enter(&self.action_completion, action)
+    }
+
+    /// Each native control owns a fresh observation, not a delivered report.
+    fn begin_handoff_control(&mut self) {
+        self.cancelled.store(false, Ordering::Relaxed);
+    }
+
+    fn handoff_cancel_observed(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
     #[cfg(test)]
     pub fn install(presentation: Presentation) -> Self {
         Self::install_with(
@@ -495,12 +567,14 @@ impl GuidedSession {
         let cancelled = Arc::new(AtomicBool::new(false));
         let author = Arc::new(Mutex::new(None));
         let question = Arc::new(Mutex::new(None));
+        let action_completion = Arc::new(Mutex::new(None));
         cliclack::set_theme(InitTheme {
             presentation,
             cancelled: cancelled.clone(),
             author: author.clone(),
             answers,
             question: question.clone(),
+            action_completion: action_completion.clone(),
         });
         Self {
             invocation: invocation.clone(),
@@ -508,6 +582,7 @@ impl GuidedSession {
             cancelled,
             author,
             question,
+            action_completion,
         }
     }
 
@@ -732,27 +807,9 @@ fn collect_ready_input(
     preparation: &Preparation,
 ) -> io::Result<InitInput> {
     let result = (|| {
-        open_guided("Initialise a layer", &session.invocation)?;
-        let name = metadata_input("name", "Name", default_name, false)?;
-        let choices =
-            author_wait::snapshot(preparation, &session.cancelled, session.presentation.basic)?;
-        let author = collect_author(&choices, session)?;
-        let description = optional_input("description", "Description")?;
-        let mut selector = cliclack::select("Layer manifest format");
-        for format in LayerManifestFormat::ALL {
-            selector = selector.item(format, format.extension(), "");
-        }
-        let format = selector
-            .initial_value(LayerManifestFormat::default())
-            .interact()?;
-        Ok(InitInput {
-            metadata: Metadata {
-                name,
-                author: author.map(Author::Object),
-                description,
-            },
-            format,
-        })
+        let metadata = collect_init_metadata(default_name, session, preparation)?;
+        let format = collect_init_format()?;
+        Ok(InitInput { metadata, format })
     })();
     if result.is_err() {
         // Close before any cancellation/error feedback, including errors at
@@ -762,6 +819,36 @@ fn collect_ready_input(
     finish_input(result, session.cancelled.load(Ordering::Relaxed), || {
         cliclack::outro_cancel("Layer initialisation cancelled. No files were changed.")
     })
+}
+
+// Shared by the ordinary collector and inactive badge input. Keep the existing
+// introduction and metadata order together; neither helper completes a session.
+fn collect_init_metadata(
+    default_name: Option<&str>,
+    session: &GuidedSession,
+    preparation: &Preparation,
+) -> io::Result<Metadata> {
+    open_guided("Initialise a layer", &session.invocation)?;
+    let name = metadata_input("name", "Name", default_name, false)?;
+    let choices =
+        author_wait::snapshot(preparation, &session.cancelled, session.presentation.basic)?;
+    let author = collect_author(&choices, session)?;
+    let description = optional_input("description", "Description")?;
+    Ok(Metadata {
+        name,
+        author: author.map(Author::Object),
+        description,
+    })
+}
+
+fn collect_init_format() -> io::Result<LayerManifestFormat> {
+    let mut selector = cliclack::select("Layer manifest format");
+    for format in LayerManifestFormat::ALL {
+        selector = selector.item(format, format.extension(), "");
+    }
+    selector
+        .initial_value(LayerManifestFormat::default())
+        .interact()
 }
 
 fn author_initial(choices: &[Choice]) -> AuthorAction {
@@ -1076,7 +1163,119 @@ mod tests {
             author: Arc::new(Mutex::new(None)),
             answers: false,
             question: Arc::new(Mutex::new(None)),
+            action_completion: Arc::new(Mutex::new(None)),
         }
+    }
+
+    #[test]
+    fn readme_check_action_completes_both_native_hooks_with_a_request_not_a_skip() {
+        for answers in [false, true] {
+            let mut theme = theme();
+            theme.answers = answers;
+            let _scope = ActionCompletionScope::enter(
+                &theme.action_completion,
+                ActionCompletion::ReadmeCheckRequested,
+            );
+            for value in ["", "ignored input"] {
+                let mut cursor = StringCursor::default();
+                cursor.extend(value);
+                assert_eq!(
+                    theme.format_placeholder(&ThemeState::Submit, &cursor),
+                    "│  Check requested\n"
+                );
+                assert_eq!(
+                    theme.format_input(&ThemeState::Submit, &cursor),
+                    "│  Check requested\n"
+                );
+                assert_eq!(cursor.to_string(), value);
+            }
+        }
+    }
+
+    #[test]
+    fn readme_check_action_leaves_active_error_and_cancel_frames_unchanged() {
+        for answers in [false, true] {
+            let mut theme = theme();
+            theme.answers = answers;
+            for state in [
+                ThemeState::Active,
+                ThemeState::Error("fixture correction".into()),
+                ThemeState::Cancel,
+            ] {
+                for value in ["", "typed input"] {
+                    let mut cursor = StringCursor::default();
+                    cursor.extend(value);
+                    let input = theme.format_input(&state, &cursor);
+                    let placeholder = theme.format_placeholder(&state, &cursor);
+                    let _scope = ActionCompletionScope::enter(
+                        &theme.action_completion,
+                        ActionCompletion::ReadmeCheckRequested,
+                    );
+                    assert_eq!(theme.format_input(&state, &cursor), input);
+                    assert_eq!(theme.format_placeholder(&state, &cursor), placeholder);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn action_completion_scope_clears_on_early_return_and_restores_optional_skip_semantics() {
+        for question in [false, true] {
+            let mut theme = theme();
+            theme.answers = question;
+            if question {
+                *theme.question.lock().unwrap() = Some(QuestionDisplay {
+                    label: "Optional fixture".into(),
+                    layer: "fixture".into(),
+                    id: None,
+                    optional: true,
+                    rows: vec![],
+                });
+            }
+            let cursor = StringCursor::default();
+            let before = theme.format_placeholder(&ThemeState::Submit, &cursor);
+            assert!(before.contains("Skipped"));
+            let failed: io::Result<()> = (|| {
+                let _scope = ActionCompletionScope::enter(
+                    &theme.action_completion,
+                    ActionCompletion::ReadmeCheckRequested,
+                );
+                assert!(
+                    !theme
+                        .format_placeholder(&ThemeState::Submit, &cursor)
+                        .contains("Skipped")
+                );
+                Err(io::ErrorKind::Interrupted.into())
+            })();
+            assert!(failed.is_err());
+            assert!(theme.action_completion.lock().unwrap().is_none());
+            assert_eq!(
+                theme.format_placeholder(&ThemeState::Submit, &cursor),
+                before
+            );
+        }
+    }
+
+    #[test]
+    fn nested_action_completion_scope_restores_its_previous_context() {
+        let theme = theme();
+        {
+            let _outer = ActionCompletionScope::enter(
+                &theme.action_completion,
+                ActionCompletion::ReadmeCheckRequested,
+            );
+            {
+                let _inner = ActionCompletionScope::enter(
+                    &theme.action_completion,
+                    ActionCompletion::ReadmeCheckRequested,
+                );
+            }
+            assert_eq!(
+                *theme.action_completion.lock().unwrap(),
+                Some(ActionCompletion::ReadmeCheckRequested)
+            );
+        }
+        assert!(theme.action_completion.lock().unwrap().is_none());
     }
 
     #[test]

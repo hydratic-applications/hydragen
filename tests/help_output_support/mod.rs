@@ -67,10 +67,10 @@ pub fn assert_help(text: &str, target: &str, width: u16) {
                 .lines()
                 .filter_map(|line| {
                     let name = line.split_whitespace().next()?;
-                    matches!(name, "init" | "add" | "remove" | "help").then_some(name)
+                    matches!(name, "init" | "add" | "remove" | "repo" | "help").then_some(name)
                 })
                 .collect::<Vec<_>>();
-            assert_eq!(names, ["init", "add", "remove"], "{commands}");
+            assert_eq!(names, ["init", "add", "remove", "repo"], "{commands}");
             assert!(words(commands).contains("init Set up the current directory as a layer"));
             assert!(words(commands).contains("add Add one or more layers to the current layer"));
             assert!(words(commands).contains("remove Remove dependencies from the current layer"));

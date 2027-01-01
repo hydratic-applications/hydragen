@@ -10,10 +10,10 @@ use crate::presentation::{Presentation, Severity};
 /// Ordered logical blocks. Each block contains adjacent related rows; blocks
 /// are separated by exactly one empty line. All strings supplied here are
 /// authored layout or already-escaped leaves, never raw user/library output.
-#[derive(Default, Debug, PartialEq, Eq)]
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub(crate) struct Supporting(Vec<Vec<Row>>);
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Row {
     Prose(DiagnosticText),
     Field {
@@ -30,7 +30,7 @@ pub(crate) enum Row {
 
 /// Only the authored role is accented. Identity is already escaped; occurrence
 /// comes from typed argument/declaration position, not a formatted label.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SourceHeading {
     pub role: &'static str,
     pub identity: Option<String>,
@@ -249,7 +249,7 @@ impl Supporting {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Diagnostic {
     pub summary: DiagnosticText,
     pub details: Supporting,
@@ -263,6 +263,7 @@ pub(crate) struct Diagnostic {
     pub state: Option<DiagnosticText>,
 }
 
+#[derive(Clone)]
 pub(crate) struct SourceGroup {
     pub label: SourceHeading,
     pub summary: DiagnosticText,
@@ -517,7 +518,12 @@ mod tests {
         model
             .details
             .field("File:", "'a path with spaces/layer.yaml'");
-        for severity in [Severity::Error, Severity::Warning, Severity::Info] {
+        for severity in [
+            Severity::Error,
+            Severity::Warning,
+            Severity::Info,
+            Severity::Success,
+        ] {
             for decorated in [false, true] {
                 let policy = presentation(decorated);
                 let output = model.render_severity_at_width(policy, severity, 40);
@@ -538,6 +544,7 @@ mod tests {
                             Severity::Error => policy.style().red(),
                             Severity::Warning => policy.style().yellow(),
                             Severity::Info => policy.style().blue(),
+                            Severity::Success => policy.style().green(),
                         };
                         assert_eq!(line, style.apply_to(&plain).to_string());
                     } else {
@@ -545,6 +552,11 @@ mod tests {
                     }
                 }
                 assert!(body.starts_with("  "));
+                assert!(body.contains(&crate::help::diagnostic_label("File:", decorated)));
+                assert!(
+                    console::strip_ansi_codes(body)
+                        .contains("File: 'a path with spaces/layer.yaml'")
+                );
                 assert_neutral_supporting(&output);
             }
         }

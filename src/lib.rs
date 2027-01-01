@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 pub mod author;
+pub mod badges;
 pub mod compatibility;
 pub mod dependencies;
 pub use author::{Author, AuthorObject};

@@ -805,9 +805,12 @@ mod tests {
             ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
         );
         let text = render(error, &command, plain());
-        assert!(text.contains("Commands: init, add, or remove"), "{text}");
         assert!(
-            !text.contains("Commands: init, add, remove, or help"),
+            text.contains("Commands: init, add, remove, or repo"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("Commands: init, add, remove, repo, or help"),
             "{text}"
         );
         assert!(!text.contains("Options:"));

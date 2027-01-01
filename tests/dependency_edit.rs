@@ -54,28 +54,28 @@ fn dependency_updates_have_independent_full_native_output_expectations() {
     for (format, source, expected) in [
         (
             F::Yaml,
-            "# discard layout\ncustom: {keep: true}\ndependencies: ['../old']\nname: app\nhydragen: '=0.1.0'",
-            "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../old\n  - ../new\ncustom:\n  keep: true\n",
+            "# discard layout\ncustom: {keep: true}\ndependencies: ['../old']\nname: app\nhydragen: '=0.0.1'",
+            "name: app\nhydragen: =0.0.1\ndependencies:\n  - ../old\n  - ../new\ncustom:\n  keep: true\n",
         ),
         (
             F::Yml,
-            "{custom: {keep: true}, name: app, hydragen: '=0.1.0', dependencies: ['../old']} # discarded",
-            "name: app\nhydragen: =0.1.0\ndependencies:\n  - ../old\n  - ../new\ncustom:\n  keep: true\n",
+            "{custom: {keep: true}, name: app, hydragen: '=0.0.1', dependencies: ['../old']} # discarded",
+            "name: app\nhydragen: =0.0.1\ndependencies:\n  - ../old\n  - ../new\ncustom:\n  keep: true\n",
         ),
         (
             F::Json,
-            r#"{"custom":{"keep":true},"dependencies":["..\/old"],"name":"app","hydragen":"=0.1.0"}"#,
-            "{\n  \"name\": \"app\",\n  \"hydragen\": \"=0.1.0\",\n  \"dependencies\": [\n    \"../old\",\n    \"../new\"\n  ],\n  \"custom\": {\n    \"keep\": true\n  }\n}\n",
+            r#"{"custom":{"keep":true},"dependencies":["..\/old"],"name":"app","hydragen":"=0.0.1"}"#,
+            "{\n  \"name\": \"app\",\n  \"hydragen\": \"=0.0.1\",\n  \"dependencies\": [\n    \"../old\",\n    \"../new\"\n  ],\n  \"custom\": {\n    \"keep\": true\n  }\n}\n",
         ),
         (
             F::Jsonc,
-            "{\"custom\":{\"keep\":true},\"dependencies\":[\"../old\" /* discarded */],\"name\":\"app\",\"hydragen\":\"=0.1.0\",}",
-            "{\n  \"name\": \"app\",\n  \"hydragen\": \"=0.1.0\",\n  \"dependencies\": [\n    \"../old\",\n    \"../new\"\n  ],\n  \"custom\": {\n    \"keep\": true\n  }\n}\n",
+            "{\"custom\":{\"keep\":true},\"dependencies\":[\"../old\" /* discarded */],\"name\":\"app\",\"hydragen\":\"=0.0.1\",}",
+            "{\n  \"name\": \"app\",\n  \"hydragen\": \"=0.0.1\",\n  \"dependencies\": [\n    \"../old\",\n    \"../new\"\n  ],\n  \"custom\": {\n    \"keep\": true\n  }\n}\n",
         ),
         (
             F::Toml,
-            "custom.keep=true\ndependencies=['../old'] # discarded\nname='app'\nhydragen='=0.1.0'",
-            "name = \"app\"\nhydragen = \"=0.1.0\"\ndependencies = [\n    \"../old\",\n    \"../new\",\n]\n\n[custom]\nkeep = true\n",
+            "custom.keep=true\ndependencies=['../old'] # discarded\nname='app'\nhydragen='=0.0.1'",
+            "name = \"app\"\nhydragen = \"=0.0.1\"\ndependencies = [\n    \"../old\",\n    \"../new\",\n]\n\n[custom]\nkeep = true\n",
         ),
     ] {
         assert_eq!(assert_append(format, source, &["../new"]), expected);
@@ -87,7 +87,7 @@ fn absent_empty_and_existing_declarations_preserve_data_and_reference_order() {
     for format in F::ALL {
         for dependencies in [None, Some(json!([])), Some(json!(["../old", "old@1.2.0"]))] {
             let mut document = json!({
-                "hydragen":"=0.1.0", "name":"app", "description":"配置 🦀 and \"quoted\"",
+                "hydragen":"=0.0.1", "name":"app", "description":"配置 🦀 and \"quoted\"",
                 "custom":{"dependencies":[false],"mixed":[true,7,{}]}
             });
             if let Some(dependencies) = dependencies {
@@ -116,31 +116,31 @@ fn author_representations_extra_values_and_root_scope_survive_canonicalization()
     for (format, source) in [
         (
             F::Yaml,
-            "name: app\nhydragen: '=0.1.0'\nauthor: '  Alex <bad> (legacy)  ' # discarded\n",
+            "name: app\nhydragen: '=0.0.1'\nauthor: '  Alex <bad> (legacy)  ' # discarded\n",
         ),
         (
             F::Yml,
-            "name: app\nhydragen: '=0.1.0'\nauthor: {url: 'https://example.invalid', extra: {values: [false, 7, null]}, name: Alex}\n",
+            "name: app\nhydragen: '=0.0.1'\nauthor: {url: 'https://example.invalid', extra: {values: [false, 7, null]}, name: Alex}\n",
         ),
         (
             F::Json,
-            r#"{"name":"app","hydragen":"=0.1.0","author":{"url":"https://example.invalid","extra":{"values":[null,true,7]},"name":"  配置 🦀  ","email":"Alex@example.invalid"}}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","author":{"url":"https://example.invalid","extra":{"values":[null,true,7]},"name":"  配置 🦀  ","email":"Alex@example.invalid"}}"#,
         ),
         (
             F::Jsonc,
-            "{\"name\":\"app\",\"hydragen\":\"=0.1.0\",\"author\":\"  Alex <bad>  \" // discarded\n}",
+            "{\"name\":\"app\",\"hydragen\":\"=0.0.1\",\"author\":\"  Alex <bad>  \" // discarded\n}",
         ),
         (
             F::Toml,
-            "name='app'\nhydragen='=0.1.0'\nauthor={url='https://example.invalid',name='  配置 🦀  ',email='Alex@example.invalid',extra={values=[true,7]}}\ndescription='root description'\n",
+            "name='app'\nhydragen='=0.0.1'\nauthor={url='https://example.invalid',name='  配置 🦀  ',email='Alex@example.invalid',extra={values=[true,7]}}\ndescription='root description'\n",
         ),
         (
             F::Toml,
-            "name='app'\nhydragen='=0.1.0'\ndescription='root description'\n[author]\nname='Alex'\n[author.extra]\nvalues=[true,7]\n",
+            "name='app'\nhydragen='=0.0.1'\ndescription='root description'\n[author]\nname='Alex'\n[author.extra]\nvalues=[true,7]\n",
         ),
         (
             F::Toml,
-            "author.url='https://example.invalid'\nname='app'\nhydragen='=0.1.0'\nauthor.name='Alex'\nauthor.extra.values=[true,7]\ndescription='root description'\n",
+            "author.url='https://example.invalid'\nname='app'\nhydragen='=0.0.1'\nauthor.name='Alex'\nauthor.extra.values=[true,7]\ndescription='root description'\n",
         ),
     ] {
         let before = loaded(format, source);
@@ -160,14 +160,14 @@ fn toml_tables_arrays_and_dotted_keys_cannot_absorb_root_dependencies() {
     ] {
         let result = assert_append(
             F::Toml,
-            &format!("name='app'\nhydragen='=0.1.0'\n{tail}"),
+            &format!("name='app'\nhydragen='=0.0.1'\n{tail}"),
             &["../new"],
         );
         assert!(result.find("dependencies =").unwrap() < result.find('[').unwrap());
     }
     assert_append(
         F::Toml,
-        "name='app'\nhydragen='=0.1.0'\ncustom.z='last'\n'dependencies'=['../old']\ncustom.a='first'\n[other]\nkeep=true",
+        "name='app'\nhydragen='=0.0.1'\ncustom.z='last'\n'dependencies'=['../old']\ncustom.a='first'\n[other]\nkeep=true",
         &["../new"],
     );
 }
@@ -177,23 +177,23 @@ fn newline_and_comment_differences_converge_even_for_empty_updates() {
     for (format, source) in [
         (
             F::Yaml,
-            "# discard\ncustom: true\nname: app\nhydragen: '=0.1.0'\n",
+            "# discard\ncustom: true\nname: app\nhydragen: '=0.0.1'\n",
         ),
         (
             F::Yml,
-            "{custom: true, name: app, hydragen: '=0.1.0'} # discard\n",
+            "{custom: true, name: app, hydragen: '=0.0.1'} # discard\n",
         ),
         (
             F::Toml,
-            "# discard\ncustom=true\nname='app'\nhydragen='=0.1.0'\n",
+            "# discard\ncustom=true\nname='app'\nhydragen='=0.0.1'\n",
         ),
         (
             F::Json,
-            "{\"custom\":true,\"name\":\"app\",\"hydragen\":\"=0.1.0\"}\n",
+            "{\"custom\":true,\"name\":\"app\",\"hydragen\":\"=0.0.1\"}\n",
         ),
         (
             F::Jsonc,
-            "{\"custom\":true,\"name\":\"app\",\"hydragen\":\"=0.1.0\"} // discard\n",
+            "{\"custom\":true,\"name\":\"app\",\"hydragen\":\"=0.0.1\"} // discard\n",
         ),
     ] {
         let canonical = assert_append(format, source, &[]);
@@ -216,13 +216,13 @@ fn decoded_keys_and_alias_copies_are_values_not_source_edit_boundaries() {
     for format in [F::Json, F::Jsonc] {
         assert_append(
             format,
-            r#"{"name":"app","hydragen":"=0.1.0","depend\u0065ncies":["../old"],"custom":{"dependencies":[false]}}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","depend\u0065ncies":["../old"],"custom":{"dependencies":[false]}}"#,
             &["../new"],
         );
     }
     for source in [
-        "name: app\nhydragen: '=0.1.0'\ncustom: &shared ['../old']\ndependencies: *shared",
-        "name: app\nhydragen: '=0.1.0'\ndependencies: &shared ['../old']\ncustom: *shared",
+        "name: app\nhydragen: '=0.0.1'\ncustom: &shared ['../old']\ndependencies: *shared",
+        "name: app\nhydragen: '=0.0.1'\ndependencies: &shared ['../old']\ncustom: *shared",
     ] {
         for format in [F::Yaml, F::Yml] {
             let result = assert_append(format, source, &["../new"]);
@@ -237,9 +237,9 @@ fn decoded_keys_and_alias_copies_are_values_not_source_edit_boundaries() {
 fn invalid_supplied_references_fail_the_maintained_schema_with_error_sources() {
     for format in F::ALL {
         let source = match format {
-            F::Yaml | F::Yml => "name: app\nhydragen: '=0.1.0'\ndependencies: ['../old']",
-            F::Toml => "name='app'\nhydragen='=0.1.0'\ndependencies=['../old']",
-            _ => r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../old"]}"#,
+            F::Yaml | F::Yml => "name: app\nhydragen: '=0.0.1'\ndependencies: ['../old']",
+            F::Toml => "name='app'\nhydragen='=0.0.1'\ndependencies=['../old']",
+            _ => r#"{"name":"app","hydragen":"=0.0.1","dependencies":["../old"]}"#,
         };
         for invalid in [
             "",
@@ -273,7 +273,7 @@ fn invalid_supplied_references_fail_the_maintained_schema_with_error_sources() {
 fn invalid_reference_is_not_hidden_by_alias_source_layout() {
     let layer = loaded(
         F::Yaml,
-        "name: app\nhydragen: '=0.1.0'\ncustom: &shared ['../old']\ndependencies: *shared",
+        "name: app\nhydragen: '=0.0.1'\ncustom: &shared ['../old']\ndependencies: *shared",
     );
     assert!(matches!(
         append_dependencies(&layer, &["bare-name"]),

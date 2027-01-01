@@ -21,6 +21,33 @@ enum Block {
 
 use Block::{Bullets, Example, Heading, Prose};
 
+const BADGE_INSTALL: &[Block] = &[
+    Prose(
+        "Installation is not yet available in this build. It fails without inspecting the repository or changing files or remote settings.",
+    ),
+    Prose("Use a manually added linked support badge with the offline refresh/check commands."),
+];
+
+const BADGE_REFRESH: &[Block] = &[
+    Prose(
+        "Updates only the declaration in one existing stored-text README badge. Run at the Git working-tree root, including a linked worktree.",
+    ),
+    Prose("No prompts, network access, workflow changes, or layer manifest edits."),
+    Prose(
+        "Missing or ambiguous badges require manual correction; installation is not yet available.",
+    ),
+];
+
+const BADGE_CHECK: &[Block] = &[
+    Prose(
+        "Checks one existing stored-text README badge against the layer declaration. Run at the Git working-tree root, including a linked worktree.",
+    ),
+    Prose(
+        "No writes, prompts, or network access. Does not verify remote rendering or tested compatibility.",
+    ),
+    Prose("For stale text, run hydragen repo refresh badge."),
+];
+
 const INIT: &[Block] = &[
     Prose(
         "Creates a layer manifest, the file identifying the layer, in this directory. Existing layer manifests are never overwritten.",
@@ -166,6 +193,7 @@ fn usage_content(command: &Command, root: bool, decorated: bool) -> StyledStr {
 }
 
 /// Constructed only from a catalog's verified static command, never error text.
+#[derive(Clone)]
 pub(crate) struct UsageSyntax {
     command: Command,
     root: bool,
@@ -323,6 +351,18 @@ pub fn remove() -> StyledStr {
     authored(REMOVE, false)
 }
 
+pub fn badge_install() -> StyledStr {
+    authored(BADGE_INSTALL, false)
+}
+
+pub fn badge_refresh() -> StyledStr {
+    authored(BADGE_REFRESH, false)
+}
+
+pub fn badge_check() -> StyledStr {
+    authored(BADGE_CHECK, false)
+}
+
 pub fn documentation() -> StyledStr {
     authored(&[], false)
 }
@@ -330,6 +370,18 @@ pub fn documentation() -> StyledStr {
 /// Build native controls first, then change only their descriptions. Full command
 /// paths come from clap's built graph, including future nested commands.
 pub fn configure(mut command: Command) -> Command {
+    fn prepare(command: Command) -> Command {
+        command
+            .disable_help_subcommand(true)
+            .mut_subcommands(|child| {
+                let child = child
+                    .help_template(usage_template())
+                    .before_help("")
+                    .next_line_help(true);
+                prepare(child)
+            })
+    }
+    command = prepare(command);
     command.build();
     label_controls(command, true)
 }
@@ -383,6 +435,12 @@ fn styled(mut command: Command) -> Command {
             Some(authored_at(ADD, true, Some(&command)))
         } else if content == &remove() {
             Some(authored_at(REMOVE, true, Some(&command)))
+        } else if content == &badge_install() {
+            Some(authored_at(BADGE_INSTALL, true, Some(&command)))
+        } else if content == &badge_refresh() {
+            Some(authored_at(BADGE_REFRESH, true, Some(&command)))
+        } else if content == &badge_check() {
+            Some(authored_at(BADGE_CHECK, true, Some(&command)))
         } else if content == &documentation() {
             Some(authored(&[], true))
         } else {
@@ -518,6 +576,70 @@ mod tests {
 
     fn prose(text: &str) -> String {
         text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn nested_badge_help_and_usage_keep_native_plain_styled_narrow_layout() {
+        fn visit(command: &Command, all: &mut Vec<Command>) {
+            all.push(command.clone());
+            for child in command.get_subcommands() {
+                visit(child, all);
+            }
+        }
+        for width in [40, 80, 100] {
+            let root = at_width(crate::Cli::command(), width);
+            let mut all = Vec::new();
+            visit(root.find_subcommand("repo").unwrap(), &mut all);
+            for command in all {
+                for variant in [Variant::Short, Variant::Long] {
+                    let trusted = render(&command, variant).to_string();
+                    let output =
+                        recover(&trusted, &root).expect("nested help resolves through graph");
+                    assert_eq!(
+                        strip(&output),
+                        explicit(
+                            trusted.clone(),
+                            &root,
+                            Presentation {
+                                decorated: false,
+                                basic: false
+                            },
+                        ),
+                    );
+                    assert!(output.contains("\x1b[36mUsage:"));
+                    let plain = strip(&output);
+                    let words = prose(&plain);
+                    let path = command.get_bin_name().unwrap();
+                    assert!(words.contains(&format!("Show help for {path}")), "{plain}");
+                    assert_eq!(plain.matches("Documentation:").count(), 1);
+                    assert!(plain.ends_with(&format!("  {DOCUMENTATION_URL}\n")));
+                    assert!(command.find_subcommand("help").is_none());
+                    let blocks = match path {
+                        "hydragen repo install badge" => BADGE_INSTALL,
+                        "hydragen repo refresh badge" => BADGE_REFRESH,
+                        "hydragen repo check badge" => BADGE_CHECK,
+                        _ => &[],
+                    };
+                    for block in blocks {
+                        if let Prose(text) = block {
+                            assert!(words.contains(&prose(text)), "{text}: {plain}");
+                        }
+                    }
+                    for line in strip(&output).lines() {
+                        assert!(
+                            line.trim() == DOCUMENTATION_URL
+                                || console::measure_text_width(line) <= width,
+                            "{width}: {line:?}"
+                        );
+                    }
+                    let syntax = UsageSyntax::new(&command, false);
+                    assert_eq!(
+                        strip(&syntax.render(true, width)),
+                        syntax.render(false, width)
+                    );
+                }
+            }
+        }
     }
 
     #[test]

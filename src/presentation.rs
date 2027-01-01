@@ -160,35 +160,6 @@ impl Presentation {
         }
     }
 
-    /// Test-only compatibility boundary for historical/native opaque-message
-    /// fixtures. This legacy API treats the first physical line as a headline;
-    /// production diagnostics use `diagnostic_parts` to preserve structured roles.
-    #[cfg(test)]
-    pub fn diagnostic(self, severity: Severity, message: &str) -> String {
-        let mut lines = message.lines();
-        let summary = lines.next().unwrap_or("");
-        let headline = match severity.label() {
-            Some(label) => format!("{label}: {summary}"),
-            None => summary.to_owned(),
-        };
-        let mut output = if self.decorated {
-            severity
-                .headline_style(self)
-                .apply_to(format!("{} {headline}", severity.symbol()))
-                .to_string()
-        } else {
-            headline
-        };
-        for line in lines {
-            output.push('\n');
-            if !line.is_empty() {
-                output.push_str("  ");
-            }
-            output.push_str(line);
-        }
-        output
-    }
-
     pub(crate) fn diagnostic_prefix(self, severity: Severity) -> String {
         let symbol = if self.decorated {
             format!("{} ", severity.symbol())
@@ -445,6 +416,7 @@ impl Presentation {
 
 #[derive(Clone, Copy)]
 pub enum Severity {
+    Success,
     Info,
     Warning,
     Error,
@@ -453,7 +425,7 @@ pub enum Severity {
 impl Severity {
     fn label(self) -> Option<&'static str> {
         match self {
-            Self::Info => None,
+            Self::Info | Self::Success => None,
             Self::Warning => Some("Warning"),
             Self::Error => Some("Error"),
         }
@@ -461,6 +433,7 @@ impl Severity {
 
     fn headline_style(self, presentation: Presentation) -> Style {
         match self {
+            Self::Success => presentation.style().green(),
             Self::Info => presentation.style().blue(),
             Self::Warning => presentation.style().yellow(),
             Self::Error => presentation.style().red(),
@@ -469,6 +442,7 @@ impl Severity {
 
     fn symbol(self) -> &'static str {
         match self {
+            Self::Success => "✓",
             Self::Info => "ℹ",
             Self::Warning => "▲",
             Self::Error => "✕",
@@ -515,13 +489,13 @@ mod tests {
         std::fs::create_dir(root.path().join("source")).unwrap();
         std::fs::write(
             root.path().join("source/layer.json"),
-            r#"{"name":"rules","hydragen":"=0.1.0"}"#,
+            r#"{"name":"rules","hydragen":"=0.0.1"}"#,
         )
         .unwrap();
         for batch in [false, true] {
             std::fs::write(
                 root.path().join("layer.json"),
-                r#"{"name":"app","hydragen":"=0.1.0","dependencies":["./source","pub@1.2.3"]}"#,
+                r#"{"name":"app","hydragen":"=0.0.1","dependencies":["./source","pub@1.2.3"]}"#,
             )
             .unwrap();
             let requests = if batch {
@@ -573,7 +547,7 @@ mod tests {
             std::fs::write(
                 &path,
                 serde_json::json!({
-                    "name": name, "hydragen": "=0.1.0", "dependencies": ["./absent"]
+                    "name": name, "hydragen": concat!("=", env!("CARGO_PKG_VERSION")), "dependencies": ["./absent"]
                 })
                 .to_string(),
             )
@@ -708,7 +682,7 @@ mod tests {
         std::fs::create_dir(&app).unwrap();
         std::fs::write(
             app.join("layer.json"),
-            serde_json::json!({"name": "@example/app", "hydragen":"=0.1.0", "dependencies": existing}).to_string(),
+            serde_json::json!({"name": "@example/app", "hydragen":concat!("=", env!("CARGO_PKG_VERSION")), "dependencies": existing}).to_string(),
         )
         .unwrap();
         for directory in ["rules", "tooling", "other"] {
@@ -716,7 +690,7 @@ mod tests {
             std::fs::create_dir(&path).unwrap();
             std::fs::write(
                 path.join("layer.yaml"),
-                format!("name: '@example/{directory}'\nhydragen: '=0.1.0'\n"),
+                format!("name: '@example/{directory}'\nhydragen: '=0.0.1'\n"),
             )
             .unwrap();
         }
@@ -932,15 +906,15 @@ mod tests {
             std::fs::create_dir(&rules).unwrap();
             std::fs::write(
                 rules.join("layer.json"),
-                r#"{"name":"rules","hydragen":"=0.1.0","questions":{"q":true}}"#,
+                r#"{"name":"rules","hydragen":"=0.0.1","questions":{"q":true}}"#,
             )
             .unwrap();
             std::fs::write(
                 app.join("layer.json"),
                 if repeat {
-                    r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../rules"]}"#
+                    r#"{"name":"app","hydragen":"=0.0.1","dependencies":["../rules"]}"#
                 } else {
-                    r#"{"name":"app","hydragen":"=0.1.0"}"#
+                    r#"{"name":"app","hydragen":"=0.0.1"}"#
                 },
             )
             .unwrap();
@@ -1005,7 +979,7 @@ mod tests {
         std::fs::create_dir(&app).unwrap();
         std::fs::write(
             app.join("layer.json"),
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../rules"]}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["../rules"]}"#,
         )
         .unwrap();
         for name in ["rules", "tooling"] {
@@ -1014,7 +988,7 @@ mod tests {
             std::fs::write(
                 source.join("layer.json"),
                 serde_json::json!({
-                    "name": name, "hydragen": "=0.1.0", "questions": {"q": true}
+                    "name": name, "hydragen": concat!("=", env!("CARGO_PKG_VERSION")), "questions": {"q": true}
                 })
                 .to_string(),
             )
@@ -1075,7 +1049,7 @@ mod tests {
                 let tooling = name("tooling");
                 std::fs::create_dir(&app).unwrap();
                 let mut document = serde_json::json!({
-                    "name": destination, "hydragen":"=0.1.0",
+                    "name": destination, "hydragen":concat!("=", env!("CARGO_PKG_VERSION")),
                     "dependencies":["../rules","../tooling"]
                 });
                 if subset {
@@ -1090,7 +1064,7 @@ mod tests {
                     std::fs::write(
                         source.join("layer.json"),
                         serde_json::json!({
-                            "name": name(directory), "hydragen":"=0.1.0",
+                            "name": name(directory), "hydragen":concat!("=", env!("CARGO_PKG_VERSION")),
                             "questions": {"q": true, "r": true}
                         })
                         .to_string(),
@@ -1174,7 +1148,7 @@ mod tests {
         std::fs::create_dir(&app).unwrap();
         std::fs::write(
             app.join("layer.json"),
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../tooling","../rules","../ui"]}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["../tooling","../rules","../ui"]}"#,
         ).unwrap();
         for name in ["tooling", "rules", "ui"] {
             let source = root.path().join(name);
@@ -1182,7 +1156,7 @@ mod tests {
             std::fs::write(
                 source.join("layer.json"),
                 serde_json::json!({
-                    "name":name, "hydragen":"=0.1.0", "questions":{"q":true}
+                    "name":name, "hydragen":concat!("=", env!("CARGO_PKG_VERSION")), "questions":{"q":true}
                 })
                 .to_string(),
             )
@@ -1235,20 +1209,20 @@ mod tests {
         std::fs::create_dir(&app).unwrap();
         std::fs::write(
             app.join("layer.json"),
-            r#"{"name":"app","hydragen":"=0.1.0","dependencies":["../rules/./","../empty","../tools"],"answers":{"../rules/./":{"saved":false}}}"#,
+            r#"{"name":"app","hydragen":"=0.0.1","dependencies":["../rules/./","../empty","../tools"],"answers":{"../rules/./":{"saved":false}}}"#,
         ).unwrap();
         for (directory, document) in [
             (
                 "rules",
-                serde_json::json!({"name":"design-system","hydragen":"=0.1.0","questions":{"saved":true,"a":true,"b":true}}),
+                serde_json::json!({"name":"design-system","hydragen":concat!("=", env!("CARGO_PKG_VERSION")),"questions":{"saved":true,"a":true,"b":true}}),
             ),
             (
                 "empty",
-                serde_json::json!({"name":"empty","hydragen":"=0.1.0"}),
+                serde_json::json!({"name":"empty","hydragen":concat!("=", env!("CARGO_PKG_VERSION"))}),
             ),
             (
                 "tools",
-                serde_json::json!({"name":"tooling","hydragen":"=0.1.0","questions":{"q":true}}),
+                serde_json::json!({"name":"tooling","hydragen":concat!("=", env!("CARGO_PKG_VERSION")),"questions":{"q":true}}),
             ),
         ] {
             let source = root.path().join(directory);
@@ -1329,17 +1303,22 @@ mod tests {
 
     #[test]
     fn shared_info_has_no_label_and_only_colours_the_headline() {
-        let message = "No changes needed.\nThe requested layers were already present.";
-        let plain = presentation(false).diagnostic(Severity::Info, message);
+        use crate::diagnostic_body::{Diagnostic, DiagnosticText};
+
+        let mut diagnostic = Diagnostic::new(DiagnosticText::prose("No changes needed."));
+        diagnostic.details.push(DiagnosticText::prose(
+            "The requested layers were already present.",
+        ));
+        let plain = diagnostic.render_severity(presentation(false), Severity::Info);
         assert_eq!(
             plain,
-            "No changes needed.\n  The requested layers were already present."
+            "No changes needed.\n\n  The requested layers were already present.\n"
         );
-        let styled = presentation(true).diagnostic(Severity::Info, message);
+        let styled = diagnostic.render_severity(presentation(true), Severity::Info);
         assert_eq!(
             styled,
             format!(
-                "{}\n  The requested layers were already present.",
+                "{}\n\n  The requested layers were already present.\n",
                 presentation(true)
                     .style()
                     .blue()
@@ -1353,20 +1332,30 @@ mod tests {
 
     #[test]
     fn diagnostic_block_separators_are_empty_without_trimming_supporting_text() {
-        let message = "Headline.\n\nRecovery with trailing spaces  \n\n  Group detail.";
+        use crate::diagnostic_body::{Diagnostic, DiagnosticText};
+
+        let mut diagnostic = Diagnostic::new(DiagnosticText::prose("Headline."));
+        // Opaque values deliberately retain their trailing and leading spaces.
+        // Block boundaries are supplied separately, not inferred from that text.
+        diagnostic
+            .details
+            .push(DiagnosticText::literal("Recovery with trailing spaces  "));
+        diagnostic
+            .details
+            .push(DiagnosticText::literal("  Group detail."));
         for (severity, label, icon) in [
             (Severity::Info, "", "ℹ "),
             (Severity::Warning, "Warning: ", "▲ "),
             (Severity::Error, "Error: ", "✕ "),
         ] {
-            let plain = presentation(false).diagnostic(severity, message);
+            let plain = diagnostic.render_severity(presentation(false), severity);
             assert_eq!(
                 plain,
                 format!(
-                    "{label}Headline.\n\n  Recovery with trailing spaces  \n\n    Group detail."
+                    "{label}Headline.\n\n  Recovery with trailing spaces  \n\n    Group detail.\n"
                 )
             );
-            let styled = presentation(true).diagnostic(severity, message);
+            let styled = diagnostic.render_severity(presentation(true), severity);
             assert_eq!(console::strip_ansi_codes(&styled), format!("{icon}{plain}"));
             assert!(styled.lines().skip(1).all(|line| !line.contains('\x1b')));
             assert_eq!(plain.lines().filter(|line| line.is_empty()).count(), 2);
@@ -1375,12 +1364,33 @@ mod tests {
 
     #[test]
     fn statuses_share_wording_and_colour_only_the_headline() {
-        for severity in [Severity::Info, Severity::Warning, Severity::Error] {
-            let plain = presentation(false).diagnostic(severity, "Headline\nRecovery /full/path");
-            let styled = presentation(true).diagnostic(severity, "Headline\nRecovery /full/path");
+        use crate::diagnostic_body::{Diagnostic, DiagnosticText};
+
+        let mut diagnostic = Diagnostic::new(DiagnosticText::prose("Headline"));
+        diagnostic
+            .details
+            .push(DiagnosticText::prose("Recovery ").then_literal("/full/path"));
+        for (severity, headline) in [
+            (Severity::Success, "✓ Headline"),
+            (Severity::Info, "ℹ Headline"),
+            (Severity::Warning, "▲ Warning: Headline"),
+            (Severity::Error, "✕ Error: Headline"),
+        ] {
+            let plain = diagnostic.render_severity(presentation(false), severity);
+            let styled = diagnostic.render_severity(presentation(true), severity);
             assert!(!plain.contains('\x1b'));
             assert!(styled.starts_with('\x1b'));
-            assert_eq!(styled.lines().nth(1).unwrap(), "  Recovery /full/path");
+            let style = match severity {
+                Severity::Success => presentation(true).style().green(),
+                Severity::Info => presentation(true).style().blue(),
+                Severity::Warning => presentation(true).style().yellow(),
+                Severity::Error => presentation(true).style().red(),
+            };
+            assert_eq!(
+                styled,
+                format!("{}\n\n  Recovery /full/path\n", style.apply_to(headline)),
+            );
+            assert_eq!(styled.lines().nth(2).unwrap(), "  Recovery /full/path");
             assert!(console::strip_ansi_codes(&styled).ends_with(&plain));
         }
         for format in hydragen::LayerManifestFormat::ALL {
@@ -1395,6 +1405,21 @@ mod tests {
             assert_eq!(
                 console::strip_ansi_codes(&presentation(true).success(format.filename())),
                 format!("✓ {plain}")
+            );
+            let named = presentation(true)
+                .style()
+                .bold()
+                .apply_to(format.filename())
+                .to_string();
+            assert_eq!(
+                presentation(true).success(format.filename()),
+                presentation(true)
+                    .style()
+                    .green()
+                    .apply_to(format!(
+                        "✓ Layer initialised, layer manifest created at: {named}"
+                    ))
+                    .to_string(),
             );
         }
     }

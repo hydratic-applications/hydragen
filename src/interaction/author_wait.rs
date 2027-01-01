@@ -158,40 +158,23 @@ fn wait_failure(action: &str, error: io::Error) -> io::Error {
 }
 
 struct Spinner {
-    native: Option<cliclack::ProgressBar>,
-    plain_line: bool,
+    guard: super::foreground_wait::WaitIndicator,
 }
 
 impl Spinner {
     fn new(pending: bool, basic: bool) -> io::Result<Self> {
-        let mut guard = Self {
-            native: pending.then(|| {
-                let spinner = cliclack::spinner();
-                spinner.start("Finding author suggestions…");
-                spinner
-            }),
-            plain_line: pending && basic,
-        };
-        if guard.plain_line {
-            // Indicatif hides its native spinner for TERM=dumb. Keep the same
-            // meaningful message as a temporary plain line in that case.
-            if let Err(error) = write_plain_wait_line() {
-                guard.clear()?;
-                return Err(error);
-            }
-        }
-        Ok(guard)
+        super::foreground_wait::WaitIndicator::start_with(
+            super::foreground_wait::WaitLabel::AuthorSuggestions,
+            pending,
+            basic,
+            write_plain_wait_line,
+        )
+        .map(|guard| Self { guard })
+        .map_err(super::foreground_wait::TerminalFailure::into_legacy)
     }
 
     fn clear(&mut self) -> io::Result<()> {
-        if let Some(spinner) = &self.native {
-            spinner.clear();
-        }
-        if self.plain_line {
-            console::Term::stderr().clear_last_lines(1)?;
-            self.plain_line = false;
-        }
-        Ok(())
+        self.guard.clear()
     }
 }
 
@@ -201,78 +184,23 @@ impl Drop for Spinner {
     }
 }
 
-#[cfg(not(windows))]
 struct RawMode {
-    restore: bool,
+    guard: super::foreground_wait::RawMode,
 }
 
-#[cfg(not(windows))]
 impl RawMode {
     fn enter() -> io::Result<Self> {
-        let mut guard = Self {
-            restore: !crossterm::terminal::is_raw_mode_enabled()?,
-        };
-        if guard.restore {
-            // Crossterm retains the complete previous Unix termios, not merely
-            // an approximation of cooked mode.
-            if let Err(error) = enable_wait_raw_mode() {
-                guard.restore()?;
-                return Err(error);
-            }
-        }
-        Ok(guard)
+        #[cfg(not(windows))]
+        let result = super::foreground_wait::RawMode::enter_with(enable_wait_raw_mode);
+        #[cfg(windows)]
+        let result = super::foreground_wait::RawMode::enter_preserving();
+        result
+            .map(|guard| Self { guard })
+            .map_err(super::foreground_wait::TerminalFailure::into_legacy)
     }
 
     fn restore(&mut self) -> io::Result<()> {
-        if self.restore {
-            crossterm::terminal::disable_raw_mode()?;
-            self.restore = false;
-        }
-        Ok(())
-    }
-}
-
-#[cfg(windows)]
-struct RawMode {
-    handle: windows_sys::Win32::Foundation::HANDLE,
-    mode: u32,
-    restore: bool,
-}
-
-#[cfg(windows)]
-impl RawMode {
-    fn enter() -> io::Result<Self> {
-        use windows_sys::Win32::System::Console::{GetConsoleMode, GetStdHandle, STD_INPUT_HANDLE};
-        // SAFETY: GetStdHandle returns a borrowed process handle; the output
-        // pointer is valid and no ownership is transferred.
-        let handle = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
-        let mut mode = 0;
-        if unsafe { GetConsoleMode(handle, &mut mode) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let mut guard = Self {
-            handle,
-            mode,
-            restore: true,
-        };
-        if let Err(error) = crossterm::terminal::enable_raw_mode() {
-            guard.restore()?;
-            return Err(error);
-        }
-        Ok(guard)
-    }
-
-    fn restore(&mut self) -> io::Result<()> {
-        use windows_sys::Win32::System::Console::SetConsoleMode;
-        if self.restore {
-            // SAFETY: the borrowed console handle remains valid for this scope;
-            // restore the exact mode read before entering raw mode.
-            if unsafe { SetConsoleMode(self.handle, self.mode) } == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            self.restore = false;
-        }
-        Ok(())
+        self.guard.restore()
     }
 }
 
@@ -352,11 +280,10 @@ mod tests {
     fn already_ready_wait_indicator_has_no_native_or_plain_output_to_clear() {
         for basic in [false, true] {
             let mut spinner = Spinner::new(false, basic).unwrap();
-            assert!(spinner.native.is_none());
-            assert!(!spinner.plain_line);
+            assert!(spinner.guard.is_idle_for_tests());
             spinner.clear().unwrap();
             spinner.clear().unwrap();
-            assert!(!spinner.plain_line);
+            assert!(spinner.guard.is_idle_for_tests());
         }
     }
 

@@ -368,13 +368,10 @@ fn terminal_driver() {
             )
             .unwrap();
             if !is_reported_cancellation(&error) {
-                writeln!(
+                write!(
                     io::stderr().lock(),
                     "{}",
-                    presentation.diagnostic(
-                        crate::presentation::Severity::Error,
-                        &crate::diagnostics::error_message(&error),
-                    )
+                    crate::diagnostics::render_error(&error, presentation)
                 )
                 .unwrap();
             }
@@ -1677,7 +1674,7 @@ fn ready_unicode_and_basic_summaries_keep_exact_rows_and_persist_skip() {
         driver.send(b"\r");
         assert_eq!(
             driver.finish_pipeline(),
-            serde_json::json!({"hydragen":"=0.1.0","name":"example"})
+            serde_json::json!({"hydragen":concat!("=", env!("CARGO_PKG_VERSION")),"name":"example"})
         );
         // Reject EVERY SGR sequence, not merely colour on selected rows. This
         // also rules out all foreground/bold/dim/italic spans checked previously.
@@ -1718,7 +1715,7 @@ fn ready_promoted_memberships_keep_all_widths_actions_and_persist_last_author() 
         assert_eq!(
             driver.finish_pipeline(),
             serde_json::json!({
-                "hydragen":"=0.1.0","name":"example","author":{"name":"Z organisation 31"}
+                "hydragen":concat!("=", env!("CARGO_PKG_VERSION")),"name":"example","author":{"name":"Z organisation 31"}
             })
         );
     }
@@ -1799,7 +1796,7 @@ fn ready_real_neutral_origins_preserve_all_twelve_boundaries_and_written_skip() 
         driver.send(b"\r");
         assert_eq!(
             driver.finish_pipeline(),
-            serde_json::json!({"hydragen":"=0.1.0","name":"example"})
+            serde_json::json!({"hydragen":concat!("=", env!("CARGO_PKG_VERSION")),"name":"example"})
         );
         let text = driver.text();
         for forbidden in [
@@ -1841,7 +1838,7 @@ fn ready_real_collectors_promote_from_thirty_three_memberships_and_write_selecte
     assert_eq!(
         driver.finish_pipeline(),
         serde_json::json!({
-            "hydragen":"=0.1.0","name":"example","author":{"name":"Z organisation 31"}
+            "hydragen":concat!("=", env!("CARGO_PKG_VERSION")),"name":"example","author":{"name":"Z organisation 31"}
         })
     );
     assert_context_request_boundary(driver.identity.as_ref().unwrap());

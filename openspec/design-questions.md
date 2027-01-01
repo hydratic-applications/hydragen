@@ -797,8 +797,70 @@ design everything upfront.
      - Establish appropriate compatibility tests and release safeguards before
        publishing final 1.0.0. Decide how to retain trustworthy expectations,
        associate checked source with the published artifact, and prevent publishing
-       without required checks. The implementation and publishing workflow remain
-       open; reusing the retired evaluator or JSON ledger is not a requirement.
+        without required checks. Development-release publishing will use the
+        manually triggered, approval-gated workflow in the
+        [distribution decision](changes/distribute-hydragen-cli/design.md).
+        Stable compatibility tests and final-1.0 safeguards remain open; reusing
+        the retired evaluator or JSON ledger is not a requirement.
      - Current CI tests current behaviour. It is not a stable compatibility
        baseline or release-readiness gate.
        See the [scope and deferred work](changes/simplify-development-versioning/design.md).
+
+17. **Layer support badges.** How can public and private layer repositories show
+    useful Hydragen branding and keep declared support visible without publishing
+    private source?
+    - **Agreed direction, application incomplete:** Use the unchanged supplied
+      molecule icon, native Shields text, and complete `hydragen` declaration.
+      Support all five native styles, approved dark palette/native-social
+      exception, and explicit uppercasing/contrast caveats. Leyton Blackler approved
+      narrow badge-artwork display/redistribution permission; software licensing
+      and operational layer compatibility remain unchanged. See the
+      [final design](changes/add-layer-support-badges/design.md#decisions).
+    - **Delivery and CI:** Public YAML/YML/TOML/JSON use dynamic source URLs;
+      private/public-JSONC use stored-text Shields URLs. Disclosure of requirement,
+      icon, and style to Shields is accepted, not private source or credentials.
+      Stored-text setup adds local refresh and read-only PR consistency checking
+      so the declaration and README can land together. No generated SVG, renderer,
+      automatic writer, or bot commit is selected. See the
+      [delivery decision](changes/add-layer-support-badges/design.md#choose-delivery-by-positive-visibility-evidence-and-format)
+      and [CI decision](changes/add-layer-support-badges/design.md#install-only-a-pinned-read-only-consistency-workflow).
+    - **CLI and consent:** Share eligible GitHub.com root installation between
+      guided init and `hydragen repo install badge [--require-check]`; add separate
+      `repo refresh badge` and `repo check badge` tasks, not `--refresh-only`.
+      Omission never removes enforcement; complete repeats stay quiet.
+      Guided badge consent is default No after Description/before format;
+      flag-only init remains unchanged. See the
+      [task/flag decision](changes/add-layer-support-badges/design.md#use-commands-for-tasks-and-an-additive-flag-for-enforcement).
+    - **README recovery:** Respect `.github/`, root, then `docs/` locations and
+      existing Markdown/HTML presentation. Use explicit safe insertion retry or
+      a post-write copy/edit/check handoff, not ambiguity menus. Non-detection
+      warns and permits continuation, but CI still fails until corrected. See the
+      [handoff decision](changes/add-layer-support-badges/design.md#make-manual-insertion-a-post-write-non-blocking-handoff).
+    - **Optional remote enforcement:** Separate explicit consent may add a narrow
+      default-branch required-check ruleset with no bypass or unrelated protections
+      and a branch-creation exemption. No prior successful run or second PR is
+      mandatory; distinguish configured from execution-verified state. Existing
+      authentication/authority must suffice. No Git commits/pushes, login,
+      permission expansion, or implicit settings changes are authorised. See the
+      [enforcement decision](changes/add-layer-support-badges/design.md#make-github-enforcement-an-explicit-additive-phase).
+    - **Scope/readiness:** Pins update manually; updater setup, upgrade offers,
+      and latest-version discovery are deferred. Application must establish
+      published recipe/tool references, concrete limits, and integration evidence;
+      no publication is incidental. The
+      [decision tree](changes/add-layer-support-badges/decision-tree.md) and
+      [research limits](changes/add-layer-support-badges/research.md) preserve the
+       interview outcome without claiming implementation is complete.
+      Local offline refresh/check are implemented. Installation frontends are
+      implemented and locally verified; production installation remains closed
+      on missing genuine published tooling and a public tagged workflow identity.
+      Private/public rendering, production CI, and required-rule acceptance are
+      not established. See the [current guide](../docs/badges.md) and
+       [distribution readiness record](changes/add-layer-support-badges/distribution-readiness.md).
+     - **Agreed next increment — working distribution:** Ship an installable
+       Cargo package and a publicly tagged reusable badge-check workflow; verify
+       a real caller pinned to its full SHA. Investigation belongs inside that
+        implementation, not a separate audit. Publication and hosted test writes
+        need explicit approval; badge activation and required-rule verification
+        remain separate. First and later releases will use the same manually
+        triggered, approval-gated publisher, not a manual bootstrap release. See the
+       [distribution decision](changes/distribute-hydragen-cli/design.md).

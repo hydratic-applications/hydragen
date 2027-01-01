@@ -333,12 +333,12 @@ mod tests {
         std::fs::create_dir(&rules).unwrap();
         std::fs::write(
             app.join("layer.json"),
-            r#"{"name":"app","hydragen":"=0.1.0"}"#,
+            r#"{"name":"app","hydragen":"=0.0.1"}"#,
         )
         .unwrap();
         std::fs::write(
             rules.join("layer.json"),
-            json!({"name":"rules","hydragen":"=0.1.0","questions":{"q":schema}}).to_string(),
+            json!({"name":"rules","hydragen":concat!("=", env!("CARGO_PKG_VERSION")),"questions":{"q":schema}}).to_string(),
         )
         .unwrap();
         let plan = hydragen::dependencies::prepare_add(&app, &["../rules".into()]).unwrap();

@@ -182,6 +182,20 @@ correctly. Init generates a conservative declaration from the running
 [Hydragen CLI](#hydragen-cli) version;
 later compatible use does not revise it.
 
+A [layer support badge](#layer-support-badge) can display this declaration in a
+README.
+
+## Layer support badge
+
+A README badge showing a [layer's](#layer) complete `hydragen` declaration as its
+declared [compatibility](#layer-compatibility). It is not the
+[layer's](#layer) release version, a certification, proof of testing, or an
+endorsement.
+
+A dynamic badge reads a public [layer manifest](#layer-manifest). A stored-text
+badge carries a copy of the declaration in its image URL rather than giving the
+image service access to private source.
+
 ## Layer question
 
 A [layer](#layer)-defined input for a supported variation in the content it

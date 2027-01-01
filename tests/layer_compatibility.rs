@@ -13,6 +13,8 @@ use hydragen::questions::{SuppliedAnswers, prepare_questions};
 use hydragen::{Metadata, create_init, discover, inspect_init, validate_document};
 use serde_json::{Value, json};
 
+const CURRENT_SUPPORT: &str = concat!("=", env!("CARGO_PKG_VERSION"));
+
 // These encode exactly the supplied fixture. In particular, they never insert a
 // declaration: missing-hydragen cases must reach the real library boundary.
 fn source(document: &Value, format: F) -> String {
@@ -199,7 +201,7 @@ fn invalid_declarations_fail_as_content_not_unsupported_versions_or_repair() {
 
 #[test]
 fn content_only_validation_accepts_foreign_support_without_granting_operational_eligibility() {
-    for requirement in ["=0.0.1", "=0.2.0", "=1.0.0-rc.1", ">=1.0.0 <2.0.0"] {
+    for requirement in ["=0.1.0", "=0.2.0", "=1.0.0-rc.1", ">=1.0.0 <2.0.0"] {
         let document = json!({"name":"foreign","hydragen":requirement,"questions":{"q":true}});
         let original = document.clone();
         schema::validate(&document).unwrap();
@@ -243,7 +245,7 @@ fn operational_guard_precedes_unrelated_metadata_and_source_question_interpretat
             assert_eq!(fs::read_to_string(&path).unwrap(), original);
             assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
         }
-        document["hydragen"] = json!("=0.1.0");
+        document["hydragen"] = json!(CURRENT_SUPPORT);
         assert!(matches!(
             parse_source(Path::new("layer.json"), F::Json, document.to_string()),
             Err(LayerManifestError::Metadata { .. })
@@ -283,7 +285,7 @@ fn compatibility_refusal_uses_a_name_only_when_independently_valid() {
 #[test]
 fn missing_and_invalid_names_still_fail_after_a_matching_declaration() {
     for name in [None, Some(json!("Invalid-Name")), Some(json!(7))] {
-        let mut document = json!({"hydragen":"=0.1.0"});
+        let mut document = json!({"hydragen":CURRENT_SUPPORT});
         if let Some(name) = name {
             document["name"] = name;
         }
@@ -307,7 +309,7 @@ fn unsupported_selection_never_falls_back_to_lower_priority_or_parent_layers() {
             let root = tempfile::tempdir().unwrap();
             write(
                 root.path(),
-                &json!({"name":"parent","hydragen":"=0.1.0"}),
+                &json!({"name":"parent","hydragen":CURRENT_SUPPORT}),
                 F::Json,
             );
             let child = root.path().join("child");
@@ -318,7 +320,7 @@ fn unsupported_selection_never_falls_back_to_lower_priority_or_parent_layers() {
             );
             let (fallback, fallback_bytes) = write(
                 &child,
-                &json!({"name":"fallback","hydragen":"=0.1.0"}),
+                &json!({"name":"fallback","hydragen":CURRENT_SUPPORT}),
                 lower,
             );
             let discovery = discover(&child).unwrap();
@@ -347,8 +349,8 @@ fn unsupported_selection_never_falls_back_to_lower_priority_or_parent_layers() {
 #[test]
 fn direct_library_init_builds_complete_minimal_documents_without_changing_metadata_input() {
     compatibility::ensure_ready().unwrap();
-    assert_eq!(compatibility::RUNNING_VERSION, "0.1.0");
-    assert_eq!(compatibility::init_requirement().unwrap(), "=0.1.0");
+    assert_eq!(compatibility::RUNNING_VERSION, env!("CARGO_PKG_VERSION"));
+    assert_eq!(compatibility::init_requirement().unwrap(), CURRENT_SUPPORT);
     let metadata = Metadata {
         name: "library".into(),
         author: None,
@@ -371,10 +373,10 @@ fn direct_library_init_builds_complete_minimal_documents_without_changing_metada
         };
         assert_eq!(
             independently_decoded,
-            json!({"name":"library","hydragen":"=0.1.0"})
+            json!({"name":"library","hydragen":CURRENT_SUPPORT})
         );
         let loaded = discover(root.path()).unwrap().load().unwrap();
-        assert_eq!(loaded.compatibility, "=0.1.0");
+        assert_eq!(loaded.compatibility, CURRENT_SUPPORT);
         assert_eq!(loaded.document, independently_decoded);
         assert_eq!(loaded.metadata, metadata);
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
@@ -383,13 +385,13 @@ fn direct_library_init_builds_complete_minimal_documents_without_changing_metada
 
 #[test]
 fn accepted_multispace_requirements_survive_combined_answer_only_and_formatting_updates() {
-    const REQUIREMENT: &str = ">=0.1.0   <1.0.0";
+    const REQUIREMENT: &str = ">=0.0.1   <1.0.0";
     for format in F::ALL {
         let root = tempfile::tempdir().unwrap();
         let app = root.path().join("app");
         let (source_path, source_bytes) = write(
             &root.path().join("source"),
-            &json!({"name":"source","hydragen":"=0.1.0","questions":{"q":true}}),
+            &json!({"name":"source","hydragen":CURRENT_SUPPORT,"questions":{"q":true}}),
             F::Json,
         );
         for mode in ["combined", "answer-only", "formatting-only"] {
@@ -446,7 +448,7 @@ fn existing_and_requested_direct_failures_are_ordered_and_no_partial_batch_is_st
     let (current_path, current_bytes) = write(
         &app,
         &json!({
-            "name":"app","hydragen":"=0.1.0","dependencies":["../old","offline@1.2.3"]
+            "name":"app","hydragen":CURRENT_SUPPORT,"dependencies":["../old","offline@1.2.3"]
         }),
         F::Json,
     );
@@ -464,7 +466,7 @@ fn existing_and_requested_direct_failures_are_ordered_and_no_partial_batch_is_st
     );
     write(
         &root.path().join("good"),
-        &json!({"name":"good","hydragen":"=0.1.0"}),
+        &json!({"name":"good","hydragen":CURRENT_SUPPORT}),
         F::Json,
     );
     let failure = prepare_add(&app, &["../good".into(), "../new".into()]).unwrap_err();
@@ -509,7 +511,7 @@ fn repeats_recheck_current_and_existing_direct_source_support_before_noop_or_que
         let (current_path, current_bytes) = write(
             &app,
             &json!({
-                "name":"app","hydragen":if unsupported_current { "=9.0.0" } else { "=0.1.0" },
+                "name":"app","hydragen":if unsupported_current { "=9.0.0" } else { CURRENT_SUPPORT },
                 "dependencies":["../source"],"answers":{"../source":{"q":false}}
             }),
             F::Json,
@@ -517,7 +519,7 @@ fn repeats_recheck_current_and_existing_direct_source_support_before_noop_or_que
         let (source_path, source_bytes) = write(
             &root.path().join("source"),
             &json!({
-                "name":"source","hydragen":if unsupported_current { "=0.1.0" } else { "=9.0.0" },
+                "name":"source","hydragen":if unsupported_current { CURRENT_SUPPORT } else { "=9.0.0" },
                 "questions":{"q":true}
             }),
             F::Json,
@@ -549,11 +551,15 @@ fn repeats_recheck_current_and_existing_direct_source_support_before_noop_or_que
 fn new_edges_check_transitive_compatibility_but_existing_edges_keep_direct_scope() {
     let root = tempfile::tempdir().unwrap();
     let app = root.path().join("app");
-    write(&app, &json!({"name":"app","hydragen":"=0.1.0"}), F::Json);
+    write(
+        &app,
+        &json!({"name":"app","hydragen":CURRENT_SUPPORT}),
+        F::Json,
+    );
     write(
         &root.path().join("direct"),
         &json!({
-            "name":"direct","hydragen":"=0.1.0",
+            "name":"direct","hydragen":CURRENT_SUPPORT,
             "dependencies":["../transitive","unfetched@1.2.3"]
         }),
         F::Json,
@@ -575,7 +581,7 @@ fn new_edges_check_transitive_compatibility_but_existing_edges_keep_direct_scope
     );
     write(
         &app,
-        &json!({"name":"app","hydragen":"=0.1.0","dependencies":["../direct"]}),
+        &json!({"name":"app","hydragen":CURRENT_SUPPORT,"dependencies":["../direct"]}),
         F::Json,
     );
     let plan = prepare_add(&app, &["../direct".into()]).unwrap();
@@ -606,7 +612,7 @@ fn direct_edit_rechecks_publicly_mutated_loaded_documents_even_for_formatting_on
         let mut loaded = parse_source(
             &path,
             format,
-            source(&json!({"name":"app","hydragen":"=0.1.0"}), format),
+            source(&json!({"name":"app","hydragen":CURRENT_SUPPORT}), format),
         )
         .unwrap();
         loaded.document["hydragen"] = json!("=9.0.0");
