@@ -1695,28 +1695,254 @@ mod tests {
         session: Option<GuidedSession>,
     ) -> LocalCommand {
         execute_prepared(
-            ExplicitInputParts {
-                prepared: prepared(root, readme, intent),
-                used_decisions: UsedExplicitDecisions {
-                    public_fallback: badge_install::ExplicitPublicFallbackAuthority::NotGranted,
-                    readme,
-                    tried_then_manual: false,
-                },
-                discoveries: Vec::new(),
-                session,
-                owner,
-                interaction: if native {
-                    ExplicitInteractionPolicy::Native
-                } else {
-                    ExplicitInteractionPolicy::Disabled
-                },
-                intent,
-            },
+            fixture_parts(root, readme, intent, native, owner, session),
             plain(),
             &InvocationOutput::new(false),
             &mut Vec::new(),
         )
         .unwrap()
+    }
+
+    fn fixture_parts<'inv>(
+        root: &Path,
+        readme: Readme,
+        intent: install::RequireCheck,
+        native: bool,
+        owner: &'inv InvocationInterruptOwner,
+        session: Option<GuidedSession>,
+    ) -> ExplicitInputParts<'inv> {
+        ExplicitInputParts {
+            prepared: prepared(root, readme, intent),
+            used_decisions: UsedExplicitDecisions {
+                public_fallback: badge_install::ExplicitPublicFallbackAuthority::NotGranted,
+                readme,
+                tried_then_manual: false,
+            },
+            discoveries: Vec::new(),
+            session,
+            owner,
+            interaction: if native {
+                ExplicitInteractionPolicy::Native
+            } else {
+                ExplicitInteractionPolicy::Disabled
+            },
+            intent,
+        }
+    }
+
+    #[test]
+    fn invocation_refuses_a_missing_git_marker_before_preparation_or_writes() {
+        use crate::{badge_root, interaction::badge_install_flow::InputCause};
+        use std::error::Error as _;
+
+        let root = directory("# Example\n");
+        let original = fs::read(root.path().join("layer.yaml")).unwrap();
+        let owner = InvocationInterruptOwner::fixture();
+        let invocation = InvocationOutput::new(true);
+        // With no .git marker this production adapter stops before starting a
+        // Git, metadata, or enforcement helper. It has no real signal owner.
+        let Err(cause) = run_at(
+            root.path(),
+            &release(),
+            true,
+            true,
+            &owner,
+            plain(),
+            &invocation,
+        ) else {
+            panic!("a fixture without a Git marker must be refused");
+        };
+        let error = InvocationError {
+            owner: Some(owner),
+            cause,
+        };
+        let InvocationCause::Preparation(failure) = &error.cause else {
+            panic!("{error:?}");
+        };
+        assert!(matches!(
+            failure.cause,
+            InputCause::Origin(badge_repository::CancellableOriginError::Origin(
+                badge_repository::Error::Inspection(badge_repository::Inspection::Root(
+                    badge_root::Error::UnsafeMarker
+                ))
+            ))
+        ));
+        assert_eq!(failure.helper, Some(InterruptDisposition::Ready));
+        assert!(failure.discoveries.is_empty());
+        assert_eq!(error.diagnostic_root(), None);
+        assert!(!error.is_reported_cancellation());
+        assert!(error.source().is_none());
+        assert!(format!("{error:?}").contains("retains_owner: true"));
+        assert!(error.to_string().contains("safe Git working-tree root"));
+        assert!(!root.path().join(workflow::CALLER_PATH).exists());
+        assert_eq!(fs::read(root.path().join("layer.yaml")).unwrap(), original);
+        assert_eq!(
+            fs::read(root.path().join("README.md")).unwrap(),
+            b"# Example\n"
+        );
+    }
+
+    #[test]
+    fn invalid_selected_layer_retains_duplicate_evidence_without_falling_back() {
+        use crate::{
+            badge_install::{PreflightError, PreflightRefusal, PreviewError},
+            interaction::badge_install_flow::InputCause,
+        };
+
+        let root = directory("# Example\n");
+        let selected = root.path().join("layer.yaml");
+        let invalid = b"name: [\n";
+        fs::write(&selected, invalid).unwrap();
+        let alternate = format!(
+            "name = 'fallback'\nhydragen = '={}'\n",
+            env!("CARGO_PKG_VERSION")
+        );
+        fs::write(root.path().join("layer.toml"), &alternate).unwrap();
+        let owner = InvocationInterruptOwner::fixture();
+        let invocation = InvocationOutput::new(true);
+        let Err(failure) = badge_install_flow::prepare_command_fixture(
+            root.path(),
+            preparation_request(&release(), true),
+            &owner,
+            ExplicitInteractionPolicy::Disabled,
+            plain(),
+            &invocation,
+            badge_provider::MetadataOutcome::Cancelled,
+        ) else {
+            panic!("an invalid selected layer must block preparation");
+        };
+        let mut failure = failure.into_owned();
+        assert!(matches!(
+            &failure.cause,
+            InputCause::Preflight(PreflightError::Refused(PreflightRefusal::Layer(
+                PreviewError::Load(hydragen::LayerManifestError::Decode { path, .. })
+            ))) if path == &selected
+        ));
+        assert_eq!(failure.discoveries.len(), 1);
+        assert_eq!(failure.discoveries[0].selected().unwrap().path, selected);
+        assert!(failure.discoveries[0].has_duplicates());
+        // The invocation may receive multiple observations of the same root.
+        failure.discoveries.push(failure.discoveries[0].clone());
+        let error = InvocationError {
+            owner: Some(owner),
+            cause: InvocationCause::Preparation(failure),
+        };
+        assert_eq!(error.diagnostic_root(), Some(root.path()));
+        error.warn_preparation_duplicates(plain(), &invocation);
+        let mut subsequent_output = Vec::new();
+        invocation.begin(&mut subsequent_output).unwrap();
+        assert!(
+            subsequent_output.is_empty(),
+            "the warning claimed the opening"
+        );
+        assert!(!error.is_reported_cancellation());
+        assert!(!root.path().join(workflow::CALLER_PATH).exists());
+        assert_eq!(fs::read(selected).unwrap(), invalid);
+        assert_eq!(
+            fs::read(root.path().join("layer.toml")).unwrap(),
+            alternate.as_bytes()
+        );
+    }
+
+    #[test]
+    fn failed_disclosure_keeps_the_verified_root_but_attempts_no_writes() {
+        use crate::badge_install_execute::FailureCause;
+        use std::error::Error as _;
+
+        let root = directory("# Example\n");
+        let owner = InvocationInterruptOwner::fixture();
+        let mut parts = fixture_parts(
+            root.path(),
+            Readme::AutomaticOnly,
+            install::RequireCheck::Requested,
+            false,
+            &owner,
+            None,
+        );
+        parts.discoveries = vec![hydragen::layer_manifest::discover(root.path()).unwrap()];
+        let Err(failure) = execute_prepared(
+            parts,
+            plain(),
+            &InvocationOutput::new(false),
+            &mut Broken(true),
+        ) else {
+            panic!("a disclosure flush failure must prevent execution");
+        };
+        assert!(matches!(
+            failure.cause(),
+            FailureCause::Disclosure(source) if source.kind() == io::ErrorKind::BrokenPipe
+        ));
+        assert!(failure.ledger().is_none());
+        let error = InvocationError {
+            owner: Some(owner),
+            cause: InvocationCause::Local(failure),
+        };
+        assert_eq!(error.diagnostic_root(), Some(root.path()));
+        assert!(error.source().unwrap().is::<LocalFailure>());
+        assert!(!error.is_reported_cancellation());
+        assert!(
+            error
+                .to_string()
+                .contains("No installation writes were attempted")
+        );
+        assert!(!root.path().join(workflow::CALLER_PATH).exists());
+        assert_eq!(
+            fs::read(root.path().join("README.md")).unwrap(),
+            b"# Example\n"
+        );
+    }
+
+    #[test]
+    fn disabled_manual_handoff_reports_the_checker_already_written() {
+        use crate::badge_install_execute::FailureCause;
+
+        let readme = "> Manual introduction.\n";
+        let root = directory(readme);
+        let original = fs::read(root.path().join("layer.yaml")).unwrap();
+        let owner = InvocationInterruptOwner::fixture();
+        let Err(failure) = execute_prepared(
+            fixture_parts(
+                root.path(),
+                Readme::ManualHandoff,
+                install::RequireCheck::Omitted,
+                false,
+                &owner,
+                None,
+            ),
+            plain(),
+            &InvocationOutput::new(false),
+            &mut Vec::new(),
+        ) else {
+            panic!("manual handoff needs native interaction even after local writes");
+        };
+        assert!(matches!(
+            failure.cause(),
+            FailureCause::ManualInteractionDisabled { .. }
+        ));
+        let ledger = failure.ledger().unwrap();
+        assert_eq!(ledger.caller.as_ref().unwrap().state, FileState::Created);
+        assert_eq!(ledger.readme.len(), 1);
+        assert_eq!(ledger.readme[0].state, FileState::Manual);
+        let error = InvocationError {
+            owner: Some(owner),
+            cause: InvocationCause::Local(failure),
+        };
+        assert_eq!(error.diagnostic_root(), Some(root.path()));
+        assert!(!error.is_reported_cancellation());
+        let text = crate::diagnostics::render_error(&error, plain());
+        assert!(text.contains("requires guided interaction"), "{text}");
+        assert!(text.contains("Already created:"), "{text}");
+        assert!(text.contains("Remote settings were not changed"), "{text}");
+        assert!(
+            !text.contains("No installation writes were attempted"),
+            "{text}"
+        );
+        assert!(root.path().join(workflow::CALLER_PATH).is_file());
+        assert_eq!(fs::read(root.path().join("layer.yaml")).unwrap(), original);
+        assert_eq!(
+            fs::read(root.path().join("README.md")).unwrap(),
+            readme.as_bytes()
+        );
     }
 
     #[test]
@@ -2087,6 +2313,8 @@ mod tests {
 
     #[test]
     fn final_write_or_flush_failure_retains_local_and_remote_completed_facts() {
+        use std::error::Error as _;
+
         for flush_only in [true, false] {
             let root = directory("# Example\n");
             let owner = InvocationInterruptOwner::fixture();
@@ -2107,6 +2335,16 @@ mod tests {
                 |_, _| panic!("unguided output"),
             )
             .unwrap_err();
+            assert!(matches!(
+                error.cause,
+                Cause::Completion {
+                    channel: CompletionChannel::StandardOutput,
+                    ..
+                }
+            ));
+            let source = error.source().unwrap().downcast_ref::<io::Error>().unwrap();
+            assert_eq!(source.kind(), io::ErrorKind::BrokenPipe);
+            assert!(!error.is_reported_cancellation());
             assert_eq!(
                 error
                     .local()
@@ -2179,6 +2417,404 @@ mod tests {
             stopped: phase.stop_observation(Some(&stopped)),
         }
     }
+
+    #[test]
+    fn requested_enforcement_rechecks_the_git_marker_before_dispatch() {
+        use crate::badge_root;
+        use std::error::Error as _;
+
+        let root = directory("# Example\n");
+        let owner = InvocationInterruptOwner::fixture();
+        let invocation = InvocationOutput::new(false);
+        let local = requested_fixture(root.path(), &owner).local;
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let Progress::Requested(requested) = choose_and_complete_omission(
+            local,
+            &owner,
+            plain(),
+            &invocation,
+            &mut stdout,
+            &mut stderr,
+        )
+        .unwrap() else {
+            panic!("explicit intent must reach the requested continuation");
+        };
+        assert_eq!(requested.selected, SelectedIntent::Explicit);
+        // The missing marker guarantees the fixed inspector cannot start a
+        // subprocess. Local setup is real and remains in the temporary fixture.
+        let failure = execute_requested(
+            requested,
+            &owner,
+            plain(),
+            &invocation,
+            &mut stdout,
+            &mut stderr,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            failure.cause,
+            Cause::Enforcement {
+                outcome: Err(EnforcementEntryFailure::Origin(
+                    badge_repository::CancellableOriginError::Origin(
+                        badge_repository::Error::Inspection(badge_repository::Inspection::Root(
+                            badge_root::Error::UnsafeMarker
+                        ))
+                    )
+                )),
+                stopped: InterruptDisposition::Ready,
+            }
+        ));
+        assert!(stdout.is_empty());
+        assert!(stderr.is_empty());
+        assert_eq!(failure.remote, RemoteCompletion::Refused);
+        assert!(failure.source().is_none());
+        let error = InvocationError {
+            owner: Some(owner),
+            cause: InvocationCause::AfterLocal(failure),
+        };
+        assert!(error.source().unwrap().is::<Failure>());
+        assert!(!error.is_reported_cancellation());
+        let text = error.to_string();
+        assert!(text.contains("safe Git working-tree root"), "{text}");
+        assert!(
+            text.contains("refused before a configured remote change"),
+            "{text}"
+        );
+        assert!(root.path().join(workflow::CALLER_PATH).is_file());
+    }
+
+    #[test]
+    fn requested_enforcement_does_not_take_over_an_active_helper_phase() {
+        let root = directory("# Example\n");
+        let owner = InvocationInterruptOwner::fixture();
+        let requested = requested_fixture(root.path(), &owner);
+        let active = owner.begin_read_only_helpers().unwrap();
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let failure = execute_requested_using(
+            requested,
+            &owner,
+            plain(),
+            &InvocationOutput::new(false),
+            &mut stdout,
+            &mut stderr,
+            |_, _, _, _| panic!("a busy owner must not reach enforcement"),
+        )
+        .unwrap_err();
+        assert!(matches!(
+            failure.cause,
+            Cause::Ownership(InterruptSetupFailure::Busy)
+        ));
+        assert!(!failure.is_reported_cancellation());
+        assert!(stdout.is_empty());
+        assert!(stderr.is_empty());
+        assert!(root.path().join(workflow::CALLER_PATH).is_file());
+        let text = failure.to_string();
+        assert!(
+            text.contains("Another helper phase still owns this invocation"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Remote enforcement was not inspected or changed"),
+            "{text}"
+        );
+        let stopped = active.stop_observation();
+        assert_eq!(
+            active.finish_after_stop(stopped),
+            InterruptDisposition::Ready
+        );
+    }
+
+    #[test]
+    fn requested_enforcement_refuses_changed_local_files_before_origin() {
+        let root = directory("# Example\n");
+        let owner = InvocationInterruptOwner::fixture();
+        let requested = requested_fixture(root.path(), &owner);
+        let caller = fs::read(root.path().join(workflow::CALLER_PATH)).unwrap();
+        let changed = b"# User removed the badge before enforcement\n";
+        fs::write(root.path().join("README.md"), changed).unwrap();
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let failure = execute_requested_using(
+            requested,
+            &owner,
+            plain(),
+            &InvocationOutput::new(false),
+            &mut stdout,
+            &mut stderr,
+            |installed, target, phase, control| {
+                badge_enforcement::ensure_in_phase(
+                    enforcement::Intent::Require,
+                    || Ok(installed),
+                    target,
+                    |_, _| panic!("unverified local setup must stop before rechecking origin"),
+                    phase,
+                    control,
+                )
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(
+            failure.cause,
+            Cause::Enforcement {
+                outcome: Ok(EnforcementOutcome::PendingLocal {
+                    cause: badge_enforcement::LocalSetupFailure::Managed(
+                        install::ManagedReadinessError::ReadmeUnverified
+                    )
+                }),
+                stopped: InterruptDisposition::Ready
+            }
+        ));
+        assert_eq!(failure.remote, RemoteCompletion::PendingLocal);
+        let text = failure.to_string();
+        assert!(
+            text.contains("Local readiness: The README is unverified"),
+            "{text}"
+        );
+        assert!(
+            text.contains("no configured remote change was made"),
+            "{text}"
+        );
+        assert!(stdout.is_empty());
+        assert!(stderr.is_empty());
+        assert_eq!(fs::read(root.path().join("README.md")).unwrap(), changed);
+        assert_eq!(
+            fs::read(root.path().join(workflow::CALLER_PATH)).unwrap(),
+            caller
+        );
+    }
+
+    #[test]
+    fn cancellation_after_explicit_selection_retains_writes_and_never_dispatches() {
+        let root = directory("# Example\n");
+        let owner = InvocationInterruptOwner::fixture();
+        let requested = requested_fixture(root.path(), &owner);
+        let readme = fs::read(root.path().join("README.md")).unwrap();
+        owner.fixture_request_signal();
+        let invocation = InvocationOutput::new(true);
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let failure = execute_requested_using(
+            requested,
+            &owner,
+            plain(),
+            &invocation,
+            &mut stdout,
+            &mut stderr,
+            |_, _, _, _| panic!("a cancelled owner must not reach enforcement"),
+        )
+        .unwrap_err();
+        assert!(matches!(failure.cause, Cause::Cancelled));
+        assert!(failure.is_reported_cancellation());
+        assert!(stdout.is_empty());
+        let feedback = String::from_utf8(stderr).unwrap();
+        assert!(feedback.starts_with("\nError: Support badge setup cancelled."));
+        assert_eq!(
+            feedback.matches("Support badge setup cancelled.").count(),
+            1
+        );
+        assert!(
+            feedback.contains("Already updated: README.md"),
+            "{feedback}"
+        );
+        assert!(
+            feedback.contains("Remote enforcement was not inspected"),
+            "{feedback}"
+        );
+        assert_eq!(fs::read(root.path().join("README.md")).unwrap(), readme);
+    }
+
+    #[test]
+    fn cancellation_feedback_flush_failure_is_still_reportable_as_an_error() {
+        use std::error::Error as _;
+
+        let root = directory("# Example\n");
+        let owner = InvocationInterruptOwner::fixture();
+        let local = requested_fixture(root.path(), &owner).local;
+        owner.fixture_request_signal();
+        let invocation = InvocationOutput::new(true);
+        let mut stdout = Vec::new();
+        let Err(failure) = choose_and_complete_omission(
+            local,
+            &owner,
+            plain(),
+            &invocation,
+            &mut stdout,
+            &mut Broken(true),
+        ) else {
+            panic!("cancelled selection cannot complete");
+        };
+        assert!(!failure.is_reported_cancellation());
+        assert_eq!(
+            failure
+                .cancellation_feedback_failure
+                .as_ref()
+                .unwrap()
+                .kind(),
+            io::ErrorKind::BrokenPipe
+        );
+        assert!(stdout.is_empty());
+        let mut recovery_output = Vec::new();
+        invocation.begin(&mut recovery_output).unwrap();
+        assert!(
+            recovery_output.is_empty(),
+            "the failed attempt claimed the opening"
+        );
+        let text = failure.to_string();
+        assert!(
+            text.contains("cancelled, but cancellation feedback failed"),
+            "{text}"
+        );
+        assert!(text.contains("Cancellation feedback:"), "{text}");
+        assert!(text.contains("Already created:"), "{text}");
+        assert!(failure.source().is_none());
+        assert!(format!("{failure:?}").contains("cancellation_delivered: false"));
+    }
+
+    #[test]
+    fn offer_rechecks_cancellation_after_readiness_and_before_opening_a_control() {
+        let root = directory("# Example\n");
+        let owner = InvocationInterruptOwner::fixture();
+        let mut local = local_command(
+            root.path(),
+            Readme::AutomaticOnly,
+            install::RequireCheck::Omitted,
+            true,
+            &owner,
+            None,
+        );
+        let selection = select_intent_using(
+            &mut local.ready,
+            &owner,
+            plain(),
+            &InvocationOutput::new(false),
+            |installed| {
+                let result = install::check_managed_readiness(installed);
+                assert!(result.is_ok());
+                owner.fixture_request_signal();
+                result
+            },
+            |_, _| panic!("no control may open after the retained interrupt"),
+        );
+        assert!(matches!(selection, Err(Cause::Cancelled)));
+        assert!(local.ready.session_mut().is_none());
+        assert!(root.path().join(workflow::CALLER_PATH).is_file());
+    }
+
+    #[test]
+    fn changed_layer_after_local_install_refuses_the_optional_offer() {
+        use std::error::Error as _;
+
+        let root = directory("# Example\n");
+        let owner = InvocationInterruptOwner::fixture();
+        let local = local_command(
+            root.path(),
+            Readme::AutomaticOnly,
+            install::RequireCheck::Omitted,
+            true,
+            &owner,
+            None,
+        );
+        let layer = root.path().join("layer.yaml");
+        let mut edited = fs::read(&layer).unwrap();
+        edited.extend_from_slice(b"# User edit during setup\n");
+        fs::write(&layer, &edited).unwrap();
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let Err(failure) = choose_and_complete_omission(
+            local,
+            &owner,
+            plain(),
+            &InvocationOutput::new(false),
+            &mut stdout,
+            &mut stderr,
+        ) else {
+            panic!("changed governing bytes must refuse the optional offer");
+        };
+        assert!(matches!(
+            failure.cause,
+            Cause::Readiness(install::ManagedReadinessError::Verification(
+                install::VerificationError::LayerBytes
+            ))
+        ));
+        assert!(
+            failure
+                .source()
+                .unwrap()
+                .is::<install::ManagedReadinessError>()
+        );
+        assert!(!failure.is_reported_cancellation());
+        assert_eq!(failure.remote, RemoteCompletion::Uninspected);
+        assert!(stdout.is_empty());
+        assert!(stderr.is_empty());
+        assert_eq!(fs::read(layer).unwrap(), edited);
+        assert!(root.path().join(workflow::CALLER_PATH).is_file());
+        let text = failure.to_string();
+        assert!(
+            text.contains("The local badge setup is not ready"),
+            "{text}"
+        );
+        assert!(text.contains("The layer manifest changed"), "{text}");
+    }
+
+    #[test]
+    fn foreign_stop_evidence_blocks_an_otherwise_configured_completion() {
+        let root = directory("# Example\n");
+        let owner = InvocationInterruptOwner::fixture();
+        let foreign_owner = InvocationInterruptOwner::fixture();
+        let mut foreign_phase = foreign_owner.begin_enforcement().unwrap();
+        let foreign_stop = foreign_phase.stop_observation(None);
+        let requested = requested_fixture(root.path(), &owner);
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let failure = execute_requested_using(
+            requested,
+            &owner,
+            plain(),
+            &InvocationOutput::new(false),
+            &mut stdout,
+            &mut stderr,
+            |installed, _, _, _| EnforcementPhaseReport {
+                outcome: Ok(EnforcementOutcome::Configured {
+                    ruleset_id: 23,
+                    change: ConfigurationChange::AlreadyConfigured,
+                    readme: installed.readme_verification.clone(),
+                    execution: badge_enforcement::ExecutionUnverified,
+                }),
+                stopped: foreign_stop,
+            },
+        )
+        .unwrap_err();
+        let stopped = foreign_phase.stop_observation(None);
+        assert_eq!(
+            foreign_phase.finish_after_stop(stopped),
+            InterruptDisposition::Ready
+        );
+        assert!(matches!(
+            failure.cause,
+            Cause::Enforcement {
+                stopped: InterruptDisposition::ForeignEvidence,
+                ..
+            }
+        ));
+        assert_eq!(failure.remote, RemoteCompletion::ReusedExecutionUnverified);
+        assert!(matches!(
+            owner.begin_enforcement(),
+            Err(InterruptSetupFailure::Poisoned)
+        ));
+        assert!(!failure.is_reported_cancellation());
+        assert!(stdout.is_empty());
+        assert!(stderr.is_empty());
+        let text = failure.to_string();
+        assert!(
+            text.contains("stop evidence did not belong to this enforcement phase"),
+            "{text}"
+        );
+        assert!(text.contains("Configured ruleset: 23"), "{text}");
+        assert!(text.contains("configuration was reused"), "{text}");
+    }
+
     #[test]
     fn requested_phase_binds_fresh_origin_before_any_remote_api() {
         let root = directory("# Example\n");
@@ -2388,6 +3024,9 @@ mod tests {
         let text = String::from_utf8(stderr).unwrap();
         assert_eq!(text.matches("Support badge setup cancelled.").count(), 1);
         assert!(text.contains("Remote mutation may have occurred"));
+        let diagnostic = error.to_string();
+        assert!(diagnostic.contains("cancelled during required-check enforcement"));
+        assert!(diagnostic.contains("retained OS-interrupt request was observed"));
         assert!(matches!(
             error.cause,
             Cause::Enforcement {

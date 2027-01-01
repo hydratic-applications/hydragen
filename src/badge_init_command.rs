@@ -1665,6 +1665,130 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_inputs_never_reach_exclusive_creation_with_or_without_a_badge_plan() {
+        for accepted_badge in [false, true] {
+            let mut fixture = Fixture::new(LayerManifestFormat::Toml);
+            let owner = InvocationInterruptOwner::fixture();
+            let mut collected = fixture.collected(&owner);
+            if !accepted_badge {
+                collected.badge = None;
+                collected.used_decisions = None;
+                collected.outcome = input::Outcome::Declined;
+            }
+            owner.fixture_request_signal();
+            let mut disclosure = Vec::new();
+            let failure = run_collected(
+                fixture.init.take().unwrap(),
+                collected,
+                fixture.session(),
+                plain(),
+                &InvocationOutput::new(false),
+                &mut disclosure,
+                |_, _, _| panic!("no creation after a retained cancellation request"),
+                |_| panic!("no completed creation to observe"),
+                |_, _, _, _| panic!("no badge completion"),
+            )
+            .unwrap_err();
+
+            assert!(failure.session.is_some());
+            assert!(failure.ledger.is_none());
+            assert!(failure.created.is_none());
+            assert!(!failure.reported_cancellation);
+            assert_eq!(disclosure.is_empty(), !accepted_badge);
+            let body = failure.diagnostic.body();
+            assert!(
+                body.starts_with("Layer initialisation cancelled."),
+                "{body}"
+            );
+            assert!(body.contains("No files were changed."), "{body}");
+            fixture.untouched();
+        }
+    }
+
+    #[test]
+    fn accepted_plan_without_recorded_decisions_stops_before_disclosure() {
+        let mut fixture = Fixture::new(LayerManifestFormat::Yaml);
+        let owner = InvocationInterruptOwner::fixture();
+        let mut collected = fixture.collected(&owner);
+        collected.used_decisions = None;
+        let mut disclosure = Vec::new();
+        let failure = run_collected(
+            fixture.init.take().unwrap(),
+            collected,
+            fixture.session(),
+            plain(),
+            &InvocationOutput::new(false),
+            &mut disclosure,
+            |_, _, _| panic!("cannot create from a plan missing its decision history"),
+            |_| panic!("no completed creation to observe"),
+            |_, _, _, _| panic!("no badge completion"),
+        )
+        .unwrap_err();
+        let body = failure.diagnostic.body();
+        assert!(body.contains("missing its recorded decisions"), "{body}");
+        assert!(body.contains("No files were changed."), "{body}");
+        assert!(failure.session.is_some());
+        assert!(failure.created.is_none());
+        assert!(disclosure.is_empty());
+        fixture.untouched();
+    }
+
+    #[test]
+    fn declining_badges_preserves_concurrent_layer_manifests_on_exclusive_collision() {
+        let mut fixture = Fixture::new(LayerManifestFormat::Jsonc);
+        let owner = InvocationInterruptOwner::fixture();
+        let mut collected = fixture.collected(&owner);
+        collected.badge = None;
+        collected.used_decisions = None;
+        collected.outcome = input::Outcome::Declined;
+        let selected = fixture.root.join("layer.jsonc");
+        let higher_priority = fixture.root.join("layer.yaml");
+        fs::write(&selected, b"{}").unwrap();
+        fs::write(&higher_priority, b"name: other\n").unwrap();
+
+        let mut disclosure = Vec::new();
+        let failure = run_collected(
+            fixture.init.take().unwrap(),
+            collected,
+            fixture.session(),
+            plain(),
+            &InvocationOutput::new(false),
+            &mut disclosure,
+            hydragen::create_init,
+            |_| panic!("collision did not create a layer manifest"),
+            |_, _, _, _| panic!("badge declined"),
+        )
+        .unwrap_err();
+        let error = InvocationError {
+            owner: Some(owner),
+            failure,
+        };
+        let creation = error
+            .source()
+            .unwrap()
+            .downcast_ref::<hydragen::InitCreationError>()
+            .unwrap();
+        assert_eq!(creation.state, hydragen::InitCreationState::NotCreated);
+        let discovery = creation.discovery.as_ref().unwrap();
+        assert!(discovery.has_duplicates());
+        assert_eq!(
+            discovery.selected().unwrap().format,
+            LayerManifestFormat::Yaml
+        );
+        assert!(error.diagnostic_root().is_none());
+        assert!(error.failure.session.is_some());
+        let paths = PathContext::new(Some(&fixture.root), Some(&fixture.root));
+        let body = error.diagnostic_in(&paths).body();
+        assert!(body.contains("layer.jsonc"), "{body}");
+        assert!(!body.contains(fixture.root.to_str().unwrap()), "{body}");
+        assert!(disclosure.is_empty());
+        assert_eq!(fs::read(&selected).unwrap(), b"{}");
+        assert_eq!(fs::read(&higher_priority).unwrap(), b"name: other\n");
+        assert!(!fixture.root.join("README.md").exists());
+        assert!(!fixture.root.join(workflow::CALLER_PATH).exists());
+    }
+
+    #[test]
     fn failed_disclosure_flush_prevents_creation_and_retains_session() {
         let mut fixture = Fixture::new(LayerManifestFormat::Yaml);
         let owner = InvocationInterruptOwner::fixture();
@@ -1732,6 +1856,18 @@ mod tests {
         let text = failure.diagnostic.body();
         assert!(!text.contains("No files were changed"), "{text}");
         assert!(text.contains("do not rerun init"), "{text}");
+        let error = InvocationError {
+            owner: Some(owner),
+            failure,
+        };
+        let paths = PathContext::new(Some(&fixture.root), Some(&fixture.root));
+        let rebased = error.diagnostic_in(&paths);
+        assert_eq!(rebased.correction, error.diagnostic().correction);
+        let text = rebased.body();
+        assert!(text.contains("layer.jsonc"), "{text}");
+        assert!(text.contains("Badge writes were not attempted"), "{text}");
+        assert!(!text.contains(fixture.root.to_str().unwrap()), "{text}");
+        assert_eq!(fs::read(path).unwrap(), b"{");
         assert!(!fixture.root.join("README.md").exists());
         assert!(!fixture.root.join(workflow::CALLER_PATH).exists());
     }
@@ -1823,6 +1959,22 @@ mod tests {
         assert_eq!(retained.created_path(), actual_path);
         assert!(invocation_error.owner.is_some());
         assert!(invocation_error.failure.session.is_some());
+        assert_eq!(
+            invocation_error.diagnostic_root(),
+            Some(fixture.root.as_path())
+        );
+        let paths = PathContext::new(Some(&fixture.root), Some(&fixture.root));
+        let relative = invocation_error.diagnostic_in(&paths);
+        assert_eq!(
+            relative.correction,
+            invocation_error.diagnostic().correction
+        );
+        let relative = relative.body();
+        assert!(relative.contains("layer.yaml"), "{relative}");
+        assert!(
+            !relative.contains(fixture.root.to_str().unwrap()),
+            "{relative}"
+        );
         let diagnostic = crate::diagnostics::error_message(&invocation_error);
         assert!(
             diagnostic.contains("Layer manifest already created"),
@@ -1986,6 +2138,184 @@ mod tests {
     }
 
     #[test]
+    fn input_failures_preserve_stage_specific_cause_and_uncertain_cleanup() {
+        use crate::badge_preparation::StartFailure;
+        use crate::badge_repository::{CancellableOriginError, Ineligible};
+        use input::FailureCause;
+
+        let missing_origin = || {
+            CancellableOriginError::Origin(badge_repository::Error::Ineligible(
+                Ineligible::MissingOrigin,
+            ))
+        };
+        let owner = InvocationInterruptOwner::fixture();
+        for (cause, expected_detail, cancelled) in [
+            (
+                FailureCause::Interrupt(InterruptSetupFailure::Registration(io::Error::other(
+                    "registration failed",
+                ))),
+                "registration failed",
+                false,
+            ),
+            (
+                FailureCause::Origin(missing_origin()),
+                "No origin fetch repository was declared.",
+                false,
+            ),
+            (
+                FailureCause::Inspection(init_plan::InspectionFailure::Origin(missing_origin())),
+                "No origin fetch repository was declared.",
+                false,
+            ),
+            (
+                FailureCause::MetadataValidation(hydragen::InitError::InvalidMetadata {
+                    field: "description",
+                }),
+                "Metadata:",
+                false,
+            ),
+            (
+                FailureCause::Start(StartFailure::Worker(io::Error::other(
+                    "worker spawn failed",
+                ))),
+                "Could not start repository metadata preparation.",
+                false,
+            ),
+            (
+                FailureCause::Start(StartFailure::Interrupt(InterruptSetupFailure::Cancelled)),
+                "retained interrupt request",
+                true,
+            ),
+            (
+                FailureCause::FrozenRootMismatch,
+                "did not match the retained origin inspection",
+                false,
+            ),
+            (
+                FailureCause::UnexpectedPreparationStop,
+                "without a user-cancellation observation",
+                false,
+            ),
+            (
+                FailureCause::InvalidTransition,
+                "unexpected decision transition",
+                false,
+            ),
+        ] {
+            let expected_cause = std::mem::discriminant(&cause);
+            let failure = detach_input(
+                input::InputFailure {
+                    owner: &owner,
+                    cause,
+                    helper: None,
+                    author_cleanup: Some(io::Error::other("could not stop helper\x1b\n")),
+                },
+                GuidedSession::install(plain()),
+            );
+            let error = InvocationError {
+                owner: None,
+                failure,
+            };
+            let diagnostic = error.diagnostic_in(&PathContext::default());
+            assert_eq!(&diagnostic.details, &error.diagnostic().details);
+            let body = diagnostic.body();
+            let headline = if cancelled {
+                "Layer initialisation cancelled."
+            } else {
+                "Could not collect layer initialisation input."
+            };
+            assert!(body.starts_with(headline), "{body}");
+            assert!(body.contains(expected_detail), "{body}");
+            assert!(
+                body.contains("Helper or terminal cleanup could not be confirmed."),
+                "{body}"
+            );
+            assert!(
+                body.contains(r"Author cleanup: could not stop helper\x1b\n"),
+                "{body}"
+            );
+            assert!(!body.contains('\x1b'), "{body}");
+            assert!(body.contains("No files were changed."), "{body}");
+            assert_eq!(
+                std::mem::discriminant(error.failure.input_cause.as_ref().unwrap()),
+                expected_cause,
+            );
+            assert!(error.source().is_none());
+            assert!(error.failure.session.is_some());
+            assert!(!error.is_reported_cancellation());
+        }
+    }
+
+    #[test]
+    fn shared_input_failures_keep_distinct_recovery_and_terminal_details() {
+        use crate::badge_install::{PreflightError, PreflightRefusal};
+        use crate::badge_preparation::StartFailure;
+        use crate::badge_repository::CancellableOriginError;
+        use crate::interaction::badge_install_flow::{CancelSource, Consent, InputCause, Stage};
+
+        let mut details = Supporting::default();
+        shared_input_details(&InputCause::Cancelled(CancelSource::Escape), &mut details);
+        assert_eq!(details, Supporting::default());
+
+        for (cause, expected) in [
+            (
+                InputCause::Declined(Consent::ManualInsertion),
+                "required badge preparation choice was declined",
+            ),
+            (
+                InputCause::InteractionRequired(Consent::PublicFallback),
+                "requires an explicit terminal choice",
+            ),
+            (
+                InputCause::Interrupt(InterruptSetupFailure::Cancelled),
+                "retained interrupt request",
+            ),
+            (
+                InputCause::Origin(CancellableOriginError::Origin(
+                    badge_repository::Error::Ineligible(
+                        badge_repository::Ineligible::MissingOrigin,
+                    ),
+                )),
+                "No origin fetch repository was declared.",
+            ),
+            (
+                InputCause::Start(StartFailure::Worker(io::Error::other("worker failed"))),
+                "Cause: worker failed",
+            ),
+            (
+                InputCause::Preflight(PreflightError::Refused(PreflightRefusal::MetadataUnknown(
+                    badge_provider::Unknown::Cleanup,
+                ))),
+                "Recovery: Check repository identity, visibility, and existing access",
+            ),
+            (
+                InputCause::Terminal {
+                    stage: Stage::Read,
+                    source: io::Error::other("terminal read failed"),
+                },
+                "Terminal input or output: terminal read failed",
+            ),
+            (
+                InputCause::CleanupUncertain,
+                "Repository helper cleanup could not be confirmed.",
+            ),
+            (
+                InputCause::UnexpectedPreparationStop,
+                "without a usable owned result",
+            ),
+            (
+                InputCause::InvalidTransition,
+                "Badge preparation returned an unexpected decision transition.",
+            ),
+        ] {
+            let mut model = Diagnostic::new(Text::prose("Could not collect init input."));
+            shared_input_details(&cause, &mut model.details);
+            let body = model.body();
+            assert!(body.contains(expected), "{body}");
+        }
+    }
+
+    #[test]
     fn preflight_input_diagnostics_reuse_shared_typed_body_without_double_escaping() {
         use crate::badge_install::{PreflightError, PreflightRefusal, PreviewError};
         use crate::interaction::badge_install_flow::InputCause;
@@ -2130,5 +2460,333 @@ mod tests {
         .unwrap();
         assert_eq!(asks.get(), 1);
         assert_eq!(completions.get(), 1);
+    }
+
+    fn with_installed_badge(
+        fixture: &mut Fixture,
+        owner: &InvocationInterruptOwner,
+        invocation: &InvocationOutput,
+        complete: impl FnOnce(
+            LocalCommand,
+            &CreatedLayerManifest,
+            &InvocationInterruptOwner,
+            &mut Vec<u8>,
+        ) -> Result<(), DetachedFailure>,
+    ) -> Result<(), DetachedFailure> {
+        let collected = fixture.collected(owner);
+        run_collected_using(
+            fixture.init.take().unwrap(),
+            collected,
+            fixture.session(),
+            plain(),
+            invocation,
+            &mut Vec::new(),
+            hydragen::create_init,
+            |_| (),
+            |receipt, created| receipt.execute_inert_fixture_after_created(created),
+            complete,
+        )
+    }
+
+    #[test]
+    fn readme_changed_after_installation_blocks_the_offer_and_keeps_written_files() {
+        let mut fixture = Fixture::new(LayerManifestFormat::Toml);
+        let owner = InvocationInterruptOwner::fixture();
+        let invocation = InvocationOutput::new(false);
+        let readme = fixture.root.join("README.md");
+        let caller = fixture.root.join(workflow::CALLER_PATH);
+        let changed_readme = b"# Maintainer removed the badge\n";
+        let failure = with_installed_badge(
+            &mut fixture,
+            &owner,
+            &invocation,
+            |local, created, owner, stderr| {
+                // The fixed command stops at local readiness without a prompt,
+                // origin inspection, or remote helper.
+                fs::write(&readme, changed_readme).unwrap();
+                assert!(matches!(
+                    install::check_managed_readiness(local.ready.installed()),
+                    Err(install::ManagedReadinessError::ReadmeUnverified)
+                ));
+                let disclosed = stderr.len();
+                let result = complete_local(local, created, owner, plain(), &invocation, stderr);
+                assert_eq!(stderr.len(), disclosed);
+                result
+            },
+        )
+        .unwrap_err();
+        let error = InvocationError {
+            owner: Some(owner),
+            failure,
+        };
+        let source = error
+            .source()
+            .unwrap()
+            .downcast_ref::<super::super::Failure>()
+            .unwrap();
+        assert!(matches!(
+            source.cause,
+            Cause::Readiness(install::ManagedReadinessError::ReadmeUnverified)
+        ));
+        assert_eq!(source.remote, RemoteCompletion::Uninspected);
+        let ledger = error.failure.ledger.as_ref().unwrap();
+        assert_eq!(
+            ledger.layer_manifest,
+            install::LayerState::Created(fixture.root.join("layer.toml"))
+        );
+        assert_eq!(
+            ledger.caller.as_ref().unwrap().state,
+            install::FileState::Created
+        );
+        assert_eq!(ledger.readme[0].state, install::FileState::Created);
+        let paths = PathContext::new(Some(&fixture.root), Some(&fixture.root));
+        let body = error.diagnostic_in(&paths).body();
+        assert!(
+            body.contains("Remote enforcement was not inspected or changed"),
+            "{body}"
+        );
+        assert!(body.contains("Do not rerun init"), "{body}");
+        assert!(!body.contains(fixture.root.to_str().unwrap()), "{body}");
+        assert!(!body.contains("No files were changed"), "{body}");
+        assert_eq!(fs::read(readme).unwrap(), changed_readme);
+        assert!(caller.is_file());
+        assert!(fixture.root.join("layer.toml").is_file());
+    }
+
+    #[test]
+    fn accepted_offer_with_busy_owner_keeps_local_setup_and_never_dispatches() {
+        let mut fixture = Fixture::new(LayerManifestFormat::Yaml);
+        let owner = InvocationInterruptOwner::fixture();
+        let invocation = InvocationOutput::new(false);
+        let failure = with_installed_badge(
+            &mut fixture,
+            &owner,
+            &invocation,
+            |local, created, owner, stderr| {
+                let active = owner.begin_read_only_helpers().unwrap();
+                let result = complete_local_using(
+                    local,
+                    created,
+                    plain(),
+                    &invocation,
+                    stderr,
+                    |ready| {
+                        super::super::select_intent_using(
+                            ready,
+                            owner,
+                            plain(),
+                            &invocation,
+                            install::check_managed_readiness,
+                            |_, _| Ok(choice::Decision::Accepted),
+                        )
+                    },
+                    |requested, stderr| {
+                        assert_eq!(requested.selected, SelectedIntent::AcceptedOffer);
+                        super::super::run_requested_phase_using(
+                            requested,
+                            owner,
+                            plain(),
+                            &invocation,
+                            stderr,
+                            |_, _, _, _| panic!("a busy owner cannot dispatch enforcement"),
+                        )
+                    },
+                    |_, _, _| panic!("an unstarted enforcement request cannot complete"),
+                );
+                let stopped = active.stop_observation();
+                assert_eq!(
+                    active.finish_after_stop(stopped),
+                    crate::badge_interrupt::InterruptDisposition::Ready
+                );
+                result
+            },
+        )
+        .unwrap_err();
+        let source = failure
+            .source
+            .as_ref()
+            .unwrap()
+            .downcast_ref::<super::super::Failure>()
+            .unwrap();
+        assert!(matches!(
+            source.cause,
+            Cause::Ownership(InterruptSetupFailure::Busy)
+        ));
+        assert_eq!(source.remote, RemoteCompletion::Uninspected);
+        assert_eq!(failure.created, Some(fixture.root.join("layer.yaml")));
+        assert_eq!(
+            failure.ledger.as_ref(),
+            Some(&source.local().installed().ledger)
+        );
+        assert!(fixture.root.join(workflow::CALLER_PATH).is_file());
+        assert!(
+            hydragen::badges::service::check(&fixture.root)
+                .result
+                .is_ok()
+        );
+        assert!(!failure.reported_cancellation);
+    }
+
+    #[test]
+    fn requested_completion_distinguishes_created_and_reused_rules_without_claiming_execution() {
+        use crate::badge_enforcement::{
+            ConfigurationChange, EnforcementOutcome, EnforcementPhaseReport, ExecutionUnverified,
+        };
+
+        for (change, expected_status) in [
+            (
+                ConfigurationChange::Created,
+                "Required check configured on GitHub.",
+            ),
+            (
+                ConfigurationChange::AlreadyConfigured,
+                "The required check was already configured on GitHub.",
+            ),
+        ] {
+            let mut fixture = Fixture::new(LayerManifestFormat::Json);
+            let owner = InvocationInterruptOwner::fixture();
+            let invocation = InvocationOutput::new(false);
+            let readme = fixture.root.join("README.md");
+            let finished = Cell::new(false);
+            with_installed_badge(
+                &mut fixture,
+                &owner,
+                &invocation,
+                |local, created, owner, stderr| {
+                    complete_local_using(
+                        local,
+                        created,
+                        plain(),
+                        &invocation,
+                        stderr,
+                        |ready| {
+                            super::super::select_intent_using(
+                                ready,
+                                owner,
+                                plain(),
+                                &invocation,
+                                install::check_managed_readiness,
+                                |_, _| Ok(choice::Decision::Accepted),
+                            )
+                        },
+                        |requested, stderr| {
+                            super::super::run_requested_phase_using(
+                                requested,
+                                owner,
+                                plain(),
+                                &invocation,
+                                stderr,
+                                |installed, _, phase, control| {
+                                    let readiness =
+                                        install::check_managed_readiness(installed).unwrap();
+                                    assert_eq!(
+                                        readiness.readme_verification(),
+                                        &install::ReadmeVerification::Verified { path: readme },
+                                    );
+                                    // Close an inert runtime without a transport or API.
+                                    let runtime = phase.enroll_runtime(control).unwrap();
+                                    runtime.close_dispatch();
+                                    let stopped = runtime.stop_observation();
+                                    EnforcementPhaseReport {
+                                        outcome: Ok(EnforcementOutcome::Configured {
+                                            ruleset_id: 17,
+                                            change,
+                                            readme: readiness.readme_verification().clone(),
+                                            execution: ExecutionUnverified,
+                                        }),
+                                        stopped: phase.stop_observation(Some(&stopped)),
+                                    }
+                                },
+                            )
+                        },
+                        |local, remote, configured| {
+                            assert!(matches!(
+                                configured,
+                                Some(EnforcementOutcome::Configured { ruleset_id: 17, change: actual, .. })
+                                    if actual == change
+                            ));
+                            finish_local_using(
+                                local,
+                                remote,
+                                configured,
+                                created,
+                                plain(),
+                                |_, text| {
+                                    assert!(!finished.replace(true));
+                                    assert_eq!(
+                                        text,
+                                        format!(
+                                            "Layer initialised, layer manifest created at: layer.json\n\n  README support badge verified.\n  {expected_status} Workflow execution remains unverified."
+                                        ),
+                                    );
+                                    Ok(())
+                                },
+                            )
+                        },
+                    )
+                },
+            )
+            .unwrap();
+            assert!(finished.get());
+        }
+    }
+
+    #[test]
+    fn unverified_stored_readme_distinguishes_known_missing_badge_from_uncertain_recognition() {
+        let mut fixture = Fixture::new(LayerManifestFormat::Yaml);
+        let owner = InvocationInterruptOwner::fixture();
+        let invocation = InvocationOutput::new(false);
+        let readme = fixture.root.join("README.md");
+        let unsupported = fixture.root.join("README.rst");
+        with_installed_badge(
+            &mut fixture,
+            &owner,
+            &invocation,
+            |mut local, created, _, _| {
+                fs::write(&readme, b"# Maintainer edit without a badge\n").unwrap();
+                let verify = |local: &LocalCommand| {
+                    install::verify_manual(local.ready.installed().verification_request()).unwrap()
+                };
+                let missing = verify(&local);
+                assert_eq!(
+                    missing,
+                    install::ReadmeVerification::Unverified {
+                        reason: install::VerificationReason::Missing,
+                    }
+                );
+                fs::write(&unsupported, b"Another README format\n").unwrap();
+                let uncertain = verify(&local);
+                assert!(matches!(
+                    uncertain,
+                    install::ReadmeVerification::Unverified {
+                        reason: install::VerificationReason::Manual(_),
+                    }
+                ));
+                for (verification, consequence) in [
+                    (
+                        missing,
+                        "The installed consistency check will fail until the README badge is corrected.",
+                    ),
+                    (
+                        uncertain,
+                        "The installed consistency check may fail; README correctness has not been established.",
+                    ),
+                ] {
+                    local.remote_readme = Some(verification);
+                    let (headline, lines) =
+                        init_completion(&local, RemoteCompletion::Uninspected, created);
+                    assert_eq!(
+                        headline,
+                        "Layer initialised, layer manifest created at: layer.yaml"
+                    );
+                    assert_eq!(
+                        lines,
+                        ["README badge insertion remains unverified.", consequence]
+                    );
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
     }
 }
