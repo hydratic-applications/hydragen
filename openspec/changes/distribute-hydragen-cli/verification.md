@@ -224,3 +224,19 @@ workflow token, approval enforcement, registry installation, and tagging remain
 unverified. The workflow must exist on the default branch and its documented
 operator setup must be completed before an authorised release. Production badge
 installation remains disabled.
+
+### Hosted CI for the publisher
+
+All six hosted checks passed at the exact implementation commit
+`da632fe77f9f8ce4001710a1d584147bef55f33c`: stable Rust, minimum-supported
+Rust, Windows runtime, coverage generation, total coverage, and changed-line
+coverage. The run readback confirmed that commit as each run's head:
+[Testing](https://github.com/hydratic-applications/hydragen/actions/runs/53062996643)
+and [Coverage](https://github.com/hydratic-applications/hydragen/actions/runs/53062996727).
+
+These are pull-request CI results for the checked-out source, not execution of
+the manually dispatched release workflow. They do not establish the repository's
+release-environment protection, registry credentials, default-branch dispatch,
+publication, tag creation, or live pinned-caller behaviour. Those external steps
+remain incomplete and unauthorised. This hosted-evidence update does not change
+the implementation or claim a different tested commit.
